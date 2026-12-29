@@ -1,53 +1,205 @@
 {#- a job offer's letter (helpdesk.api.hr_hiring.offer_letter): the page's live
-preview and its PDF. Its sections are job_offer_letter_standard.md, or HR's own
-text for the offer -#} {% extends "helpdesk/templates/signoff/letter_base.html"
-%} {% block doc_type %}{{ _("Job offer") }}{% endblock %} {% block body %}
-<table style="width: 100%; margin-bottom: 18px">
-  <tr>
-    <td style="vertical-align: top">
-      {{ _("To") }}<br />
-      <strong data-field="applicant_name">{{ applicant|e }}</strong>
-      {% if doc.applicant_email %}<br /><span data-field="applicant_email"
-        >{{ doc.applicant_email|e }}</span
-      >{% endif %}
-    </td>
-    <td style="vertical-align: top; text-align: right">
-      <span data-field="offer_date">{{ offer_date|e }}</span>{% if doc.name and
-      not doc.__islocal %}<br />{{ doc.name|e }}{% endif %}
-    </td>
-  </tr>
-</table>
-
-<h1 data-field="designation">{{ heading|e }}</h1>
-{% for section in sections %}
+preview and its PDF, and the appointment letter's (helpdesk.api.hr_appointment).
+Its numbered sections are job_offer_letter_standard.md or
+job_offer_letter_sales.md, the appointment letter's those in
+appointment_letter/, or HR's own text for the offer -#} {%- macro shown(section)
+-%}
 <div data-field="section-{{ section.index }}">
   {% if section.heading %}
-  <h2>{{ section.heading }}</h2>
+  <h2>{{ section.number }}. {{ section.heading }}</h2>
   {% endif %} {{ section.body }}
 </div>
-{% endfor %}
-<table class="signatures">
-  <tr>
-    {% for who, name in [(_("For {0}").format(company), ""), (_("Accepted by"),
-    doc.applicant_name or "")] %}
-    <td>
-      <div class="sig-head">{{ who|e }}</div>
-      <table class="facts">
+{%- endmacro -%}
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title|e }}</title>
+    <style>
+      /* wkhtmltopdf's WebKit is old: tables, no flex or grid */
+      @page {
+        size: A4;
+      }
+      body {
+        font-family: Tahoma, "DejaVu Sans", Arial, sans-serif;
+        color: #000;
+        font-size: 11.5px;
+        line-height: 1.5;
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+        text-align: center;
+        margin: 0 0 8px;
+      }
+      h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        margin: 16px 0 0;
+      }
+      h3 {
+        font-size: 12px;
+        margin: 0;
+      }
+      /* a heading never ends a page apart from its text: wkhtmltopdf ignores
+         page-break-after, so each carries room it can't be split from, then gives it back */
+      h2,
+      h3 {
+        page-break-inside: avoid;
+      }
+      h2::after,
+      h3::after {
+        content: "";
+        display: block;
+        height: 50px;
+        margin-bottom: -50px;
+      }
+      p {
+        margin: 0;
+      }
+      ul {
+        margin: 0;
+        padding-left: 36px;
+      }
+      li,
+      tr {
+        page-break-inside: avoid;
+      }
+      .opening > div > p:first-child {
+        font-size: 13px;
+        font-weight: bold;
+        margin: 16px 0;
+      }
+      .together {
+        page-break-inside: avoid;
+      }
+      .sign {
+        height: 52px;
+      }
+      .rule {
+        border-top: 1.5px solid #9a9a9a;
+        margin: 14px 0;
+      }
+      .line {
+        display: inline-block;
+        width: 220px;
+        height: 14px;
+        border-bottom: 1px solid #000;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6px;
+      }
+      th,
+      td {
+        border: 1px solid #9a9a9a;
+        padding: 4px 8px;
+        text-align: left;
+        vertical-align: top;
+      }
+      .amount {
+        text-align: right;
+      }
+      /* the Letter Head around every page of the PDF: Frappe's get_pdf takes both out and
+         hands them to wkhtmltopdf; the margins leave room for them */
+      .print-format {
+        margin-top: 34mm;
+        margin-bottom: 36mm;
+      }
+      /* not in the header's and footer's own small pages, which start with 15mm of padding */
+      body > .print-format {
+        margin: -15mm 0 0;
+      }
+      .print-format img,
+      #header-html img,
+      #footer-html img {
+        width: 100%;
+        height: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="header-html">
+      {% if brand.letter_head %}{{ brand.letter_head }}{% else %}<strong
+        >{{ company|e }}</strong
+      >{% endif %}
+    </div>
+
+    <h1>{{ "APPOINTMENT" if appointment else "OFFER" }} LETTER</h1>
+    <p data-field="applicant_name">
+      <strong>Employee Name:</strong> {{ applicant|e }}
+    </p>
+    <p data-field="designation">
+      <strong>Designation:</strong> {{ position|e }}
+    </p>
+    <p data-field="offer_date">
+      <strong>Offer Date:</strong> {{ offer_date|e }}
+    </p>
+    <p data-field="date_of_joining">
+      <strong>Date of Joining:</strong> {{ joining|e }}
+    </p>
+
+    <div class="opening">
+      {% for section in opening %} {{ shown(section) }} {% endfor %}
+    </div>
+    {% for section in sections[:-1] %} {{ shown(section) }} {% endfor %}
+    <!-- the last one stays on a page with the signature -->
+    <div class="together">
+      {% for section in sections[-1:] %} {{ shown(section) }} {% endfor %}
+      <p style="margin-top: 24px">Warm Regards,</p>
+      <div class="sign"></div>
+      <p><strong>{{ signatory|e }}</strong></p>
+      <p>HR Administrator</p>
+      <p>{{ company|e }}</p>
+    </div>
+
+    <div class="together">
+      <div class="rule"></div>
+      <p>EMPLOYEE ACKNOWLEDGEMENT</p>
+      <p style="margin: 12px 0">
+        I, <strong>{{ applicant|e }}</strong>, confirm that I have read,
+        understood and accepted the terms and conditions of this {% if
+        appointment %}Appointment Letter and agree to comply with the Company's
+        policies, role expectations, performance requirements, {% else %}Offer
+        Letter and agree to comply with the Company's policies, {% if
+        sales_terms %}sales targets, incentive structure, {% endif %}{% endif
+        %}reporting procedures and confidentiality requirements.
+      </p>
+      <p><strong>Employee Name:</strong> {{ applicant|e }}</p>
+      <p><strong>Signature:</strong> <span class="line"></span></p>
+      <p><strong>Date:</strong> <span class="line"></span></p>
+      <p style="margin-top: 14px; text-transform: uppercase">
+        For {{ company|e }}
+      </p>
+      {% for label in ("Authorised Signatory", "Designation", "Signature",
+      "Date") %}
+      <p><strong>{{ label }}:</strong> <span class="line"></span></p>
+      {% endfor %}
+      <div class="rule"></div>
+    </div>
+
+    {% if components %}
+    <div class="together">
+      <h2>Salary details</h2>
+      <table data-field="ctc_breakup">
         <tr>
-          <th>{{ _("Name") }}</th>
-          <td>{{ name|e }}</td>
+          <th>Component</th>
+          <th class="amount">Monthly</th>
+          <th class="amount">Yearly</th>
         </tr>
+        {% for row in components %} {% set weight = "font-weight: bold" if
+        row.total else "" %}
         <tr>
-          <th style="padding: 14px 16px 14px 0">{{ _("Signature") }}</th>
-          <td></td>
+          <td style="{{ weight }}">{{ row.name|e }}</td>
+          <td class="amount" style="{{ weight }}">{{ row.per_cycle|e }}</td>
+          <td class="amount" style="{{ weight }}">{{ row.yearly|e }}</td>
         </tr>
-        <tr>
-          <th>{{ _("Date") }}</th>
-          <td></td>
-        </tr>
+        {% endfor %}
       </table>
-    </td>
-    {% endfor %}
-  </tr>
-</table>
-{% endblock %}
+    </div>
+    {% endif %} {% if brand.letter_head_footer %}
+    <div id="footer-html">{{ brand.letter_head_footer }}</div>
+    {% endif %}
+  </body>
+</html>

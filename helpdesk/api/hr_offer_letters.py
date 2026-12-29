@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, today
 
-from helpdesk.api.hr_hiring import draw_letter, letter_values
+from helpdesk.api.hr_hiring import letter_values, render_letter
 from helpdesk.api.hr_report import require_access
 from helpdesk.company_roles import allows, require_action
 from helpdesk.offer_letter_text import (
@@ -13,15 +13,19 @@ from helpdesk.offer_letter_text import (
     TEMPLATE,
     clean_sections,
     default_sections,
-    layout_of,
 )
 
 FEATURE = "hr-steps"
+# what hr_hiring.letter_for looks for, as the page says it
+BUILT_IN_ROLES = {
+    "accounts": "accounts, accountant, accounting, finance, financial",
+    "sales": "sales, business development",
+}
 
 
 @frappe.whitelist()
 def get_letters() -> dict:
-    """{letters: [{name, label, built_in, based_on, used_for, enabled, modified}] the built-in
+    """{letters: [{name, label, built_in, used_for, enabled, modified}] the built-in
     ones first, can: {create, edit, delete}}."""
     require_access(FEATURE)
     rows = frappe.qb.get_query(
@@ -29,7 +33,6 @@ def get_letters() -> dict:
         fields=[
             "name",
             "letter_name as label",
-            "based_on",
             "used_for",
             "enabled",
             "modified",
@@ -41,8 +44,7 @@ def get_letters() -> dict:
             "name": name,
             "label": _(label),
             "built_in": True,
-            "based_on": name,
-            "used_for": "sales, business development" if name == "sales" else "",
+            "used_for": BUILT_IN_ROLES.get(name, ""),
             "enabled": 1,
             "modified": None,
         }
@@ -59,10 +61,10 @@ def get_letters() -> dict:
 
 @frappe.whitelist()
 def get_letter(name: str) -> dict:
-    """{name, letter_name, based_on, used_for, enabled, modified, sections}; a built-in one
-    has only its design and sections, for a new letter to start from."""
+    """{name, letter_name, used_for, enabled, modified, sections}; a built-in one
+    has only its sections, for a new letter to start from."""
     require_access(FEATURE)
-    letter = {"based_on": layout_of(name), "sections": default_sections(name)}
+    letter = {"sections": default_sections(name)}
     if name in BUILT_IN:
         return letter
     doc = frappe.get_doc(TEMPLATE, name)
@@ -77,17 +79,15 @@ def get_letter(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def preview_letter(based_on: str, sections: list | str) -> dict:
+def preview_letter(sections: list | str) -> dict:
     """{html, placeholders}: the text as a made-up offer's letter."""
     require_access(FEATURE)
-    if based_on not in BUILT_IN:
-        frappe.throw(_("Choose a design for the letter."))
     offer = sample_offer()
     return {
-        "html": draw_letter(
-            offer, based_on, clean_sections(frappe.parse_json(sections))
+        "html": render_letter(
+            offer, clean_sections(frappe.parse_json(sections)), _("Job offer")
         ),
-        "placeholders": list(letter_values(offer, based_on)),
+        "placeholders": list(letter_values(offer)),
     }
 
 
@@ -120,7 +120,7 @@ def save_letter(data: dict | str) -> str:
         # refused when someone else saved it since the page read it
         doc.modified = data.modified
     else:
-        doc = frappe.new_doc(TEMPLATE, based_on=data.based_on)
+        doc = frappe.new_doc(TEMPLATE)
     doc.update(
         {
             "letter_name": data.letter_name,

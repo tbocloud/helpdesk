@@ -19,7 +19,7 @@ import { Button } from "frappe-ui";
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import LucideUserPlus from "~icons/lucide/user-plus";
-import { recordRoute, type Doc } from "./hrRecord";
+import { isAccepted, recordRoute, type Doc } from "./hrRecord";
 import { offerLetter } from "./hrOffer";
 
 /** `doc`: the job offer as it is saved */
@@ -27,9 +27,7 @@ const props = defineProps<{ doc: Doc }>();
 
 const router = useRouter();
 const kept = offerLetter(props.doc.name);
-const accepted = computed(
-  () => Number(props.doc.docstatus) === 1 && props.doc.status === "Accepted"
-);
+const accepted = computed(() => isAccepted(props.doc));
 watch(accepted, () => kept.reload());
 
 function go() {

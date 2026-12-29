@@ -9,12 +9,7 @@ from frappe.model.document import Document
 from frappe.utils import cint
 
 from helpdesk.api.hr_hiring import letter_values
-from helpdesk.offer_letter_text import (
-    BUILT_IN,
-    TEMPLATE,
-    clean_sections,
-    role_words,
-)
+from helpdesk.offer_letter_text import BUILT_IN, TEMPLATE, clean_sections, role_words
 
 
 class HDOfferLetterTemplate(Document):
@@ -46,7 +41,7 @@ class HDOfferLetterTemplate(Document):
         self.sections = frappe.as_json(sections)
 
     def check_placeholders(self):
-        known = letter_values({}, self.based_on)
+        known = letter_values({})
         text = "\n".join(
             f"{s['heading']}\n{s['body']}" for s in frappe.parse_json(self.sections)
         )

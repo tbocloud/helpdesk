@@ -14,6 +14,7 @@ from helpdesk.company_roles import (
     derived_role,
     erp_sales_role,
     make_presets,
+    opens_leads,
     role_permissions,
     sync_job_roles,
     tell_access_changed,
@@ -160,6 +161,14 @@ class HDDivision(Document):
             return erp_sales_role(role_permissions(member.company_role))
         return ERP_SALES_ROLES.get(member.role)
 
+    @staticmethod
+    def keeps_sales_manager(member) -> bool:
+        """Whether a Sales Manager role they were given on the ERP site stays: their company
+        role says nothing about whose leads they see (a Sales Head, say)."""
+        return bool(member.get("company_role")) and not opens_leads(
+            role_permissions(member.company_role)
+        )
+
     def recount_leads(self):
         """The lead copy's money is at each company's rate: count it again when this
         company's rate or ERP company changes."""
@@ -271,6 +280,7 @@ class HDDivision(Document):
             for m in self.members
             if users is None or m.user in users
         }
+        keep_manager = {m.user for m in self.members if self.keeps_sales_manager(m)}
         if not (self.erp_company and targets):
             return []
         try:
@@ -280,7 +290,9 @@ class HDDivision(Document):
         problems = []
         for user, role in targets.items():
             try:
-                problem = self.apply_erp_access(client, user, role)
+                problem = self.apply_erp_access(
+                    client, user, role, user in keep_manager
+                )
             except CRMError as e:
                 problem = _("{0}: {1}").format(
                     frappe.utils.get_fullname(user), e.user_message or str(e)
@@ -289,10 +301,12 @@ class HDDivision(Document):
                 problems.append(problem)
         return problems
 
-    def apply_erp_access(self, client, user: str, erp_role: str | None) -> str | None:
+    def apply_erp_access(
+        self, client, user: str, erp_role: str | None, keep_manager: bool = False
+    ) -> str | None:
         """Give `user` this company on the ERP site and `erp_role` there (their company
         role's). A Sales User also loses Sales Manager there, which would show them every
-        lead."""
+        lead, unless `keep_manager` (`keeps_sales_manager`)."""
         name = frappe.utils.get_fullname(user)
         erp_user = client.get_user(user)
         if not erp_user or not erp_user.get("enabled"):
@@ -308,7 +322,7 @@ class HDDivision(Document):
         manager = ERP_SALES_ROLES[DIVISION_ADMIN]
         sales_user = ERP_SALES_ROLES[DIVISION_SALES_USER]
         # removed first: the removal writes back the roles read above
-        if erp_role == sales_user and manager in have:
+        if erp_role == sales_user and manager in have and not keep_manager:
             client.remove_role(user, erp_user, manager)
         if erp_role not in have:
             client.add_role(user, erp_role)

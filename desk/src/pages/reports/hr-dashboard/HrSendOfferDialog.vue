@@ -1,9 +1,7 @@
 <template>
-  <!-- the email a job offer's letter goes in, or the one that asks for personal details -->
-  <Dialog
-    v-model:open="open"
-    :title="details ? __('Send details link') : __('Send job offer')"
-  >
+  <!-- the email a job offer's letter goes in, the one that asks for personal details, or the
+       appointment letter's -->
+  <Dialog v-model:open="open" :title="text.title">
     <form
       :id="formId"
       class="flex flex-col gap-4"
@@ -33,19 +31,11 @@
       />
       <p class="flex items-center gap-2 text-p-sm text-ink-gray-7">
         <component
-          :is="details ? LucideLink : LucidePaperclip"
+          :is="kind === 'details' ? LucideLink : LucidePaperclip"
           class="size-4 shrink-0"
           aria-hidden="true"
         />
-        {{
-          details
-            ? __(
-                "The link to the form is added under your message. It works for 30 days and replaces any sent before."
-              )
-            : __(
-                "The offer letter goes with it as a PDF, and a link to accept or decline is added under your message."
-              )
-        }}
+        {{ text.note }}
       </p>
       <p
         v-if="submits"
@@ -96,8 +86,8 @@ const props = defineProps<{
   draft: EmailDraft;
   /** the offer is a draft still, which sending submits */
   submits?: boolean;
-  /** send the link to fill in personal details, not the offer */
-  details?: boolean;
+  /** what is sent: the offer unless said otherwise, or the link to fill in personal details */
+  kind?: "offer" | "details" | "appointment";
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "refused"): void }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -108,16 +98,36 @@ const complete = computed(() =>
   Object.values(email).every((value) => value.trim())
 );
 
+const TEXTS = {
+  offer: {
+    url: "helpdesk.api.hr_offer_email.send_offer",
+    title: __("Send job offer"),
+    note: __(
+      "The offer letter goes with it as a PDF, and a link to accept or decline is added under your message."
+    ),
+    sent: (to: string) => __("Job offer sent to {0}", to),
+  },
+  details: {
+    url: "helpdesk.api.hr_offer_email.send_details_link",
+    title: __("Send details link"),
+    note: __(
+      "The link to the form is added under your message. It works for 30 days and replaces any sent before."
+    ),
+    sent: (to: string) => __("Details link sent to {0}", to),
+  },
+  appointment: {
+    url: "helpdesk.api.hr_appointment.send_appointment_letter",
+    title: __("Send appointment letter"),
+    note: __("The appointment letter goes with it as a PDF."),
+    sent: (to: string) => __("Appointment letter sent to {0}", to),
+  },
+};
+const text = TEXTS[props.kind ?? "offer"];
+
 const sending = createResource({
-  url: `helpdesk.api.hr_offer_email.${
-    props.details ? "send_details_link" : "send_offer"
-  }`,
+  url: text.url,
   onSuccess() {
-    toast.success(
-      props.details
-        ? __("Details link sent to {0}", email.to)
-        : __("Job offer sent to {0}", email.to)
-    );
+    toast.success(text.sent(email.to));
     open.value = false;
     emit("sent");
   },

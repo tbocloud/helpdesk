@@ -10,15 +10,18 @@ from helpdesk import recruitment_emails
 from helpdesk.api.departments import WALL_ROLES, give_wall
 from helpdesk.api.hr_actions import get_hr_doc, get_m365_account, save_hr_doc
 from helpdesk.company_roles import ROLE, TEAMS, erp_sales_role, role_permissions
+from helpdesk.content_team import SALES_EMPLOYEE_ROLE
 from helpdesk.divisions import (
     DIVISION,
+    DIVISION_SALES_USER,
     EMPLOYEE,
+    ERP_SALES_ROLES,
     log_activity,
     memberships,
     user_divisions,
 )
 from helpdesk.helpdesk.hooks.user_invitation import create_agent, join_company
-from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.integrations.crm.client import SALES_ROLES, CRMClient, CRMError
 from helpdesk.overrides.user_invitation import AGENT_INVITE_ROLES
 from helpdesk.tasky.permissions import can_onboard, is_project_manager
 
@@ -291,6 +294,9 @@ def create_hub_account(
         erp_problems += join_company(email, division, company_role or EMPLOYEE)
     elif wall:
         give_wall(email, wall)
+        # only once linked: the record's User Permission keeps them to its company
+        if wall == SALES_EMPLOYEE_ROLE and not erp_problems:
+            erp_problems = give_erp_sales_role(email)
     company, designation = employment_of(employee)
     job = designation or job_of(division, company_role, wall)
     where = division and frappe.db.get_value(DIVISION, division, "division_name")
@@ -314,8 +320,11 @@ def create_erp_user(employee: str) -> dict:
         frappe.throw(_("Create their hub account first."))
     problems = link_erp_user(employee, frappe.get_doc("User", email))
     if not problems:
-        for division in memberships(email):
+        companies = memberships(email)
+        for division in companies:
             problems += frappe.get_doc(DIVISION, division).apply_erp_roles([email])
+        if not companies and SALES_EMPLOYEE_ROLE in frappe.get_roles(email):
+            problems += give_erp_sales_role(email)
         log_activity(_("Made the ERP site user of {0}").format(email))
     return {"user": email, "erp_problems": problems}
 
@@ -365,6 +374,20 @@ def link_erp_user(employee: str, user) -> list[str]:
         # told on the page instead of as a toast
         del frappe.local.message_log[queued:]
         return [str(e)]
+    return []
+
+
+def give_erp_sales_role(user: str) -> list[str]:
+    """Make a Sales team person in no company a Sales User on the ERP site, as a company
+    role does for its people (`HDDivision.apply_erp_roles`). Returns what couldn't be done."""
+    try:
+        client = CRMClient.from_settings()
+        erp_user = client.get_user(user) or {}
+        have = {row.get("role") for row in erp_user.get("roles") or []}
+        if not have & set(SALES_ROLES):
+            client.add_role(user, ERP_SALES_ROLES[DIVISION_SALES_USER])
+    except CRMError as e:
+        return [e.user_message or str(e)]
     return []
 
 

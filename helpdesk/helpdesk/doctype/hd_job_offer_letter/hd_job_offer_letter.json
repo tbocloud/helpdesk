@@ -2,7 +2,7 @@
 	"actions": [],
 	"autoname": "field:job_offer",
 	"creation": "2026-12-27 12:00:00.000000",
-	"description": "The letter of a Job Offer on the ERP site: which one, whether it is ready to send, the emails it went in, and the applicant's link and answer (docs/hr-dashboard.md).",
+	"description": "The letter of a Job Offer on the ERP site: which one, whether it is ready to send, the emails it went in, the applicant's link and answer, and the appointment letter after it (docs/hr-dashboard.md).",
 	"doctype": "DocType",
 	"engine": "InnoDB",
 	"field_order": [
@@ -22,7 +22,12 @@
 		"answered_by",
 		"details_sent_on",
 		"details_sent_to",
-		"details_received_on"
+		"details_received_on",
+		"appointment_section",
+		"appointment_letter",
+		"appointment_joining_date",
+		"appointment_texts",
+		"appointment_emails"
 	],
 	"fields": [
 		{
@@ -46,7 +51,7 @@
 			"fieldtype": "Data",
 			"label": "Letter",
 			"read_only": 1,
-			"description": "standard, sales or the name of an HD Offer Letter Template.",
+			"description": "standard, accounts, sales or the name of an HD Offer Letter Template.",
 			"in_list_view": 1
 		},
 		{
@@ -144,11 +149,44 @@
 			"label": "Details received on",
 			"read_only": 1,
 			"description": "The details themselves are on the ERP site only (TBO Joining Details)."
+		},
+		{
+			"fieldname": "appointment_section",
+			"fieldtype": "Section Break",
+			"label": "Appointment letter"
+		},
+		{
+			"fieldname": "appointment_letter",
+			"fieldtype": "Data",
+			"label": "Appointment Letter",
+			"read_only": 1,
+			"description": "The role whose letter was picked. Empty: the one for the offer's designation."
+		},
+		{
+			"fieldname": "appointment_joining_date",
+			"fieldtype": "Date",
+			"label": "Date of Joining",
+			"read_only": 1,
+			"description": "Only when it isn't the offer's own, which can't change once the offer is sent."
+		},
+		{
+			"fieldname": "appointment_texts",
+			"fieldtype": "JSON",
+			"label": "Appointment Letter Text",
+			"read_only": 1,
+			"description": "As Letter Text, for the appointment letter."
+		},
+		{
+			"fieldname": "appointment_emails",
+			"fieldtype": "Table",
+			"label": "Appointment Letter Emails",
+			"read_only": 1,
+			"options": "HD Job Offer Email"
 		}
 	],
 	"in_create": 1,
 	"links": [],
-	"modified": "2026-12-28 19:00:00.000000",
+	"modified": "2026-12-29 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Job Offer Letter",

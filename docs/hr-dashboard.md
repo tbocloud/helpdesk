@@ -327,7 +327,8 @@ table's record ID opens it (the small icon beside it still opens the record on t
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
-  amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first);
+  amending it, saved as a new record), **Open on the ERP site** and **Delete** (asks first; an
+  applicant or an opening shows what goes with it, "Deleting an applicant or an opening");
   with a workflow its actions sit in **Actions** instead of Submit and Cancel. **Actions** also
   holds the desk form's buttons a record needs (TBO Smart's `DOC_METHODS`,
   `run_hr_doc_method`): a Payroll Entry's Get Employees (draft), Create Salary Slips and Submit
@@ -365,6 +366,10 @@ table's record ID opens it (the small icon beside it still opens the record on t
     the license couldn't be assigned or the seat is in an expired or unpaid subscription, and
     the page reads the employee again (their company email is now the account), keeping what
     was typed and not saved (`useHrRecord.reread`).
+    An employee whose **User ID** is already on the Microsoft 365 domain gets no button (asked for
+    on 2026-12-29): the row names that email instead. Their account was made outside this page, so
+    the ERP site has no Microsoft ID for it and still answers `can_create`; no license status
+    shows, as it isn't known, and the Hub account row stays hidden.
   - **Create user** (`HrHubAccount.vue`, `HrCreateUserDialog.vue`; the design "Create user
     by role", Idea 2): shows once the Microsoft 365 account exists, and the button once its
     license is Active (the email to set a password goes to that mailbox). It makes the
@@ -418,51 +423,57 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   a redraw keeps it there; the letters' templates name those fields in `data-field`. A field the
   letter doesn't show leaves it still.
   The letter shows whole and scrolls with the page, so none of it is cut off (owner,
-  2026-12-28). Only one over twice the page's height (Sales) scrolls in a box of its own, or
+  2026-12-28). Only one over twice the page's height scrolls in a box of its own, or
   it couldn't stay beside the fields.
-  The page starts on the letter for the offer's role (`hr_hiring.letter_for`): one of HR's own
-  whose **Used for** words are in the designation or department, else **Sales** for "sales" or
-  "business development" (`hr_actions.is_sales_role`), else **Standard**. The **Letter** field
-  picks another while the offer is an open draft, and says why when it can't.
-  The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
-  is HR's own, on the hub's default Letter Head on every page. Its numbered clauses, among them
-  the working hours, the leave and the incentive amounts, start as `job_offer_letter_sales.md`
-  has them. The offer fills the name, designation,
-  company, dates, monthly salary (HRMS's gross pay, else a twelfth of the CTC; in rupees unless
-  the offer has a currency), probation, notice, weekly off, further terms and the salary
-  break-up; a needed value still empty prints as a blank line. A new sales offer starts at 90
-  days' notice as the letter says, where HRMS starts at 30. It is signed for by whoever makes
-  the PDF, as HR Administrator, with room to sign by hand.
-  The Standard letter is one template (`helpdesk/templates/hr/job_offer_letter.html`, on the sign-off
-  letters' base with the hub's letterhead) for the preview (`hr_hiring.preview_job_offer`) and
-  the PDF (`job_offer_pdf`): the role, compensation with its break-up, probation, notice and
-  leave, the offer's terms, and a place for both to sign. What isn't filled in is left out, so
-  an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
-  ERP site. Its text starts as `job_offer_letter_standard.md` has it.
+  The page starts on the letter for the offer's designation or department
+  (`hr_hiring.letter_for`): one of HR's own (below) when its **Used for** words match, else one of
+  the three built in. The **Letter** field picks another while the offer is an open draft, and says
+  why when it can't; the pick is kept once the text is saved or the offer is marked ready:
+  - **Standard**, for every role that isn't one of the two below: HR's own offer letter (owner,
+    2026-12-29, in place of the hub's earlier one). Compensation, probation, working hours, role,
+    notice and acceptance start as `job_offer_letter_standard.md` has them. Its **Role &
+    responsibilities** starts empty, as HR's file only had an accountant's duties: HR writes them
+    for each offer, the page says so, and the offer can't be marked ready without them.
+  - **Accounts**, for "accounts", "accountant", "accounting", "finance" or "financial" (not an
+    "Account Manager"): the same letter with the accountant's duties of HR's file
+    (`job_offer_letter_accounts_duties.md`).
+  - **Sales**, for "sales" or "business development": HR's letter for sales people (2026-12-27),
+    with their duties, incentives, leave and confidentiality (`job_offer_letter_sales.md`).
+  All are one template (`helpdesk/templates/hr/job_offer_letter.html`), on the hub's default Letter
+  Head on every page, for the preview (`hr_hiring.preview_job_offer`) and the PDF
+  (`job_offer_pdf`). The offer fills the name, designation, company, dates, monthly salary (HRMS's
+  gross pay, else a twelfth of the CTC; in rupees unless the offer has a currency), probation,
+  notice, weekly off, validity, further terms and the salary break-up; a needed value still empty
+  prints as a blank line, and the working hours are the letter's own text. HR's file asks for a
+  signed copy; the letter also names the email's link, where the applicant accepts. A new offer
+  starts at 90 days' notice as the letters say, where HRMS starts at 30. It is signed for by
+  whoever makes the PDF, as HR Administrator, with room to sign by hand. Pay shows only to who may
+  read it on the ERP site.
 - **Editing the letter's text** (owner, 2026-12-28), for one offer, on the left of the letter page
   as a proposal's sections are (the same `ProposalBlocks.vue`): each section opens to its heading
   and text, and can be switched off, moved, removed, added or reset to the standard text;
-  **Reset all** puts the whole letter back. The numbers of the Sales letter's clauses follow. The
+  **Reset all** puts the whole letter back. The clauses' numbers follow. The
   text is typed as a proposal's, and `{position}`, `{monthly salary}` and the like fill in from the
   offer, so a later change of salary still reaches a clause HR reworded; a paragraph naming a
   value the offer leaves empty is left out (`helpdesk/offer_letter_text.py`). What is typed is
   escaped. **Save changes** keeps it with the letter picked (`hr_offer_email.save_offer_text`, on
   HD Job Offer Letter `texts`), only where it differs from the standard text; the PDF and the
-  email use it. It locks with the offer: ready to send, or sent. The letter's header, signatures,
-  the Sales letter's acknowledgement and salary table aren't edited here.
+  email use it. It locks with the offer: ready to send, or sent. The letter's header, signature,
+  acknowledgement and salary table aren't edited here.
 
 #### HR's own letters
 
 Asked for on 2026-12-28. **HR → Recruitment → Offer letters** (`/hr/offer-letters`,
-`HrLetterTemplates.vue`) lists the letters: the two built in, then HR's own (**HD Offer Letter
+`HrLetterTemplates.vue`) lists the letters: the three built in, then HR's own (**HD Offer Letter
 Template**). **New letter** starts from Standard and **Copy** from any letter
 (`HrLetterTemplate.vue`): its name, what it is **used for**, whether it is **in use**, and its
 sections, edited as on an offer, beside a preview with example details
 (`helpdesk/api/hr_offer_letters.py`).
 
-- A letter keeps the design and the `{placeholders}` of the built-in one it came from
-  (`based_on`), which can't change later. One with the Sales design leaves the sales targets and
-  incentives out of the acknowledgement. The built-in letters aren't edited here.
+- Every letter has the one design and the same `{placeholders}`; only HR's own leave the sales
+  targets and incentives out of the acknowledgement. The built-in letters aren't edited here.
+- One that keeps an empty **Role & responsibilities** section, as a copy of Standard does, leaves
+  the duties to each offer, which can't be marked ready without them.
 - **Used for** is words, separated by commas, matched whole in the designation or department, so
   "Intern" isn't found in "International"; the longest match wins. HR's letters go before the
   built-in rule, and two in use can't have the same words. They are words rather than links as
@@ -534,6 +545,33 @@ Asked for on 2026-12-27. The offer's email ends with a link to `/job-offer?token
   still; else the applicant is asked to try later or reply, the reason is in the Error Log, and
   sending the link again as someone else mends it. That person is emailed on each answer, without
   any of the details. Before TBO Smart v1.58 everything but sending the details works.
+
+### Deleting an applicant or an opening
+
+Asked for on 2026-12-28. The ERP site refuses to delete a record others link to, so an applicant
+once interviewed, or an opening once applied for, could never be deleted from the hub. **Delete**
+on a Job Applicant's or Job Opening's page now deletes all that was made while hiring
+(`HrDeleteDialog.vue`; `hr_actions.get_hr_delete_plan`, then `act_on_hr_doc` with its `plan_key`;
+TBO Smart v1.64):
+
+- An applicant goes with their interviews, interview feedback, job offers, the personal details
+  they filled in and the files attached to any of these; an opening with all of that for each of
+  its applicants. The dialog lists every record first. For an opening its title has to be typed,
+  as many people can go at once.
+- **Someone hired is kept**: when an Employee was made from any of the applicants, nothing can be
+  deleted and the dialog names the employee.
+- **All or nothing**: the ERP site deletes them in one go, so a refusal (an appointment letter or
+  an onboarding still linked, no permission) leaves everything as it was and the dialog says why.
+  It is refused too when the records changed since they were listed (someone applied meanwhile);
+  the list is read again. More than TBO Smart's limit of records at once is refused.
+- Who may delete is the ERP site's rule (HRMS 16: HR Manager), besides the hub's Delete action on
+  this page. HRMS lets only interviewers delete feedback; it goes with its interview.
+- The hub's own records of a deleted job offer and interview (HD Job Offer Letter, HD Interview
+  Email) are deleted with them, so the applicant's link stops working. No email is sent: cancel an
+  interview first if people should hear of it.
+- The ERP site keeps its usual copy of what was deleted in **Deleted Document**, where a System
+  Manager can restore it, or delete it for good when a person asks for their data to be erased.
+- With an older TBO Smart only the record itself is deleted, as before.
 
 ### Stage lists
 
@@ -671,6 +709,33 @@ role.
 An anniversary is the joining day in a later year: none in the year someone joined; a 29
 February joiner's is 28 February in other years (`anniversary_on`).
 
+#### The appointment letter
+
+Asked for on 2026-12-29, from HR's eight appointment letters (`HrAppointmentLetter.vue`,
+`helpdesk/api/hr_appointment.py`). **Generate appointment letter** on an accepted Job Offer, or
+**Appointment letter** on its letter page, opens `/hr/job-offer/<name>/appointment-letter`: laid
+out as the offer's letter page, with the same text editor (`HrLetterText.vue`), live letter
+(`HrLetterPreview.vue`) and template.
+
+- **Which letter**: HR's files are one text (`templates/hr/appointment_letter/standard.md`) with
+  each role's own duties and performance evaluation (a file per role beside it): Accountant,
+  Content Writer, Digital Marketer, ERP Consultant, Frappe Developer, Graphic Designer, Project
+  Coordinator, and Videographer & Editor. The designation picks one
+  (`offer_letter_text.appointment_role`; an accounts department makes it the accountant's), and
+  the **Letter** field another. Any other role, sales too, starts on **Standard**, whose duties
+  and evaluation are empty: HR writes the duties, and it can't be sent without them.
+- **Its values** are the accepted offer's: name, designation, company, dates, salary, probation,
+  weekly off and notice. A sent offer can't change, so the letter has a **Date of joining** of its
+  own, needed before it is sent; anything else is changed in its text.
+- **Save changes** and **Send email** need the offer accepted and the person allowed to change it
+  on the ERP site. There is no Mark ready: the offer is already fixed, and a corrected letter is
+  sent the same way (**Send again**). The PDF is attached to the Job Offer on the ERP site and
+  goes by email with no link, as HR's letter asks for a signed copy back. **Sent to the
+  applicant** lists each email with the letter that went.
+- The hub keeps all this on the offer's HD Job Offer Letter (`appointment_*`). HRMS's own
+  Appointment Letter record isn't made: it needs a template of its own there, and holds none of
+  the salary, probation or notice.
+
 ## Tests
 
 `helpdesk/tests/test_hr_dashboard.py` (FakeCRM's `hr_rows` stand in for HRMS, answered to
@@ -686,8 +751,11 @@ the person, an older TBO Smart, the cache and Refresh, the roles; HR's work thro
 Smart as the person, a decision forgetting the parts, a stage list with the ERP address,
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
+an applicant deleted with its plan and the hub's own records, and no plan from an older TBO Smart;
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
-letter (only what is filled in, nothing run), its text edited for one offer, and its PDF; a
+letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
+are written, its text edited for one offer, and its PDF; the appointment letter for each role,
+edited and sent only once the offer is accepted; a
 new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason

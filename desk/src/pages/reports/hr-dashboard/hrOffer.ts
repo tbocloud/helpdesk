@@ -42,6 +42,15 @@ export type OfferLetter = {
   details_draft: EmailDraft;
 };
 
+/** The appointment letter of an accepted offer, as OfferLetter has the offer's own. */
+export type AppointmentLetter = Pick<
+  OfferLetter,
+  "letter" | "texts" | "emails" | "draft"
+> & {
+  /** the one HR gave the letter, else the offer's */
+  joining_date: string;
+};
+
 /** Shared by whatever shows the same offer, so one read serves the page. */
 export function offerLetter(name: string) {
   return createResource({
@@ -52,13 +61,11 @@ export function offerLetter(name: string) {
   });
 }
 
-/** A letter offers can go in: a built-in one ("standard", "sales") or one HR wrote. */
+/** A letter offers can go in: a built-in one ("standard", "accounts", "sales") or one HR wrote. */
 export type LetterTemplate = {
   name: string;
   label: string;
   built_in: boolean;
-  /** the built-in letter whose design it has */
-  based_on: "standard" | "sales";
   /** words of the designations and departments that start on it, separated by commas */
   used_for: string | null;
   enabled: 0 | 1;

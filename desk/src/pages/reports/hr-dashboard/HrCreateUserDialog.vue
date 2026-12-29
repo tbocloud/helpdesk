@@ -306,10 +306,11 @@ const teamHelp = computed(() =>
     ? __("The role decides what they see.")
     : TEAM_HELP[team.value]
 );
-const erpRole = computed(
-  () =>
-    division.value &&
-    companyRoles.value.find((r) => r.name === picked.value)?.erp_role
+// in no company the Sales team is a Sales User there (employee_onboarding)
+const erpRole = computed(() =>
+  division.value
+    ? companyRoles.value.find((r) => r.name === picked.value)?.erp_role
+    : picked.value === "Sales Employee" && "Sales User"
 );
 const fullName = computed(() =>
   [firstName.value, lastName.value].filter(Boolean).join(" ").trim()

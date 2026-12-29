@@ -73,11 +73,16 @@ hub user's ID is the email they keep). It also makes their **ERP user** and fill
   (`company_roles.role_job_roles`: its team and its Content, Approve posts, Sales team and
   targets ticks), and their place in the company rules follows the role. Nothing is hard-coded
   per company: the list is each company's own roles (`get_onboarding`).
-- **A role with a sales role on the ERP site** (one that opens Leads: Company Admin, Sales
-  Manager, Sales User) gives it to their ERP user, made just before. The form names it
+- **A role with a sales role on the ERP site** (one that opens Leads or another page that reads
+  the CRM: Company Admin, Sales Manager, Sales User, Sales Employee, Sales Head, Presales
+  Executive; [companies.md](companies.md), `erp_sales_role`) gives it to their ERP user, made just before. The form names it
   (`get_onboarding` gives each role's `erp_role`), and afterwards the row lists what the ERP
   site couldn't do (`create_hub_account`'s `erp_problems`, from `link_erp_user` and
   `HDDivision.apply_erp_roles`); saving People in Settings → Companies gives the role again.
+  A company without an ERP company gives none, and that is listed too. The **Sales team in no
+  company** makes a Sales User there (`give_erp_sales_role`), once the ERP user is linked: the
+  Employee record's User Permission then keeps them to its company. An accepted invite in no
+  company gives none, as no Employee record is linked.
 - **The ERP user** (`link_erp_user`): a user on the ERP site with the same email, made by the
   hub's own connection (HD CRM Settings, as the agent sync does; its **Send Welcome Email**
   setting decides whether the ERP site emails them), or the one already there. Then the

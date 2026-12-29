@@ -186,7 +186,6 @@ const props = defineProps<{
 }>();
 
 type Letter = {
-  based_on: "standard" | "sales";
   sections: LetterSection[];
   name?: string;
   letter_name?: string;
@@ -235,7 +234,6 @@ const changed = computed(
 const preview = createResource({
   url: "helpdesk.api.hr_offer_letters.preview_letter",
   makeParams: () => ({
-    based_on: saved.value?.based_on,
     sections: JSON.stringify(form.value?.sections),
   }),
 });
@@ -268,7 +266,6 @@ const saving = createResource({
       ...form.value,
       name: isNew ? undefined : props.name,
       modified: saved.value?.modified,
-      based_on: saved.value?.based_on,
       enabled: form.value?.enabled ? 1 : 0,
     }),
   }),

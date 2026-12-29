@@ -2,12 +2,11 @@
 	"actions": [],
 	"autoname": "hash",
 	"creation": "2026-12-28 19:00:00.000000",
-	"description": "A job offer letter HR wrote on the hub's Offer letters page, beside the built-in Standard and Sales ones (docs/hr-dashboard.md).",
+	"description": "A job offer letter HR wrote on the hub's Offer letters page, beside the built-in ones (docs/hr-dashboard.md).",
 	"doctype": "DocType",
 	"engine": "InnoDB",
 	"field_order": [
 		"letter_name",
-		"based_on",
 		"used_for",
 		"enabled",
 		"sections"
@@ -20,16 +19,6 @@
 			"label": "Name",
 			"reqd": 1,
 			"unique": 1
-		},
-		{
-			"fieldname": "based_on",
-			"fieldtype": "Select",
-			"in_list_view": 1,
-			"label": "Design",
-			"options": "standard\nsales",
-			"reqd": 1,
-			"set_only_once": 1,
-			"description": "The built-in letter whose layout and placeholders it uses."
 		},
 		{
 			"fieldname": "used_for",
@@ -53,7 +42,7 @@
 		}
 	],
 	"links": [],
-	"modified": "2026-12-28 19:00:00.000000",
+	"modified": "2026-12-29 16:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Offer Letter Template",

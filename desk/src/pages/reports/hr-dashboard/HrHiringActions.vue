@@ -58,6 +58,14 @@
       router.push({ name: 'HrJobOfferLetter', params: { name: doc.name } })
     "
   />
+  <Button
+    v-if="doctype === 'Job Offer' && isAccepted(doc)"
+    size="md"
+    :label="__('Generate appointment letter')"
+    @click="
+      router.push({ name: 'HrAppointmentLetter', params: { name: doc.name } })
+    "
+  />
   <HrOfferEmployeeButton v-if="doctype === 'Job Offer'" :doc="doc" />
 
   <HrScheduleInterviewDialog
@@ -87,6 +95,7 @@ import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRescheduleDialog from "./HrRescheduleDialog.vue";
 import HrScheduleInterviewDialog from "./HrScheduleInterviewDialog.vue";
 import {
+  isAccepted,
   recordRoute,
   timeText,
   type ApplicantInterview,

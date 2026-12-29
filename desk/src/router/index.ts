@@ -690,6 +690,15 @@ const portalRoutes = [
     }),
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // the appointment letter of an accepted job offer, laid out the same
+  {
+    path: "/hr/job-offer/:name/appointment-letter",
+    name: "HrAppointmentLetter",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrAppointmentLetter.vue"),
+    props: true,
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",
