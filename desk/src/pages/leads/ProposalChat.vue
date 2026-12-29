@@ -412,7 +412,11 @@ const STEPS: Step[] = [
   {
     key: "modules",
     ask: () =>
-      __("Which modules? The usual ones for this kind of project are picked."),
+      kind.value === "Digital"
+        ? __("Which services? The usual ones are picked.")
+        : __(
+            "Which modules? The usual ones for this kind of project are picked."
+          ),
     multi: true,
     chips: () =>
       (props.options.catalogue ?? [])

@@ -244,6 +244,7 @@
                 :scoping="state.scoping"
                 :catalogue="priceCatalogue"
                 :main-label="mainLabel"
+                :services="kind === 'Digital'"
                 :home-currency="options.currency || 'INR'"
                 :currencies="options.currencies"
                 :branch-rate="branchRate"
@@ -739,6 +740,11 @@ function generate() {
       missing.value.map((m) => m.label).join(", ")
     );
     focusMissing();
+    return;
+  }
+  // with none, the ERP site would put the template's usual ones back
+  if (kind.value === "Digital" && !state.scoping.modules.length) {
+    error.value = __("To generate, pick at least one service.");
     return;
   }
   if (!ready.value) return;

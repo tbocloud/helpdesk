@@ -244,6 +244,12 @@ says so. On ERP the scoping form doesn't ask the mobile app again (`hidden`). Th
 (`implementationOf`, `withImplementation`, `withAddon`, `erpAddons`) are in `proposals.ts`, shared
 with the chat.
 
+On **Digital Marketing** the modules are the services (Strategy and research, Paid advertising,
+Social media, …, from TBO Smart's catalogue), picked with the same buttons as the ERP modules and
+priced in the same Price card. The words say services, and there is no price by app, as there is
+only one. At least one is needed: the ERP site puts the template's defaults back on a proposal with
+none.
+
 **Price** (`ProposalPriceEstimate.vue`, under the summary once there is a module or a
 customisation): **Price by** (`TabButtons`) chooses how the modules are priced. **Module**: the
 modules by app (**ERPNext** or **Digital Marketing**, **Mobile app**, **Website**), each with its

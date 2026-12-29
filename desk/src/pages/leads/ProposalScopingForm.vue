@@ -3,13 +3,17 @@
   <div class="flex flex-col gap-5">
     <fieldset v-if="asks('modules')" class="flex flex-col gap-2">
       <legend class="mb-1 text-sm font-medium text-ink-gray-8">
-        {{ __("Modules") }}
+        {{ isDigital ? __("Services") : __("Modules") }}
       </legend>
       <p class="text-p-sm text-ink-gray-6">
         {{
-          __(
-            "Each module brings its own pre-written text, scope, deliverables, effort and price."
-          )
+          isDigital
+            ? __(
+                "Each service brings its own pre-written text, scope, deliverables and price."
+              )
+            : __(
+                "Each module brings its own pre-written text, scope, deliverables, effort and price."
+              )
         }}
       </p>
       <div class="flex flex-wrap gap-2" role="group">
@@ -247,6 +251,7 @@ import LucideCheck from "~icons/lucide/check";
 import LucidePlus from "~icons/lucide/plus";
 import LucideX from "~icons/lucide/x";
 import {
+  implementationOf,
   QUESTION_LABELS,
   suits,
   type CatalogueModule,
@@ -274,6 +279,9 @@ const emit = defineEmits<{
 
 const architectureId = `scoping-architecture-${useId()}`;
 const model = computed(() => props.modelValue);
+const isDigital = computed(
+  () => implementationOf(props.solutionType) === "Digital"
+);
 
 function asks(key: Question) {
   if (props.hidden?.includes(key)) return false;

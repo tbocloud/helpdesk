@@ -55,7 +55,7 @@
       :aria-label="__('Custom price')"
     >
       <ProposalPriceRow
-        :label="__('All modules')"
+        :label="services ? __('All services') : __('All modules')"
         :detail="scoping.modules.join(', ')"
         :price="customPrice"
         :set="scoping.custom_price !== null"
@@ -225,6 +225,8 @@ const props = defineProps<{
   prices: Record<string, number>;
   /** what the modules other than the mobile app and the website are grouped as */
   mainLabel: string;
+  /** Digital Marketing: the modules are its services, and there is one app, so no price by app */
+  services?: boolean;
   /** the ERP company's currency, for a proposal without one of its own */
   homeCurrency: string;
   /** what it can be priced in; none hides the choice */
@@ -274,17 +276,24 @@ const currency = computed(() => props.scoping.currency || props.homeCurrency);
 const fmt = (amount: number) =>
   money(amount, currency.value, currency.value === props.homeCurrency);
 
-const basisOptions = [
-  { label: __("Module"), value: "Module" },
-  { label: __("App"), value: "App" },
+const basisOptions = computed(() => [
+  { label: props.services ? __("Service") : __("Module"), value: "Module" },
+  // kept for a proposal already priced by it
+  ...(!props.services || props.scoping.price_basis === "App"
+    ? [{ label: __("App"), value: "App" }]
+    : []),
   { label: __("Custom"), value: "Custom" },
-];
+]);
 const basisHint = computed(
   () =>
     ({
-      Module: __("A price for each module, a line each on the quotation."),
+      Module: props.services
+        ? __("A price for each service, a line each on the quotation.")
+        : __("A price for each module, a line each on the quotation."),
       App: __("One price for each app, a line each on the quotation."),
-      Custom: __("One price for all the modules, one line on the quotation."),
+      Custom: props.services
+        ? __("One price for all the services, one line on the quotation.")
+        : __("One price for all the modules, one line on the quotation."),
     }[props.scoping.price_basis])
 );
 
@@ -395,9 +404,13 @@ const footnote = computed(() =>
           String(dayRateDays.value)
         )
       : "",
-    __(
-      "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures."
-    ),
+    props.services
+      ? __(
+          "List prices are the catalogue's; a service linked to an Item takes the client segment's rate. The proposal's quotation has the final figures."
+        )
+      : __(
+          "List prices are the module catalogue's; a module linked to an Item takes the client segment's rate. The proposal's quotation has the final figures."
+        ),
   ]
     .filter(Boolean)
     .join(" ")
