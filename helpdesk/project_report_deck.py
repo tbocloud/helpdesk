@@ -998,7 +998,7 @@ class Slides:
             note += " " + _(
                 "{0} open projects without a start or an end date are left out."
             ).format(undated)
-        pages_of_rows = [chunk for chunk in pages(shown, TIMELINE_ROWS)]
+        pages_of_rows = list(pages(shown, TIMELINE_ROWS))
         for i, chunk in enumerate(pages_of_rows):
             title = _("Project delivery timeline")
             if len(pages_of_rows) > 1:
