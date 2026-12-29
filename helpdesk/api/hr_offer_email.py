@@ -214,16 +214,17 @@ def checked_email(to: str, subject: str, message: str) -> dict:
 
 
 def email_letter(
-    offer: str,
+    name: str,
     email: dict,
     filename: str,
     content: bytes,
     link: tuple[str, str] | None = None,
+    doctype: str = "Job Offer",
 ) -> dict:
-    """Attach a letter to its Job Offer on the ERP site and email it to the applicant. The answer
-    is the row the hub keeps of the email."""
+    """Attach a letter to its record on the ERP site and email it. The answer is the row the hub
+    keeps of a job offer's email."""
     attached = attach_hr_file(
-        "Job Offer", filename, base64.b64encode(content).decode(), name=offer
+        doctype, filename, base64.b64encode(content).decode(), name=name
     )
     email_applicant(email, link, attachments=[{"fname": filename, "fcontent": content}])
     return {
@@ -258,7 +259,7 @@ def email_applicant(
 def valid_recipients(to: str) -> list[str]:
     recipients = split_emails(to or "")
     if not recipients:
-        frappe.throw(_("Add the applicant's email address."))
+        frappe.throw(_("Add an email address."))
     for address in recipients:
         validate_email_address(address, throw=True)
     return recipients

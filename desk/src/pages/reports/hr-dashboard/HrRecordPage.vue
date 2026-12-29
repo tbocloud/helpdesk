@@ -40,6 +40,21 @@
           :save="saveValues"
         />
         <Button
+          v-if="hasLeft"
+          size="md"
+          :label="__('Experience certificate')"
+          @click="
+            router.push({
+              name: 'HrExperienceCertificate',
+              params: { name: doc.name },
+            })
+          "
+        >
+          <template #prefix>
+            <LucideAward class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+        <Button
           v-if="primary"
           size="md"
           variant="solid"
@@ -172,6 +187,7 @@ import { Badge, Button, Dialog, Dropdown, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
+import LucideAward from "~icons/lucide/award";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import HrDeleteDialog from "./HrDeleteDialog.vue";
@@ -235,6 +251,10 @@ const docstatus = computed(() => Number(doc.value.docstatus ?? 0));
 const USER_FIELD = "user_id";
 const accounts = computed(
   () => props.doctype === "Employee" && !isNew.value && !!doc.value.name
+);
+// saved as Left, so the certificate reads what the page shows
+const hasLeft = computed(
+  () => accounts.value && doc.value.status === "Left" && !changed.value
 );
 const userSection = computed(() =>
   answer.value?.tabs.some((t) =>

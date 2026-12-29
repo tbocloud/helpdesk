@@ -174,9 +174,10 @@ def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
 
 
 def render_letter(
-    doc: dict, sections: list[dict], title: str, appointment: bool = False
+    doc: dict, sections: list[dict], title: str, appointment_number: str | None = None
 ) -> str:
-    """The offer's letter, or the appointment letter after it, with these sections as its text."""
+    """The offer's letter, or with its serial number the appointment letter after it, with these
+    sections as its text."""
     sections = filled_sections(sections, letter_values(doc))
     brand = report_brand(doc.get("company"))
     headed = [s for s in sections if s["heading"]]
@@ -188,7 +189,7 @@ def render_letter(
         {
             "brand": brand,
             "title": title,
-            "appointment": appointment,
+            "appointment": appointment_number,
             "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,
             "position": doc.get("designation") or BLANK,
