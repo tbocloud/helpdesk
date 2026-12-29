@@ -63,7 +63,13 @@ def leads_by(metric=None, **params):
     if metric == "meetings":
         rows = [
             make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent"),
-            make_lead_row("LD-2", "Unicorn Coach Works", "First Meeting Completed"),
+            make_lead_row(
+                "LD-2",
+                "Unicorn Coach Works",
+                "First Meeting Completed",
+                owner=SALES,
+                owner_name="Sia Sales",
+            ),
         ]
     else:
         rows = [make_lead_row("LD-1", "Kesera Interiors", "Proposal Sent")]
@@ -199,6 +205,24 @@ class TestSalesReport(FrappeTestCase):
         self.assertEqual(report["employee_name"], "Sia Sales")
         # the head holds no Sales Employee role, so isn't offered as a salesperson
         self.assertEqual({p["user"] for p in report["people"]}, {SALES, OTHER})
+
+    def test_a_head_reads_everyones_month_in_one_report(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "team_targets", return_value=[]) as team_targets:
+            report = api.get_employee_report(employee=api.EVERYONE, fresh=1)
+        self.assertEqual((report["employee"], report["errors"]), (None, {}))
+        self.assertEqual({p["user"] for p in report["people"]}, {SALES, OTHER})
+        team_targets.assert_called_once()
+        for name in ("get_overview", "list_leads", "get_proposal_money"):
+            self.assertEqual({p.get("owner") for p in self.calls_of(name)}, {None})
+        # the slides say whose each lead is
+        (page,) = api.deck(report, "Sales report")["board"]["pages"]
+        self.assertEqual([card["owner"] for card in page["met"]], ["Sia Sales"])
+
+    def test_a_salesperson_cannot_read_everyones_month(self):
+        frappe.set_user(SALES)
+        with self.assertRaises(frappe.PermissionError):
+            api.get_employee_report(employee=api.EVERYONE)
 
     def test_a_refused_part_leaves_the_rest(self):
         self.crm.lead_answers["list_leads"] = LeadsUnavailableError(
@@ -437,6 +461,7 @@ class TestSalesReport(FrappeTestCase):
         with patch.object(api, "team_targets", return_value=[]):
             for report in (
                 api.build_employee(first, SALES, 1),
+                api.build_employee(first, None, 1),
                 api.build_head(first, 1),
             ):
                 deck = api.deck(report, "Sales report")
