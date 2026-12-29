@@ -1,5 +1,6 @@
 {#- a job offer's letter (helpdesk.api.hr_hiring.offer_letter): the page's live
-preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
+preview and its PDF. Its sections are job_offer_letter_standard.md, or HR's own
+text for the offer -#} {% extends "helpdesk/templates/signoff/letter_base.html"
 %} {% block doc_type %}{{ _("Job offer") }}{% endblock %} {% block body %}
 <table style="width: 100%; margin-bottom: 18px">
   <tr>
@@ -18,75 +19,13 @@ preview and its PDF -#} {% extends "helpdesk/templates/signoff/letter_base.html"
 </table>
 
 <h1 data-field="designation">{{ heading|e }}</h1>
-{% for sentence in opening %}
-<p data-field="{{ 'company' if loop.index == 2 else '' }}">{{ sentence|e }}</p>
-{% endfor %} {% if facts %}
-<h2>{{ _("Your role") }}</h2>
-<table
-  class="facts"
-  data-field="department grade employment_type branch date_of_joining"
->
-  {% for label, value in facts %}
-  <tr>
-    <th>{{ label|e }}</th>
-    <td>{{ value|e }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% endif %} {% if ctc or components %}
-<h2>{{ _("Compensation") }}</h2>
-{% if ctc %}
-<p data-field="ctc salary_structure currency base variable">{{ ctc|e }}</p>
-{% endif %} {% if components %}
-<table class="list" data-field="ctc_breakup">
-  <thead>
-    <tr>
-      <th>{{ _("Component") }}</th>
-      <th style="text-align: right">{{ _("Per pay cycle") }}</th>
-      <th style="text-align: right">{{ _("Yearly") }}</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for row in components %} {% set weight = "font-weight: 600" if row.total
-    else "" %}
-    <tr>
-      <td style="{{ weight }}">{{ row.name|e }}</td>
-      <td style="text-align: right; {{ weight }}">{{ row.per_cycle|e }}</td>
-      <td style="text-align: right; {{ weight }}">{{ row.yearly|e }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% endif %} {% if policies or leaves %}
-<h2>{{ _("Working with us") }}</h2>
-<table
-  class="facts"
-  data-field="probation_period_days notice_period_during_probation notice_number_of_days working_hours weekly_off_days total_public_holidays leave_policy leave_allocations"
->
-  {% for label, value in policies + leaves %}
-  <tr>
-    <th>{{ label|e }}</th>
-    <td>{{ value|e }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% endif %} {% if offer_terms %}
-<h2>{{ _("Terms of the offer") }}</h2>
-<table class="list" data-field="offer_terms job_offer_term_template">
-  <tbody>
-    {% for term, value in offer_terms %}
-    <tr>
-      <td style="width: 32%; font-weight: 600">{{ term|e }}</td>
-      <td style="white-space: pre-line">{{ value|e }}</td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %} {% if terms %}
-<h2 data-field="terms select_terms">{{ _("Terms and conditions") }}</h2>
-{{ terms }} {% endif %}
-
-<p style="margin-top: 18px" data-field="offer_valid_till">{{ closing|e }}</p>
+{% for section in sections %}
+<div data-field="section-{{ section.index }}">
+  {% if section.heading %}
+  <h2>{{ section.heading }}</h2>
+  {% endif %} {{ section.body }}
+</div>
+{% endfor %}
 <table class="signatures">
   <tr>
     {% for who, name in [(_("For {0}").format(company), ""), (_("Accepted by"),

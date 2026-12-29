@@ -162,7 +162,7 @@ def is_sales_role(offer: dict) -> bool:
 
 def check_offer_open(offer: dict):
     """A job offer marked ready to send stays as it is until it is reopened. A mark left by a
-    deleted offer that had this number doesn't count (hr_offer_email.kept_letter)."""
+    deleted offer that had this number doesn't count (hr_hiring.kept_letter)."""
     kept = offer.get("name") and frappe.db.get_value(
         "HD Job Offer Letter", offer["name"], ["ready", "offer_created"], as_dict=True
     )
@@ -173,6 +173,12 @@ def check_offer_open(offer: dict):
                 "This job offer is marked ready to send. Reopen it on its letter page to change it."
             )
         )
+
+
+def check_interviewers(interview: dict):
+    """A new interview names who holds it, which HRMS itself doesn't ask."""
+    if not any(i.get("interviewer") for i in interview.get("interview_details") or []):
+        frappe.throw(_("Add at least one interviewer."))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -188,6 +194,8 @@ def save_hr_doc(
     require_action("hr-steps", "edit" if doc.get("name") else "create")
     if doc.get("doctype") == "Job Offer" and action == "Save":
         check_offer_open(doc)
+    if doc.get("doctype") == "Interview" and not doc.get("name"):
+        check_interviewers(doc)
     if offers_applicant(doc.get("doctype"), from_doctype):
         # already filled as the page opened
         from_doctype = from_name = None

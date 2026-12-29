@@ -11,7 +11,6 @@ import frappe
 from frappe import _
 from frappe.utils import (
     cint,
-    cstr,
     escape_html,
     get_fullname,
     now_datetime,
@@ -20,18 +19,18 @@ from frappe.utils import (
 )
 
 from helpdesk.api.hr_actions import attach_hr_file, hr_call, read_hr_doc, save_hr_doc
-from helpdesk.api.hr_hiring import letter_for, offer_file
+from helpdesk.api.hr_hiring import kept_letter, letter_for, offer_file
 from helpdesk.api.hr_report import require_access
 from helpdesk.company_roles import require_action
+from helpdesk.offer_letter_text import clean_sections, default_sections
 from helpdesk.recruitment_emails import SETTINGS, check_can_send, sender
 
-LETTER = "HD Job Offer Letter"
 ANSWERED = {"Accepted", "Rejected", "Cancelled"}
 
 
 @frappe.whitelist()
 def get_offer_letter(name: str) -> dict:
-    """{ready, letter, emails: [{sent_on, sent_by, sent_to, subject, message, file_url}] the
+    """{ready, letter, texts: {letter: its sections as HR changed them}, emails: [{sent_on, sent_by, sent_to, subject, message, file_url}] the
     latest first, employee made from it, answer: {status, on, by}, details: {sent_on, sent_to,
     received_on}, draft and details_draft: {to, subject, message}} for an offer the person may
     read on the ERP site."""
@@ -54,6 +53,7 @@ def get_offer_letter(name: str) -> dict:
     return {
         "ready": bool(kept.ready),
         "letter": kept.letter or None,
+        "texts": kept.kept_texts(),
         "emails": emails,
         "employee": employee_of(doc),
         "answer": {
@@ -76,15 +76,42 @@ def get_offer_letter(name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def set_offer_ready(name: str, ready: bool, letter: str | None = None) -> None:
     """Mark a draft offer ready to send with the `letter` picked, or reopen it."""
-    require_action("hr-steps", "edit")
-    answer = read_hr_doc("Job Offer", name)
-    if cint(answer["doc"].get("docstatus")) or not answer["permissions"]["save"]:
-        frappe.throw(_("This job offer can't be changed any more."))
-    kept = kept_letter(answer["doc"])
+    kept = draft_letter(name)
     kept.ready = cint(ready)
     if letter:
         kept.letter = letter
     kept.save(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_offer_text(name: str, letter: str, texts: dict | str) -> None:
+    """Keep HR's own text of a draft offer's letters, {letter: its sections}, and the `letter`
+    picked. A text the same as the hub's isn't kept, so it follows the hub's."""
+    texts = frappe.parse_json(texts) if isinstance(texts, str) else texts
+    kept = draft_letter(name)
+    if kept.ready:
+        frappe.throw(
+            _("This job offer is marked ready to send. Reopen it to change it.")
+        )
+    own = kept.kept_texts()
+    for key, sections in texts.items():
+        sections = clean_sections(sections)
+        if sections == default_sections(key):
+            own.pop(key, None)
+        else:
+            own[key] = sections
+    kept.update({"letter": letter, "texts": frappe.as_json(own) if own else None})
+    kept.save(ignore_permissions=True)
+
+
+def draft_letter(name: str):
+    """What the hub keeps of an offer's letter, for someone who may change the offer while it
+    is a draft."""
+    require_action("hr-steps", "edit")
+    answer = read_hr_doc("Job Offer", name)
+    if cint(answer["doc"].get("docstatus")) or not answer["permissions"]["save"]:
+        frappe.throw(_("This job offer can't be changed any more."))
+    return kept_letter(answer["doc"])
 
 
 @frappe.whitelist(methods=["POST"])
@@ -97,7 +124,7 @@ def send_offer(name: str, to: str, subject: str, message: str) -> None:
     doc, kept = submitted_offer(name)
 
     letter = kept.letter or letter_for(doc)
-    filename, content = offer_file(doc, letter)
+    filename, content = offer_file(doc, letter, kept.kept_texts())
     attached = attach_hr_file(
         "Job Offer", filename, base64.b64encode(content).decode(), name=name
     )
@@ -204,22 +231,6 @@ def email_applicant(email: dict, link: str, link_label: str, attachments=None) -
         message=f'<p>{text}</p><p><a href="{link}">{link_label}</a></p>',
         attachments=attachments,
     )
-
-
-def kept_letter(offer: dict):
-    """What the hub keeps of an offer's letter, blank when nothing is kept yet, or only of a
-    deleted offer: HRMS gives the last offer's number again once it is deleted."""
-    created = cstr(offer.get("creation"))
-    if not frappe.db.exists(LETTER, offer["name"]):
-        return frappe.get_doc(
-            {"doctype": LETTER, "job_offer": offer["name"], "offer_created": created}
-        )
-    kept = frappe.get_doc(LETTER, offer["name"])
-    if kept.offer_created != created:
-        # what the last one leaves: its link, answer and emails were about someone else
-        kept.delete(ignore_permissions=True)
-        return kept_letter(offer)
-    return kept
 
 
 def valid_recipients(to: str) -> list[str]:

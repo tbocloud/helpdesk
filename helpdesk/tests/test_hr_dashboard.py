@@ -930,7 +930,7 @@ class TestHrDashboard(FrappeTestCase):
         for text in (
             "INR 15,000/- (Rupees Fifteen Thousand Only)",
             "3 months",
-            "60 working days",
+            "60</span> working days",
             "Monday to Saturday",
             "21 December 2026",
             "Asha &lt;b&gt;Rao",
@@ -957,6 +957,94 @@ class TestHrDashboard(FrappeTestCase):
             preview(designation="Executive", department="Sales - TBO")["letter"],
             "sales",
         )
+
+    def test_hr_edits_the_offer_letters_text_for_one_offer(self):
+        doc = {
+            "name": "HR-OFF-TEXT",
+            "docstatus": 0,
+            "applicant_name": "Asha Rao",
+            "designation": "Sales Executive",
+            "company": "TBO India",
+            "probation_period_days": 90,
+        }
+        self.crm.lead_answers["get_hr_doc"] = lambda **_kwargs: {
+            "doc": dict(doc),
+            "permissions": {"save": True},
+        }
+
+        def as_hr(method, *args):
+            return run_as_user(HR, lambda: method(*args))
+
+        def kept_texts():
+            return as_hr(hr_offer_email.get_offer_letter, doc["name"])["texts"]
+
+        def save(sections):
+            as_hr(
+                hr_offer_email.save_offer_text,
+                doc["name"],
+                "sales",
+                {"sales": sections},
+            )
+
+        first = as_hr(hr_hiring.preview_job_offer, doc)
+        self.assertIn("probation period", first["placeholders"])
+        sections = first["sections"]
+        leave = next(s for s in sections if s["key"] == "leave")
+        leave["enabled"] = 0
+        probation = next(s for s in sections if s["key"] == "probation")
+        probation["body"] = (
+            "**Two** reviews <script>alert(1)</script> in {probation period}.\n"
+            "- Valid till {valid till}\n- Kept"
+        )
+        # as the page sends them, with marks of its own
+        probation["edited"] = 1
+        save(sections)
+        texts = kept_texts()
+        self.assertNotIn("edited", texts["sales"][2])
+
+        with patch(
+            "helpdesk.api.hr_hiring.document_file",
+            side_effect=lambda html, title: (title, html.encode()),
+        ):
+            as_hr(hr_hiring.job_offer_pdf, doc["name"], "sales")
+        html = frappe.response.filecontent.decode()
+        self.assertIn("<strong>Two</strong> reviews &lt;script&gt;", html)
+        self.assertIn('data-field="probation_period_days">3 months</span>.', html)
+        self.assertIn("<ul><li>Kept</li></ul>", html)
+        self.assertNotIn("Casual Leave", html)
+        # numbered without the one switched off
+        self.assertIn("10. Notice period", html)
+        # the other letter keeps the hub's text
+        standard = as_hr(hr_hiring.preview_job_offer, doc, "standard", texts)
+        self.assertNotIn("reviews", standard["html"])
+
+        # ready, the text can't change either
+        as_hr(hr_offer_email.set_offer_ready, doc["name"], True)
+        with self.assertRaises(frappe.ValidationError):
+            save(sections)
+        as_hr(hr_offer_email.set_offer_ready, doc["name"], False)
+        # put back as the hub has it, nothing is kept
+        save(as_hr(hr_hiring.preview_job_offer, doc)["sections"])
+        self.assertEqual(kept_texts(), {})
+        with self.assertRaises(frappe.PermissionError):
+            run_as_user(
+                OUTSIDER,
+                lambda: hr_offer_email.save_offer_text(doc["name"], "sales", {}),
+            )
+
+    def test_a_new_interview_needs_an_interviewer(self):
+        self.crm.lead_answers["save_hr_doc"] = {"doctype": "Interview", "doc": {}}
+
+        def save(**values):
+            doc = {"doctype": "Interview", **values}
+            run_as_user(HR, lambda: hr_actions.save_hr_doc(doc))
+
+        for rows in ([], [{"interviewer": None}]):
+            with self.assertRaises(frappe.ValidationError):
+                save(interview_details=rows)
+        save(interview_details=[{"interviewer": HR}])
+        # one made before this can still be changed
+        save(name="INT-1")
 
     def test_the_offer_pdf_is_the_saved_offer(self):
         self.crm.lead_answers["get_hr_doc"] = {

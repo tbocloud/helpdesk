@@ -50,7 +50,7 @@
           <div class="ml-auto flex items-center gap-1">
             <Switch
               :model-value="isOn(block)"
-              :aria-label="__('Show {0} in the proposal', label(block))"
+              :aria-label="__('Show {0}', label(block))"
               :disabled="!editable"
               @update:model-value="update(i, { enabled: $event ? 1 : 0 })"
             />
@@ -61,10 +61,14 @@
                 :label="
                   block.ai
                     ? __('Regenerate {0}', label(block))
+                    : resetLabel
+                    ? `${resetLabel}: ${label(block)}`
                     : __('Reset {0} to the library', label(block))
                 "
                 :tooltip="
-                  block.ai ? __('Regenerate (AI)') : __('Reset to library')
+                  block.ai
+                    ? __('Regenerate (AI)')
+                    : resetLabel || __('Reset to library')
                 "
                 :loading="busy === i"
                 @click="emit('regenerate', i)"
@@ -167,7 +171,8 @@
             :placeholder="guidance[block.section_type] || ''"
             :description="
               editable && !withGuidance
-                ? __(
+                ? hint ||
+                  __(
                     'A blank line starts a paragraph; “- ” a list item; “## ” a subheading; “a | b” lines a table; “A → B” a workflow; “> ” a highlight; a “Figure | label” table big numbers.'
                   )
                 : ''
@@ -190,6 +195,7 @@
     </ol>
     <div v-if="editable" class="flex flex-wrap items-end gap-2">
       <FormControl
+        v-if="sectionTypes.length > 1"
         v-model="newType"
         type="select"
         class="w-60"
@@ -236,6 +242,12 @@ const props = defineProps<{
   withGuidance?: boolean;
   /** the proposal the sections belong to; with it, sections take an image */
   proposal?: string;
+  /** how the text is typed, when it isn't as a proposal's */
+  hint?: string;
+  /** what putting a section back reads, when its text isn't from the library */
+  resetLabel?: string;
+  /** every section starts shut */
+  collapsed?: boolean;
   /** the section being regenerated */
   busy?: number | null;
 }>();
@@ -275,6 +287,7 @@ function isOn(block: ProposalSection) {
 /** What people write themselves opens by default; data sections and sections off stay shut. */
 function openByDefault(block: TemplateSection) {
   return (
+    !props.collapsed &&
     isOn(block) &&
     (!!props.withGuidance ||
       !!block.ai ||

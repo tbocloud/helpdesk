@@ -3,6 +3,7 @@
  * whether it is ready to send, the emails it went in, the applicant's answer and personal
  * details, and the employee made from it.
  */
+import type { TemplateSection } from "@/pages/leads/proposals";
 import { createResource } from "frappe-ui";
 
 export type OfferEmail = {
@@ -16,9 +17,14 @@ export type OfferEmail = {
 
 export type EmailDraft = { to: string; subject: string; message: string };
 
+/** A section of the letter's text; `key` names the hub's own one it came from. */
+export type LetterSection = TemplateSection & { key?: string };
+
 export type OfferLetter = {
   ready: boolean;
   letter: string | null;
+  /** HR's own text, by letter; none for one in the hub's own words */
+  texts: Record<string, LetterSection[]>;
   /** the latest first */
   emails: OfferEmail[];
   employee: string | null;

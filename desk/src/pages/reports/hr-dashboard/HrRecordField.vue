@@ -86,6 +86,17 @@
     :label="label"
     @update:model-value="emit('update:modelValue', $event)"
   />
+  <!-- a browser's own time input follows the computer's clock, so many show no AM or PM -->
+  <TimePicker
+    v-else-if="field.fieldtype === 'Time'"
+    :model-value="modelValue ?? ''"
+    :format="TIME_FORMAT"
+    :placeholder="__('e.g. 10:30 AM')"
+    :label="label"
+    :required="required"
+    :description="field.description ?? undefined"
+    @update:model-value="emit('update:modelValue', $event)"
+  />
   <FormControl
     v-else
     :model-value="modelValue ?? ''"
@@ -101,13 +112,20 @@
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { isContentEmpty } from "@/utils";
-import { Duration, FormControl, Rating, TextEditor } from "frappe-ui";
+import {
+  Duration,
+  FormControl,
+  Rating,
+  TextEditor,
+  TimePicker,
+} from "frappe-ui";
 import { computed } from "vue";
 import HrAttachField from "./HrAttachField.vue";
 import HrLinkField from "./HrLinkField.vue";
 import {
   ATTACH_TYPES,
   NUMBER_TYPES,
+  TIME_FORMAT,
   valueText,
   WIDE_TYPES,
   type Doc,
@@ -154,7 +172,6 @@ const inputType = computed(() => {
   if (WIDE_TYPES.has(type)) return "textarea";
   if (type === "Date") return "date";
   if (type === "Datetime") return "datetime";
-  if (type === "Time") return "time";
   if (NUMBER_TYPES.has(type)) return "number";
   if (type === "Phone") return "tel";
   if (type === "Password") return "password";

@@ -297,8 +297,9 @@ table's record ID opens it (the small icon beside it still opens the record on t
   one starts folded, as on the desk) and their columns side by side, and every field the
   person may read on the ERP site (field permission levels apply; hidden fields and those that
   need the desk's own scripts, such as buttons and HTML, are left out). A Job Opening's
-  "Application Web Form Route" isn't shown either (`hrRecord.ts` `UNUSED_FIELDS`; owner,
-  2026-12-26): people apply on the careers site, not on an ERP web form; its Route
+  "Application Web Form Route" and "Publish Applications Received" aren't shown either
+  (`hrRecord.ts` `UNUSED_FIELDS`; owner, 2026-12-26 and 2026-12-28): people apply on the careers
+  site, which never shows how many applied, not on an ERP web form; its Route
   shows as "Website link", the opening's page there (`HrCareersLink.vue`). The desk's conditions
   (`depends_on`, `mandatory_depends_on`, `read_only_depends_on`, `eval:` expressions included)
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
@@ -388,7 +389,10 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   Interview (HRMS has none); an ERP site on an older TBO Smart hasn't them and isn't asked. They
   go in the interview emails. The round is an Interview Type (HRMS 16; an Interview Round
   before it), and picking one shows what it is about (skills, expected rating, designation,
-  description) and fills in its interviewers. One round is needed; **Add round** gives up to
+  description) and fills in its interviewers. At least one interviewer is needed (owner,
+  2026-12-28; HRMS doesn't ask, so `save_hr_doc` refuses a new interview without one). Times are
+  picked and shown with AM or PM here and on every other HR page (`TIME_FORMAT`): a browser's own
+  time box follows the computer's clock, so many showed none. One round is needed; **Add round** gives up to
   three in all, counting those the applicant has. With three or more, one more can still be
   scheduled at a time. Said before HRMS would refuse it: a round for another designation, a
   round the applicant already has, an end before the start. Rounds are saved one after another:
@@ -420,8 +424,9 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   or department with "sales" or "business development" in it (`hr_actions.is_sales_role`), and
   the **Letter** field picks the other. The pick isn't saved on the offer.
   The Sales letter (`helpdesk/templates/hr/job_offer_letter_sales.html`, asked for on 2026-12-27)
-  is HR's own, on the hub's default Letter Head on every page. Its clauses are fixed, among them
-  the working hours, the leave and the incentive amounts. The offer fills the name, designation,
+  is HR's own, on the hub's default Letter Head on every page. Its numbered clauses, among them
+  the working hours, the leave and the incentive amounts, start as `job_offer_letter_sales.md`
+  has them. The offer fills the name, designation,
   company, dates, monthly salary (HRMS's gross pay, else a twelfth of the CTC; in rupees unless
   the offer has a currency), probation, notice, weekly off, further terms and the salary
   break-up; a needed value still empty prints as a blank line. A new sales offer starts at 90
@@ -432,8 +437,18 @@ and their open offer (TBO Smart's `get_hr_rows`); every record is made and saved
   the PDF (`job_offer_pdf`): the role, compensation with its break-up, probation, notice and
   leave, the offer's terms, and a place for both to sign. What isn't filled in is left out, so
   an HRMS without those fields gives a shorter letter; pay shows only to who may read it on the
-  ERP site. The opening and closing sentences are fixed; the offer's own wording goes in its
-  Terms and Conditions.
+  ERP site. Its text starts as `job_offer_letter_standard.md` has it.
+- **Editing the letter's text** (owner, 2026-12-28), for one offer, on the left of the letter page
+  as a proposal's sections are (the same `ProposalBlocks.vue`): each section opens to its heading
+  and text, and can be switched off, moved, removed, added or reset to the standard text;
+  **Reset all** puts the whole letter back. The numbers of the Sales letter's clauses follow. The
+  text is typed as a proposal's, and `{position}`, `{monthly salary}` and the like fill in from the
+  offer, so a later change of salary still reaches a clause HR reworded; a paragraph naming a
+  value the offer leaves empty is left out (`helpdesk/offer_letter_text.py`). What is typed is
+  escaped. **Save changes** keeps it with the letter picked (`hr_offer_email.save_offer_text`, on
+  HD Job Offer Letter `texts`), only where it differs from the standard text; the PDF and the
+  email use it. It locks with the offer: ready to send, or sent. The letter's header, signatures,
+  the Sales letter's acknowledgement and salary table aren't edited here.
 
 #### Sending the offer
 
@@ -648,7 +663,8 @@ Smart as the person, a decision forgetting the parts, a stage list with the ERP 
 lists' filters and new records made from another passed through, a record page's workflow
 action, desk buttons, fetched values and files passed through, and HR's work only for HR;
 an applicant's interviews and open offer, a job offer filled from the applicant, the offer
-letter (only what is filled in, nothing run) and its PDF;
+letter (only what is filled in, nothing run), its text edited for one offer, and its PDF; a
+new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
 (the hub account made from the record: `test_employee_onboarding.py`);

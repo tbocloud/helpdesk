@@ -78,6 +78,7 @@
       <HrRecordTable
         v-if="interviewers"
         :label="__('Interviewers')"
+        required
         :rows="doc[interviewers.fieldname] ?? []"
         :fields="answer.children[interviewers.options ?? ''] ?? []"
         :parent="doc"
@@ -265,8 +266,13 @@ const problem = computed(() => {
       props.applicant.designation || __("no designation")
     );
   const times = timesProblem(doc.value.from_time, doc.value.to_time);
-  if (times || !checked.value || !missing.value.length) return times;
-  return __("Fill in {0} first.", missing.value.join(", "));
+  if (times || !checked.value) return times;
+  if (missing.value.length)
+    return __("Fill in {0} first.", missing.value.join(", "));
+  // HRMS itself doesn't ask who holds it
+  return interviewers.value && !interviewerRows().some((i) => i.interviewer)
+    ? __("Add at least one interviewer.")
+    : "";
 });
 function applicantName() {
   return props.applicant.applicant_name || props.applicant.name;

@@ -162,7 +162,11 @@ class TestRecruitmentEmails(FrappeTestCase):
             return [c.args[0] for c in enqueue.call_args_list if c.args]
 
         def save(doctype="Interview"):
-            return lambda: hr_actions.save_hr_doc({"doctype": doctype})
+            doc = {
+                "doctype": doctype,
+                "interview_details": [{"interviewer": LEAD[0]}],
+            }
+            return lambda: hr_actions.save_hr_doc(doc)
 
         def cancel():
             hr_actions.act_on_hr_doc("Interview", "INT-1", "cancel")

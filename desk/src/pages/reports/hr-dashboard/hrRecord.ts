@@ -219,10 +219,14 @@ export function isEmpty(value: unknown) {
 }
 
 /**
- * Fields of the ERP site's own pages that the hub has no use for: a Job Opening's web form
- * route, as people apply on the hub's careers site (docs/careers-site.md).
+ * Fields of the ERP site's own jobs page that the hub has no use for: a Job Opening's web form
+ * route and its count of applications, as people apply on the hub's careers site
+ * (docs/careers-site.md).
  */
-const UNUSED_FIELDS = new Set(["job_application_route"]);
+const UNUSED_FIELDS = new Set([
+  "job_application_route",
+  "publish_applications_received",
+]);
 
 /** Whether a field shows: the hub uses it, can draw it and its own condition holds. */
 export function isShown(field: RecordField, doc: Doc, parent?: Doc) {
@@ -311,6 +315,15 @@ export function missingFields(answer: RecordAnswer, doc: Doc): string[] {
   return out;
 }
 
+/** How times of day read and are typed: "2:30 PM". */
+export const TIME_FORMAT = "h:mm A";
+
+/** A Time value ("14:30:00", or "9:00:00" for an early hour) as "2:30 PM". */
+export function timeText(value: string) {
+  const [hours, minutes] = value.split(":").map(Number);
+  return dayjs().hour(hours).minute(minutes).format(TIME_FORMAT);
+}
+
 /** A value as the page reads it when it can't be changed. */
 export function valueText(field: RecordField, value: unknown): string {
   if (field.fieldtype === "Check") return value ? __("Yes") : __("No");
@@ -321,10 +334,7 @@ export function valueText(field: RecordField, value: unknown): string {
     case "Datetime":
       return dayjs(value as string).format("D MMM YYYY, HH:mm");
     case "Time":
-      // the ERP site writes an early hour with one digit: "9:00:00"
-      return String(value)
-        .replace(/^(\d):/, "0$1:")
-        .slice(0, 5);
+      return timeText(String(value));
     case "Currency":
     case "Float":
       return Number(value).toLocaleString(undefined, {

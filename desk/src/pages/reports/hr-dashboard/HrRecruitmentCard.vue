@@ -196,7 +196,10 @@
                 <span class="shrink-0 text-right text-xs text-ink-gray-7">
                   <span class="block font-mono tabular-nums">{{
                     i.from_time
-                      ? [i.from_time, i.to_time].filter(Boolean).join("–")
+                      ? [i.from_time, i.to_time]
+                          .filter(Boolean)
+                          .map(timeText)
+                          .join(" – ")
                       : "—"
                   }}</span>
                   <span class="text-ink-gray-6">{{
@@ -264,6 +267,7 @@ import {
   daysText,
   type Recruitment,
 } from "./hrDashboard";
+import { timeText } from "./hrRecord";
 
 const props = defineProps<{
   part: { loading: boolean; error: unknown; data: Recruitment | null };

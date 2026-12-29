@@ -88,6 +88,7 @@ import HrRescheduleDialog from "./HrRescheduleDialog.vue";
 import HrScheduleInterviewDialog from "./HrScheduleInterviewDialog.vue";
 import {
   recordRoute,
+  timeText,
   type ApplicantInterview,
   type Doc,
   type RecordField,
@@ -124,6 +125,7 @@ const interviewOptions = computed(() =>
     label: [
       i.round,
       i.scheduled_on && dayjs(i.scheduled_on).format("D MMM YYYY"),
+      i.from_time && timeText(i.from_time),
       i.status,
     ]
       .filter(Boolean)

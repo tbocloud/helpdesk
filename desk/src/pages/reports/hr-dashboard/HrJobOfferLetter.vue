@@ -47,7 +47,7 @@
           v-if="open && changed"
           size="md"
           :label="__('Save changes')"
-          :loading="saving.loading"
+          :loading="saving.loading || savingText.loading"
           @click="saveChanges"
         />
         <!-- read-only while it is ready; a sent offer is submitted and stays so -->
@@ -151,8 +151,8 @@
               :aria-label="__('Letter')"
             >
               <FormControl
-                :model-value="chosen || letter.data?.letter"
-                :disabled="!open || !isDraft"
+                :model-value="current"
+                :disabled="!textOpen"
                 type="select"
                 :label="__('Letter')"
                 :options="LETTERS"
@@ -162,6 +162,44 @@
                   )
                 "
                 @update:model-value="picked = $event"
+              />
+            </section>
+            <section
+              v-if="standardText.length"
+              class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
+              :aria-label="__('Letter text')"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-p-sm text-ink-gray-7">
+                  {{
+                    __(
+                      "Open a section to change the letter's text. It changes for this offer only."
+                    )
+                  }}
+                </p>
+                <Button
+                  v-if="textOpen && ownText"
+                  size="sm"
+                  variant="ghost"
+                  :label="__('Reset all')"
+                  :tooltip="
+                    __('Put the whole letter back to the standard text')
+                  "
+                  @click="setText(standardText)"
+                />
+              </div>
+              <ProposalBlocks
+                :key="current"
+                :sections="sections"
+                :editable="textOpen"
+                :guidance="{}"
+                :section-types="['Custom']"
+                :hint="textHint"
+                :reset-label="__('Reset to the standard text')"
+                collapsed
+                @update:sections="setText"
+                @regenerate="resetSection"
+                @active="followSection"
               />
             </section>
             <!-- a click too: Safari doesn't focus a button that is clicked -->
@@ -249,6 +287,7 @@
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { useGoBack } from "@/composables/goBack";
 import { useScreenSize } from "@/composables/screen";
+import ProposalBlocks from "@/pages/leads/ProposalBlocks.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
@@ -280,7 +319,7 @@ import HrOfferEmails from "./HrOfferEmails.vue";
 import HrOfferEmployeeButton from "./HrOfferEmployeeButton.vue";
 import HrRecordForm from "./HrRecordForm.vue";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
-import { offerLetter } from "./hrOffer";
+import { offerLetter, type LetterSection } from "./hrOffer";
 import { recordRoute, stateOf } from "./hrRecord";
 import { useHrRecord } from "./useHrRecord";
 
@@ -289,9 +328,21 @@ const props = defineProps<{ name: string }>();
 const offer = recordRoute("Job Offer", props.name);
 const { goBack } = useGoBack(offer);
 const { isMobileView } = useScreenSize();
-const { answer, doc, error, load, saving, changed, editable, save } =
-  useHrRecord(() => ({ doctype: "Job Offer", name: props.name }));
+const {
+  answer,
+  doc,
+  error,
+  load,
+  saving,
+  changed: formChanged,
+  editable,
+  save,
+} = useHrRecord(() => ({ doctype: "Job Offer", name: props.name }));
 load.fetch();
+/** the letters' text changed here and not saved yet, by letter */
+const edits = ref<Record<string, LetterSection[]>>({});
+const textChanged = computed(() => Object.keys(edits.value).length > 0);
+const changed = computed(() => formChanged.value || textChanged.value);
 
 const kept = offerLetter(props.name);
 const isDraft = computed(() => Number(doc.value.docstatus ?? 0) === 0);
@@ -299,6 +350,8 @@ const isDraft = computed(() => Number(doc.value.docstatus ?? 0) === 0);
 const open = computed(
   () => editable.value && !(isDraft.value && kept.data?.ready)
 );
+/** the letter and its text can be changed: once sent, they stay as they went */
+const textOpen = computed(() => open.value && isDraft.value);
 const sent = computed(() => !!kept.data?.emails.length);
 const sendOpen = ref(false);
 const canSend = computed(
@@ -315,7 +368,7 @@ const marking = createResource({
     name: props.name,
     ready: !kept.data.ready,
     // the one just picked, also while its preview is still on its way
-    letter: chosen.value || letter.data?.letter,
+    letter: current.value,
   }),
   onSuccess: () => kept.reload(),
   onError(e: unknown) {
@@ -460,7 +513,57 @@ const letter = createResource({
   makeParams: () => ({
     doc: JSON.stringify(doc.value),
     letter: chosen.value || undefined,
+    texts: JSON.stringify(texts.value),
   }),
+});
+const current = computed<string>(
+  () => chosen.value || letter.data?.letter || ""
+);
+
+/** HR's own text, saved or not, by letter */
+const texts = computed<Record<string, LetterSection[]>>(() => ({
+  ...kept.data?.texts,
+  ...edits.value,
+}));
+/** the hub's text of the letter shown; none while another one is on its way */
+const standardText = computed<LetterSection[]>(() =>
+  letter.data?.letter === current.value ? letter.data.sections : []
+);
+const ownText = computed(() => texts.value[current.value]);
+const sections = computed(() =>
+  (ownText.value ?? standardText.value).map((section) => {
+    const standard = standardOf(section);
+    const edited =
+      !!standard &&
+      (standard.heading !== section.heading || standard.body !== section.body);
+    return { ...section, edited: Number(edited), rebuildable: edited };
+  })
+);
+function standardOf(section: LetterSection) {
+  return standardText.value.find((s) => !!s.key && s.key === section.key);
+}
+function setText(value: LetterSection[]) {
+  edits.value = { ...edits.value, [current.value]: value };
+}
+function resetSection(index: number) {
+  setText(sections.value.map((s, i) => (i === index ? standardOf(s) ?? s : s)));
+}
+const textHint = computed(() =>
+  __(
+    "A blank line starts a paragraph; “- ” a list item; “## ” a subheading; **two stars** bold. These fill in from the offer: {0}.",
+    (letter.data?.placeholders ?? []).map((p: string) => `{${p}}`).join(", ")
+  )
+);
+const savingText = createResource({
+  url: "helpdesk.api.hr_offer_email.save_offer_text",
+  makeParams: () => ({
+    name: props.name,
+    letter: current.value,
+    texts: JSON.stringify(edits.value),
+  }),
+  onError(e: unknown) {
+    error.value = errorText(e, __("Couldn't save the letter's text."));
+  },
 });
 function draw() {
   // a newer drawing drops the one still on its way, so a slow answer can't land last
@@ -469,7 +572,8 @@ function draw() {
   letter.fetch().catch(() => {});
 }
 watchDebounced(
-  () => !!answer.value && JSON.stringify(doc.value) + chosen.value,
+  () =>
+    !!answer.value && JSON.stringify([doc.value, chosen.value, texts.value]),
   (values) => values && draw(),
   { debounce: 500 }
 );
@@ -515,11 +619,17 @@ function follow(event: Event) {
   const box = (event.target as HTMLElement).closest<HTMLElement>(
     "[data-field]"
   );
-  if (!box || !pane.value) return;
+  if (box) edit(box.dataset.field!, box.getBoundingClientRect().top);
+}
+/** The same for a section of its text, which the letter marks with its place in the list. */
+function followSection(index: number, top: number) {
+  edit(`section-${index}`, top);
+}
+function edit(field: string, top: number) {
+  if (!pane.value) return;
   editing.value = {
-    field: box.dataset.field!,
-    level:
-      box.getBoundingClientRect().top - pane.value.getBoundingClientRect().top,
+    field,
+    level: top - pane.value.getBoundingClientRect().top,
     part: null,
   };
   showEditing(
@@ -571,10 +681,27 @@ function measure() {
 useResizeObserver(frame, measure);
 
 async function saveChanges() {
-  const saved = await save(
-    Number(doc.value.docstatus ?? 0) === 1 ? "Update" : "Save"
-  );
-  if (saved) toast.success(__("{0} saved", props.name));
+  if (
+    formChanged.value &&
+    !(await save(Number(doc.value.docstatus ?? 0) === 1 ? "Update" : "Save"))
+  )
+    return;
+  if (textChanged.value && !(await saveText())) return;
+  toast.success(__("{0} saved", props.name));
+}
+
+async function saveText() {
+  error.value = "";
+  const saved = edits.value;
+  try {
+    await savingText.submit();
+    await kept.reload();
+  } catch {
+    return false;
+  }
+  // what was typed while it was being saved is still to save
+  if (edits.value === saved) edits.value = {};
+  return true;
 }
 
 function download() {

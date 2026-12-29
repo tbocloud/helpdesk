@@ -101,7 +101,7 @@ class TestHrRecruitment(FrappeTestCase):
         asha = next(i for i in report["interviews"] if i["job_applicant"] == "APP-ASHA")
         self.assertEqual(
             (asha["applicant_name"], asha["opening"], asha["time"]),
-            ("Asha", "Developer", "10:00–10:30"),
+            ("Asha", "Developer", "10:00 AM – 10:30 AM"),
         )
         self.assertEqual([o["applicant_name"] for o in report["offers"]], ["Chen"])
         self.assertEqual(report["joined"][0]["opening"], "Developer")
