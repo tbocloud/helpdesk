@@ -1,116 +1,127 @@
 <template>
-  <div class="flex flex-col gap-5 p-4">
-    <FormControl
-      v-if="industryMode"
-      v-model="choice"
-      type="select"
-      :label="__('Industry')"
-      :options="choiceOptions"
-      :disabled="giving"
-    />
-    <FormControl
-      v-else
-      v-model="choice"
-      type="select"
-      :label="__('Product')"
-      :options="choiceOptions"
-      :disabled="giving || !!department.campaign_product"
-      :description="
-        department.campaign_product
-          ? __(
-              '{0} calls only for {1}, set in the department.',
-              department.department,
-              department.campaign_product
-            )
-          : undefined
-      "
-    />
+  <div
+    class="flex flex-col gap-3 px-4 py-3 *:shrink-0 lg:min-h-0 lg:overflow-y-auto"
+  >
+    <div class="grid gap-2" :class="withDistricts && 'grid-cols-2'">
+      <FormControl
+        v-model="choice"
+        type="select"
+        :aria-label="industryMode ? __('Industry') : __('Product')"
+        :options="choiceOptions"
+        :disabled="giving || (!industryMode && !!department.campaign_product)"
+      />
+      <FormControl
+        v-if="withDistricts"
+        v-model="district"
+        type="select"
+        :aria-label="__('District')"
+        :options="districtOptions"
+        :disabled="giving || !!department.campaign_district"
+      />
+    </div>
 
-    <!-- 1. the districts to take from, each with what waits there and what they already own -->
-    <fieldset
-      v-if="withDistricts"
-      class="flex min-w-0 flex-col gap-2"
-      :disabled="giving"
+    <!-- 1. the stages to take from. A group, not a fieldset: a fieldset does not let the list
+         shrink to the room there is -->
+    <div
+      class="flex min-w-0 flex-col gap-2 lg:!shrink"
+      :class="listed.length > 3 && 'lg:min-h-[11rem]'"
+      role="group"
+      :aria-labelledby="fromId"
     >
-      <legend class="mb-2 flex w-full items-baseline justify-between gap-2">
-        <span class="text-sm font-semibold text-ink-gray-9">{{
-          __("1. Where should leads come from?")
-        }}</span>
-        <button
-          v-if="!department.campaign_district && districtRows.length > 1"
-          type="button"
-          class="rounded text-sm font-medium text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-          @click="pickAllWithLeads"
+      <div class="flex items-baseline justify-between gap-2">
+        <span
+          :id="fromId"
+          class="text-sm font-semibold text-ink-gray-9 tabular-nums"
+          >{{
+            stages.data
+              ? __(
+                  "1. Which leads? {0} has {1}",
+                  department.department,
+                  stages.data.total.toLocaleString()
+                )
+              : __("1. Which leads?")
+          }}</span
         >
-          {{ __("Pick all with leads") }}
+        <button
+          v-if="open.length > 1"
+          type="button"
+          class="shrink-0 rounded text-sm font-medium text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+          :disabled="giving"
+          @click="picked = allPicked ? [] : open.map((row) => row.stage)"
+        >
+          {{ allPicked ? __("Clear") : __("Pick all") }}
         </button>
-      </legend>
+      </div>
+
       <div
-        class="flex items-center gap-2.5 px-3 text-xs text-ink-gray-5"
-        aria-hidden="true"
+        v-if="stages.error"
+        class="flex flex-col items-start gap-2 rounded-xl border border-outline-gray-2 p-3"
+        role="alert"
       >
-        <span class="w-4 shrink-0" />
-        <span class="flex-1">{{ __("District") }}</span>
-        <span class="w-16 text-right">{{ __("Waiting") }}</span>
-        <span v-if="one" class="w-16 text-right">{{ __("They own") }}</span>
+        <p class="text-p-sm text-ink-gray-7">
+          {{ errorText(stages.error, __("Couldn't count the leads.")) }}
+        </p>
+        <Button :label="__('Try again')" @click="loadStages" />
       </div>
       <div
-        class="flex max-h-64 flex-col overflow-y-auto rounded-xl border border-outline-gray-2"
+        v-else-if="!stages.data"
+        class="h-64 animate-pulse rounded-xl bg-surface-gray-2 lg:min-h-0"
+        aria-busy="true"
+        :aria-label="__('Counting the leads')"
+      />
+      <div
+        v-else-if="listed.length"
+        class="flex max-h-80 flex-col overflow-y-auto rounded-xl border border-outline-gray-2 lg:max-h-none lg:min-h-0"
+        :class="stages.loading && 'opacity-60'"
       >
+        <div
+          class="sticky top-0 z-[1] flex shrink-0 items-center gap-2.5 border-b border-outline-gray-1 bg-surface-base px-3 py-1.5 text-xs text-ink-gray-6"
+          aria-hidden="true"
+        >
+          <span class="w-4 shrink-0" />
+          <span class="flex-1">{{ __("Stage") }}</span>
+          <span class="w-14 text-right">{{ __("Leads") }}</span>
+          <span v-if="one" class="w-16 text-right">{{ __("They own") }}</span>
+        </div>
         <label
-          v-for="row in districtRows"
-          :key="row.value"
-          class="flex min-h-[40px] items-center gap-2.5 border-b border-outline-gray-1 px-3 text-sm last:border-0 focus-within:ring-2 focus-within:ring-inset focus-within:ring-highlight"
+          v-for="row in listed"
+          :key="row.stage"
+          class="flex min-h-[32px] shrink-0 items-center gap-2.5 border-b border-outline-gray-1 px-3 text-sm last:border-0 focus-within:ring-2 focus-within:ring-inset focus-within:ring-highlight"
           :class="
-            !row.count
+            !canGive(row)
               ? 'text-ink-gray-5'
-              : picked.includes(row.value)
+              : picked.includes(row.stage)
               ? 'cursor-pointer bg-brand-soft text-brand-ink'
               : 'cursor-pointer text-ink-gray-8 hover:bg-surface-gray-1'
           "
         >
           <Checkbox
-            :model-value="picked.includes(row.value)"
-            :disabled="!row.count || !!department.campaign_district"
-            @update:model-value="tick(row.value, !!$event)"
+            :model-value="picked.includes(row.stage)"
+            :disabled="giving || !canGive(row)"
+            @update:model-value="tick(row.stage, !!$event)"
           />
-          <span class="min-w-0 flex-1 truncate">{{ row.label }}</span>
+          <span class="min-w-0 flex-1 truncate">{{ __(row.stage) }}</span>
           <span
-            class="w-16 text-right font-mono tabular-nums"
-            :class="row.count ? 'font-semibold' : ''"
-            >{{ row.count || __("none") }}</span
+            class="w-14 text-right font-mono tabular-nums"
+            :class="canGive(row) && 'font-semibold'"
+            >{{ row.leads.toLocaleString() }}</span
           >
           <!-- their own leads: context, not something to give, so it stays gray -->
           <span
             v-if="one"
             class="w-16 text-right font-mono tabular-nums text-ink-gray-6"
-            >{{ row.value ? ownedIn(row.value) : "" }}</span
+            >{{ row.owned.toLocaleString() }}</span
           >
         </label>
       </div>
-      <p v-if="department.campaign_district" class="text-p-xs text-ink-gray-6">
-        {{
-          __(
-            "{0} calls only in {1}, set in the department.",
-            department.department,
-            department.campaign_district
-          )
-        }}
-      </p>
-    </fieldset>
+    </div>
 
     <!-- 2. how many -->
     <div class="flex flex-col gap-2">
       <label :for="countId" class="text-sm font-semibold text-ink-gray-9">{{
-        withDistricts
-          ? people.length > 1
-            ? __("2. How many each?")
-            : __("2. How many?")
-          : people.length > 1
-          ? __("How many each?")
-          : __("How many?")
+        one ? __("2. How many?") : __("2. How many each?")
       }}</label>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
         <input
           :id="countId"
           v-model.number="count"
@@ -118,14 +129,14 @@
           min="1"
           :max="MAX_GIVE"
           inputmode="numeric"
-          class="h-9 w-24 rounded-[10px] border border-outline-gray-3 bg-surface-base px-3 text-right font-mono text-base tabular-nums text-ink-gray-9 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-soft"
+          class="h-9 w-20 rounded-[10px] border border-outline-gray-3 bg-surface-base px-3 text-right font-mono text-base tabular-nums text-ink-gray-9 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-soft"
           :disabled="giving"
         />
         <button
           v-for="n in quick"
           :key="n.label"
           type="button"
-          class="h-9 rounded-full border px-3 text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+          class="h-9 rounded-full border px-2.5 text-sm tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
           :class="
             count === n.value
               ? 'border-brand bg-brand text-brand-on'
@@ -140,61 +151,37 @@
       </div>
     </div>
 
-    <!-- what will happen, or what is in the way -->
+    <!-- what will happen, and whose leads they are now; or what is in the way -->
     <div aria-live="polite">
       <div
         v-if="blocked"
-        class="flex items-start gap-2 rounded-lg px-3 py-2.5 text-p-sm"
+        class="flex items-start gap-2 rounded-lg px-3 py-2 text-p-sm"
         :class="
           blocked.tone === 'danger'
             ? 'bg-danger-soft text-danger'
-            : blocked.tone === 'warning'
-            ? 'bg-warning-soft text-warning'
             : 'bg-surface-gray-1 text-ink-gray-7'
         "
       >
         <LucideTriangleAlert
-          v-if="blocked.tone !== 'neutral'"
+          v-if="blocked.tone === 'danger'"
           class="mt-0.5 size-4 shrink-0"
           aria-hidden="true"
         />
         <span>{{ blocked.text }}</span>
       </div>
       <div
-        v-else
-        class="flex flex-col gap-1.5 rounded-lg bg-surface-gray-1 px-3.5 py-3 text-p-sm"
+        v-else-if="found"
+        class="flex flex-col gap-1 rounded-lg bg-surface-gray-1 px-3 py-2 text-p-sm text-ink-gray-7 tabular-nums"
       >
-        <p class="text-base font-semibold text-ink-gray-9">
+        <p class="font-semibold text-ink-gray-9">
           {{
-            people.length > 1
-              ? __("{0} each get {1} leads now", whoLabel, String(count))
-              : __("{0} gets {1} leads now", whoLabel, String(count))
+            one
+              ? __("{0} leads move to {1}", String(amount), whoLabel)
+              : __("{0} leads move to each of {1}", String(amount), whoLabel)
           }}
         </p>
-        <ul
-          v-if="withDistricts"
-          class="list-disc pl-5 text-ink-gray-7 tabular-nums"
-        >
-          <li v-for="part in preview" :key="part.district">
-            {{
-              __(
-                "{0} from {1}",
-                String(part.count),
-                part.district || __("any district")
-              )
-            }}
-          </li>
-        </ul>
-        <p class="text-ink-gray-6">
-          {{
-            nextSlot
-              ? __(
-                  "They own them at once. Their next batch can call them, at the latest {0}.",
-                  nextSlot
-                )
-              : __("They own them at once. Their next batch can call them.")
-          }}
-        </p>
+        <p>{{ __("Stages: {0}", stagesText) }}</p>
+        <p>{{ __("Now with: {0}", ownersText) }}</p>
       </div>
     </div>
 
@@ -202,39 +189,34 @@
   </div>
 
   <div
-    class="flex flex-col gap-2 border-t border-outline-gray-2 bg-surface-base p-4 lg:sticky lg:bottom-0"
+    class="flex shrink-0 flex-col gap-1 rounded-b-xl border-t border-outline-gray-2 bg-surface-base px-4 py-3"
   >
     <Button
       variant="solid"
       size="md"
       :label="giveLabel"
       :loading="giving"
-      :disabled="giving || !!blocked"
+      :disabled="giving || !!blocked || !found"
       @click="give"
     />
-    <div class="flex items-center justify-between gap-2">
-      <p class="text-xs text-ink-gray-5">
-        {{ __("This doesn't change their daily plan.") }}
-      </p>
-      <Button
-        variant="ghost"
-        :label="__('Pick leads one by one')"
-        :disabled="giving"
-        @click="
-          emit('pick-leads', choice, picked.length === 1 ? picked[0] : '')
-        "
-      />
-    </div>
+    <Button
+      variant="ghost"
+      :label="__('Pick unassigned leads one by one')"
+      :disabled="giving"
+      @click="emit('pick-leads', choice, district)"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
+import { watchDebounced } from "@vueuse/core";
 import {
   Button,
   call,
   Checkbox,
+  createResource,
   ErrorMessage,
   FormControl,
   toast,
@@ -244,17 +226,17 @@ import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import {
   byIndustry,
   hasDistricts,
-  industryReady,
-  leadsReady,
-  nextSlotText,
+  type DepartmentStages,
   type PlanDepartment,
   type PlanMember,
+  type StageLeads,
 } from "./callPlans";
 
 /**
- * Give now on Assign leads (docs/leads.md, "Assign leads"): the next unassigned leads of a
- * product (or industry) to each person picked, from the districts ticked, the fullest first.
- * One `assign_leads` call per person and district; their daily plan stays as it is.
+ * Give now on Assign leads (docs/leads.md, "Assign leads"): the department's open leads by
+ * stage, and so many of the ticked stages to each person picked. Leads other people own can
+ * move too, so `pick_department_leads` says first which ones and whose they are; those same
+ * leads then go through `assign_leads`. Their daily plan stays as it is.
  */
 const props = defineProps<{
   department: PlanDepartment;
@@ -268,9 +250,18 @@ const emit = defineEmits<{
   (e: "pick-leads", choice: string, district: string): void;
 }>();
 
+/** The leads a give would move (`pick_department_leads`). */
+interface FoundLeads {
+  leads: string[];
+  stages: { stage: string; leads: number }[];
+  /** user null: unassigned */
+  owners: { user: string | null; name: string | null; leads: number }[];
+}
+
 // the ERP site refuses more in one call
 const MAX_GIVE = 500;
 const countId = useId();
+const fromId = useId();
 
 const industryMode = computed(() => byIndustry(props.department));
 const withDistricts = computed(() => hasDistricts(props.department));
@@ -280,283 +271,273 @@ const whoLabel = computed(() =>
     ? props.people[0].full_name
     : __("{0} people", String(props.people.length))
 );
-const nextSlot = computed(() => nextSlotText(props.department));
 
 /** The product, or in industry mode the industry, to give ("" for any). */
-const choice = ref("");
+const choice = ref(props.department.campaign_product || "");
+const district = ref(props.department.campaign_district || "");
 const picked = ref<string[]>([]);
 const count = ref<number | string>(25);
 const giving = ref(false);
 const error = ref("");
 
-/** "" (any district) is the first row, so leads without a district can be given too. */
-function readyIn(district: string | null) {
-  return industryMode.value
-    ? industryReady(props.department, choice.value || null, district)
-    : leadsReady(props.department, choice.value || null, district);
-}
-
-function reset() {
-  choice.value = props.department.campaign_product || "";
-  picked.value = props.department.campaign_district
-    ? [props.department.campaign_district]
-    : [];
-  error.value = "";
-}
-watch(() => props.department.department, reset, { immediate: true });
-
-const choiceOptions = computed(() => {
-  const label = (name: string, value: string | null) =>
-    __(
-      "{0} · {1} waiting",
-      name,
-      String(
-        industryMode.value
-          ? industryReady(props.department, value)
-          : leadsReady(props.department, value)
-      )
-    );
-  if (industryMode.value)
-    return [
-      { label: label(__("Any industry"), null), value: "" },
-      ...(props.department.industries ?? []).map((name) => ({
-        label: label(name, name),
-        value: name,
-      })),
-    ];
-  return [
-    { label: label(__("Any product"), null), value: "" },
-    ...props.department.products.map((p) => ({
-      label: label(p.product_name, p.product_name),
-      value: p.product_name,
-    })),
-  ];
-});
-
-/** Any district first, then every district, the fullest first; an empty one is listed but
- * can't be ticked. */
-const districtRows = computed(() => {
-  const names = props.department.campaign_district
-    ? [props.department.campaign_district]
-    : props.department.districts ?? [];
-  const rows = names
-    .map((name) => ({ label: name, value: name, count: readyIn(name) }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  if (props.department.campaign_district) return rows;
-  return [
-    { label: __("Any district"), value: "", count: readyIn(null) },
-    ...rows,
-  ];
-});
-
-// "Any district" and named districts don't mix: the last kind ticked wins
-watch(picked, (now, before) => {
-  const added = now.filter((d) => !before.includes(d));
-  if (added.includes("") && now.length > 1) picked.value = [""];
-  else if (added.length && now.includes("") && now.length > 1)
-    picked.value = now.filter((d) => d !== "");
-});
-
-function tick(district: string, on: boolean) {
-  // a ticked box can report twice (the label and the box): never list a district twice
-  picked.value = on
-    ? [...new Set([...picked.value, district])]
-    : picked.value.filter((d) => d !== district);
-}
-
-function pickAllWithLeads() {
-  picked.value = districtRows.value
-    .filter((row) => row.value && row.count)
-    .map((row) => row.value);
-}
-
-const waitingPicked = computed(() =>
-  withDistricts.value
-    ? picked.value.reduce((sum, d) => sum + readyIn(d || null), 0)
-    : readyIn(null)
+const choiceOptions = computed(() =>
+  industryMode.value
+    ? [
+        { label: __("Any industry"), value: "" },
+        ...(props.department.industries ?? []).map((name) => ({
+          label: name,
+          value: name,
+        })),
+      ]
+    : [
+        { label: __("Any product"), value: "" },
+        ...props.department.products.map((p) => ({
+          label: p.product_name,
+          value: p.product_name,
+        })),
+      ]
 );
+const districtOptions = computed(() => [
+  { label: __("Any district"), value: "" },
+  ...(props.department.districts ?? []).map((name) => ({
+    label: name,
+    value: name,
+  })),
+]);
 
-const quick = computed(() => {
-  const each = Math.min(
-    Math.floor(waitingPicked.value / props.people.length),
-    MAX_GIVE
-  );
-  const chips = [10, 25, 50, 100].map((n) => ({ label: String(n), value: n }));
-  return each > 0 && !chips.some((c) => c.value === each)
-    ? [...chips, { label: __("All {0}", String(each)), value: each }]
-    : chips;
+const narrow = computed(() => ({
+  department: props.department.department,
+  ...(industryMode.value
+    ? { industry: choice.value || null }
+    : { product: choice.value || null }),
+  district: district.value || null,
+}));
+
+// ---------- the leads per stage ----------
+
+const stages = createResource<DepartmentStages>({
+  url: "helpdesk.api.call_batches.get_department_stages",
 });
-
-const amount = computed(() => Number(count.value));
-const blocked = computed<{
-  text: string;
-  tone: "neutral" | "warning" | "danger";
-} | null>(() => {
-  if (!readyIn(null))
-    return {
-      tone: "warning",
-      text: __(
-        "No leads are waiting for this {0}. Pick another one, or take leads back from someone first.",
-        industryMode.value ? __("industry") : __("product")
-      ),
-    };
-  if (withDistricts.value && !picked.value.length)
-    return { tone: "neutral", text: __("Pick at least one district above.") };
-  if (!Number.isInteger(amount.value) || amount.value < 1)
-    return { tone: "neutral", text: __("Say how many leads to give.") };
-  if (amount.value > MAX_GIVE)
-    return {
-      tone: "danger",
-      text: __("Give at most {0} at a time.", String(MAX_GIVE)),
-    };
-  const need = amount.value * props.people.length;
-  if (need > waitingPicked.value)
-    return {
-      tone: "danger",
-      text: withDistricts.value
-        ? __(
-            "Only {0} leads are waiting in the districts you picked, and you need {1}. Pick more districts or lower the amount.",
-            String(waitingPicked.value),
-            String(need)
-          )
-        : __(
-            "Only {0} leads are waiting, and you need {1}. Lower the amount.",
-            String(waitingPicked.value),
-            String(need)
-          ),
-    };
-  return null;
-});
-
-/** [{district, count}] for each person in turn, the fullest districts first, out of what is
- * left after the people before them. */
-function plan(): { district: string; count: number }[][] {
-  const left: Record<string, number> = Object.fromEntries(
-    (withDistricts.value ? picked.value : [""]).map((d) => [
-      d,
-      readyIn(d || null),
-    ])
-  );
-  return props.people.map(() => {
-    let need = amount.value;
-    const parts: { district: string; count: number }[] = [];
-    for (const district of Object.keys(left).sort(
-      (a, b) => left[b] - left[a]
-    )) {
-      if (need <= 0) break;
-      const take = Math.min(need, left[district]);
-      if (!take) continue;
-      parts.push({ district, count: take });
-      left[district] -= take;
-      need -= take;
-    }
-    return parts;
+function loadStages() {
+  // an older pick's answer must not land over this one
+  stages.abort();
+  stages.submit({
+    ...narrow.value,
+    owner: one.value ? props.people[0].user : null,
   });
 }
+// asked again when who, what or their lead total changes, not on the page's 15-second reload
+watch(
+  () =>
+    JSON.stringify([narrow.value, props.people.map((m) => [m.user, m.leads])]),
+  loadStages,
+  { immediate: true }
+);
 
-/** What the first person gets, by district (all of them, for several people). */
-const preview = computed(() => {
-  if (blocked.value) return [];
-  const sums: Record<string, number> = {};
-  for (const parts of plan())
-    for (const part of parts)
-      sums[part.district] = (sums[part.district] ?? 0) + part.count;
-  return Object.entries(sums).map(([district, n]) => ({
-    district,
-    count: n,
-  }));
+/** Someone else's or nobody's: what a stage still has to give. */
+const canGive = (row: StageLeads) => row.leads > row.owned;
+const listed = computed(() =>
+  (stages.data?.stages ?? []).filter((row: StageLeads) => row.leads)
+);
+const open = computed(() => listed.value.filter(canGive));
+const ticked = computed(() =>
+  open.value.filter((row) => picked.value.includes(row.stage))
+);
+const allPicked = computed(() => ticked.value.length === open.value.length);
+const available = computed(() =>
+  ticked.value.reduce((sum, row) => sum + row.leads - row.owned, 0)
+);
+
+function tick(stage: string, on: boolean) {
+  // a ticked box can report twice (the label and the box): never list a stage twice
+  picked.value = on
+    ? [...new Set([...picked.value, stage])]
+    : picked.value.filter((s) => s !== stage);
+}
+
+// ---------- how many ----------
+
+const amount = computed(() => Number(count.value));
+const need = computed(() => amount.value * props.people.length);
+const quick = computed(() => {
+  const each = Math.floor(
+    Math.min(available.value, MAX_GIVE) / props.people.length
+  );
+  const chips = [10, 25, 50, 100].map((n) => ({ label: String(n), value: n }));
+  // for several people the counts include their own leads, so "all" is not known
+  if (!one.value || !each || chips.some((c) => c.value === each)) return chips;
+  const label =
+    available.value > MAX_GIVE
+      ? String(each)
+      : __("All {0}", each.toLocaleString());
+  return [...chips, { label, value: each }];
 });
+
+// ---------- which leads would move ----------
+
+const found = ref<FoundLeads | null>(null);
+const findError = ref("");
+const askable = computed(
+  () =>
+    !!ticked.value.length &&
+    Number.isInteger(amount.value) &&
+    amount.value > 0 &&
+    need.value <= MAX_GIVE &&
+    need.value <= available.value
+);
+const question = computed(() =>
+  askable.value
+    ? JSON.stringify({
+        ...narrow.value,
+        users: props.people.map((m) => m.user),
+        stages: ticked.value.map((row) => row.stage),
+        count: amount.value,
+      })
+    : ""
+);
+// what was found for another question is never given
+watch(question, () => {
+  found.value = null;
+  findError.value = "";
+});
+async function find() {
+  const asked = question.value;
+  if (!asked) return;
+  findError.value = "";
+  try {
+    const result = await call(
+      "helpdesk.api.call_batches.pick_department_leads",
+      JSON.parse(asked)
+    );
+    if (asked === question.value) found.value = result;
+  } catch (e) {
+    if (asked === question.value)
+      findError.value = errorText(e, __("Couldn't find the leads. Try again."));
+  }
+}
+watchDebounced(question, find, { debounce: 400 });
+
+const stagesText = computed(() =>
+  (found.value?.stages ?? [])
+    .map((row) => `${__(row.stage)} ${row.leads}`)
+    .join(", ")
+);
+const ownersText = computed(() =>
+  (found.value?.owners ?? [])
+    .map((row) => `${row.user ? row.name : __("Unassigned")} (${row.leads})`)
+    .join(", ")
+);
+
+const blocked = computed<{ text: string; tone: "neutral" | "danger" } | null>(
+  () => {
+    if (!stages.data)
+      return {
+        tone: "neutral",
+        text: stages.error
+          ? __("The leads couldn't be counted.")
+          : __("Counting the leads…"),
+      };
+    if (!stages.data.total)
+      return { tone: "neutral", text: __("No open leads match.") };
+    if (!open.value.length)
+      return {
+        tone: "neutral",
+        text: __("{0} already owns all of these leads.", whoLabel.value),
+      };
+    if (!ticked.value.length)
+      return { tone: "neutral", text: __("Pick at least one stage above.") };
+    if (!Number.isInteger(amount.value) || amount.value < 1)
+      return { tone: "neutral", text: __("Say how many leads to give.") };
+    if (need.value > MAX_GIVE)
+      return {
+        tone: "danger",
+        text: __("Give at most {0} at a time.", String(MAX_GIVE)),
+      };
+    if (need.value > available.value) return tooFew(available.value);
+    if (findError.value) return { tone: "danger", text: findError.value };
+    if (!found.value)
+      return { tone: "neutral", text: __("Finding the leads…") };
+    if (found.value.leads.length < need.value)
+      return tooFew(found.value.leads.length);
+    return null;
+  }
+);
+function tooFew(left: number) {
+  return {
+    tone: "danger" as const,
+    text: __(
+      "These stages have {0} leads to give, and you need {1}. Pick more stages or lower the amount.",
+      left.toLocaleString(),
+      need.value.toLocaleString()
+    ),
+  };
+}
 
 const giveLabel = computed(() =>
   blocked.value
-    ? __("Give leads to {0}", whoLabel.value)
+    ? __("Assign leads to {0}", whoLabel.value)
     : one.value
-    ? __("Give {0} leads to {1}", String(amount.value), whoLabel.value)
-    : __("Give {0} leads each to {1}", String(amount.value), whoLabel.value)
+    ? __("Assign {0} leads to {1}", String(amount.value), whoLabel.value)
+    : __("Assign {0} leads each to {1}", String(amount.value), whoLabel.value)
 );
 
 async function give() {
-  if (blocked.value || giving.value) return;
+  if (blocked.value || giving.value || !found.value) return;
   error.value = "";
   giving.value = true;
-  const wanted = amount.value * props.people.length;
+  const { leads } = found.value;
+  const each = amount.value;
   let given = 0;
+  // how many are in Today's calls now; an older TBO Smart doesn't say
+  let queued: number | null = 0;
   try {
-    const parts = plan();
     for (const [i, member] of props.people.entries()) {
-      for (const part of parts[i]) {
-        const result = await call("helpdesk.api.call_batches.assign_leads", {
-          department: props.department.department,
-          user: member.user,
-          count: part.count,
-          ...(industryMode.value
-            ? { industry: choice.value || null }
-            : { product: choice.value || null }),
-          district: part.district || null,
-        });
-        given += Number(result?.assigned) || 0;
-      }
+      const result = await call("helpdesk.api.call_batches.assign_leads", {
+        department: props.department.department,
+        user: member.user,
+        leads: leads.slice(i * each, (i + 1) * each),
+      });
+      given += Number(result?.assigned) || 0;
+      queued =
+        queued === null || result?.queued === undefined
+          ? null
+          : queued + Number(result.queued);
     }
-    if (!given) toast.error(__("No waiting leads were left to give."));
-    else if (given < wanted)
+    if (given < leads.length)
       toast.success(
         __(
-          "Gave {0} leads to {1}. The rest were taken meanwhile.",
+          "Assigned {0} leads to {1}. The rest had changed meanwhile.",
           String(given),
           whoLabel.value
         )
       );
     else
-      toast.success(__("Gave {0} leads to {1}", String(given), whoLabel.value));
+      toast.success(
+        queued === null
+          ? __("Assigned {0} leads to {1}", String(given), whoLabel.value)
+          : __(
+              "Assigned {0} leads to {1}. {2} are in Today's calls now.",
+              String(given),
+              whoLabel.value,
+              String(queued)
+            )
+      );
+    picked.value = [];
   } catch (e) {
     error.value = given
       ? __(
-          "Gave {0} leads, then it stopped: {1}",
+          "Assigned {0} leads, then it stopped: {1}",
           String(given),
           errorText(e, __("the ERP site didn't answer."))
         )
-      : errorText(e, __("Couldn't give the leads. Try again."));
+      : errorText(e, __("Couldn't assign the leads. Try again."));
+    // some may have moved: the leads found are out of date
+    found.value = null;
+    find();
   } finally {
     giving.value = false;
+    loadStages();
     emit("changed");
   }
-}
-
-// how many open leads the one person picked owns in each district: a district at 0 waiting
-// can still hold their leads. Asked again only when their lead total changes, not on the
-// page's 15-second reload.
-const owned = ref<Record<string, number>>({});
-const ownedKey = computed(() =>
-  one.value && withDistricts.value
-    ? `${props.department.department}|${props.people[0].user}|${props.people[0].leads}`
-    : ""
-);
-watch(
-  ownedKey,
-  async (key) => {
-    owned.value = {};
-    if (!key) return;
-    try {
-      const page = await call(
-        "helpdesk.api.call_batches.get_department_leads",
-        {
-          department: props.department.department,
-          owner: props.people[0].user,
-          page_length: 1,
-        }
-      );
-      if (key === ownedKey.value) owned.value = page.districts ?? {};
-    } catch {
-      // the column only adds context; giving works without it
-    }
-  },
-  { immediate: true }
-);
-function ownedIn(district: string) {
-  const key = district.toLowerCase();
-  return Object.entries(owned.value).reduce(
-    (sum, [name, n]) => (name.toLowerCase() === key ? sum + n : sum),
-    0
-  );
 }
 </script>

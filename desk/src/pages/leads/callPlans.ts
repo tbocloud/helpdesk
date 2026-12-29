@@ -73,6 +73,21 @@ export interface DistrictPool {
   industries: Record<string, number>;
 }
 
+/** A stage's open leads in a department. */
+export interface StageLeads {
+  stage: string;
+  leads: number;
+  /** how many of them the person asked about owns */
+  owned: number;
+}
+
+/** A department's open leads by stage, whoever owns them (`get_department_stages`). */
+export interface DepartmentStages {
+  total: number;
+  /** in pipeline order */
+  stages: StageLeads[];
+}
+
 export interface PlanDepartment {
   department: string;
   slots: PlanSlot[];

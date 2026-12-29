@@ -9,10 +9,19 @@ from frappe import _
 from frappe.utils import cint, getdate, today
 
 from helpdesk.api import pending_calls
-from helpdesk.api.leads import clear_cached_reads, erp_wall_time
+from helpdesk.api.leads import (
+    MAX_PAGE,
+    READ_TTL,
+    cached_read,
+    clear_cached_reads,
+    erp_wall_time,
+    read_options,
+)
 from helpdesk.integrations.crm.leads import (
     LeadsUnavailableError,
+    call,
     call_if_deployed,
+    call_many,
     require_leads,
 )
 
@@ -25,6 +34,12 @@ OUTCOMES = (
     "Wrong number",
 )
 PLANNERS_ONLY = "Only managers and department heads can assign leads."
+# a lead in one of these is not worked on: never counted or given here, as on the ERP site
+CLOSED_TYPES = ("Won", "Lost", "On Hold")
+# the ERP site refuses more leads in one call
+MAX_ASSIGN = 500
+# how many unassigned leads are read looking for the picked stages
+MAX_POOL_READ = 3000
 OLDER_ERP = (
     "The ERP site can't hand out call batches yet. It needs the latest TBO Smart."
 )
@@ -238,6 +253,164 @@ def get_department_leads(
     if result is None:
         frappe.throw(_(OLDER_ERP), LeadsUnavailableError)
     return result
+
+
+@frappe.whitelist()
+def get_department_stages(
+    department: str,
+    owner: str | None = None,
+    product: str | None = None,
+    industry: str | None = None,
+    district: str | None = None,
+) -> dict:
+    """The department's open leads per stage, whoever owns them, in pipeline order: {total,
+    stages: [{stage, leads, owned}]}; `owned` is how many of them are `owner`'s (0 without
+    one). Kept for a minute: the ERP site is asked once per stage."""
+    require_leads()
+    narrow = only_given(product=product, industry=industry, district=district)
+    owner = (owner or "").strip()
+    return cached_read(
+        "department_stages",
+        {"department": department, "owner": owner, **narrow},
+        READ_TTL,
+        0,
+        lambda: count_stages(department, owner, narrow),
+    )
+
+
+def count_stages(department: str, owner: str, narrow: dict) -> dict:
+    # the ERP site says here who may assign in this department
+    read_pool(department, narrow, page_length=1)
+    stages = open_stages()
+    reads = [
+        {"department": department, "stage": stage, "page_length": 1, **narrow}
+        for stage in stages
+    ]
+    if owner:
+        reads += [{**read, "owner": owner} for read in reads]
+    answers = [
+        # one that failed is asked again, to stop with the reason
+        answer if answer is not None else call("list_leads", **read)
+        for read, answer in zip(reads, call_many("list_leads", reads))
+    ]
+    totals = [cint(answer.get("total")) for answer in answers]
+    owned = totals[len(stages) :] or [0] * len(stages)
+    return {
+        "total": sum(totals[: len(stages)]),
+        "stages": [
+            {"stage": stage, "leads": leads, "owned": theirs}
+            for stage, leads, theirs in zip(stages, totals, owned)
+        ],
+    }
+
+
+def open_stages() -> list[str]:
+    return [
+        stage["name"]
+        for stage in read_options().get("stages") or []
+        if stage.get("type") not in CLOSED_TYPES
+    ]
+
+
+def read_pool(department: str, narrow: dict, start: int = 0, page_length: int = 100):
+    """A page of the department's unassigned open leads."""
+    page = call_if_deployed(
+        "get_department_leads",
+        department=department,
+        start=start,
+        page_length=page_length,
+        **narrow,
+        permission_message=_(PLANNERS_ONLY),
+    )
+    if page is None:
+        frappe.throw(_(OLDER_ERP), LeadsUnavailableError)
+    return page
+
+
+@frappe.whitelist()
+def pick_department_leads(
+    department: str,
+    users: list | str,
+    stages: list | str,
+    count: int | str,
+    product: str | None = None,
+    industry: str | None = None,
+    district: str | None = None,
+) -> dict:
+    """The leads that giving `count` to each of `users` would move, changing nothing: open
+    leads in one of `stages` that none of them owns, the unassigned ones first, then other
+    people's, the longest untouched first. {leads: [name], stages: [{stage, leads}], owners:
+    [{user, name, leads}]} (user None: unassigned). Fewer than asked when there are no more.
+    The page hands the names to `assign_leads`."""
+    require_leads()
+    users = frappe.parse_json(users) if isinstance(users, str) else users
+    asked = frappe.parse_json(stages) if isinstance(stages, str) else stages
+    wanted = [stage for stage in open_stages() if stage in (asked or [])]
+    need = cint(count) * len(users or [])
+    if not wanted or need <= 0:
+        frappe.throw(_("Pick the people, the stages and how many leads to give."))
+    if need > MAX_ASSIGN:
+        frappe.throw(_("At most {0} leads at a time.").format(MAX_ASSIGN))
+    narrow = only_given(product=product, industry=industry, district=district)
+    chosen = {}
+    for rows in (
+        pool_leads(department, narrow),
+        owned_leads(department, wanted, narrow),
+    ):
+        for row in rows:
+            if len(chosen) >= need:
+                break
+            if row["stage"] in wanted and row["user"] not in users:
+                chosen.setdefault(row["name"], row)
+    owners = {}
+    for row in chosen.values():
+        owner = owners.setdefault(
+            row["user"], {"user": row["user"], "name": row["user_name"], "leads": 0}
+        )
+        owner["leads"] += 1
+    per_stage = [
+        {"stage": s, "leads": sum(row["stage"] == s for row in chosen.values())}
+        for s in wanted
+    ]
+    return {
+        "leads": list(chosen),
+        "stages": [row for row in per_stage if row["leads"]],
+        "owners": list(owners.values()),
+    }
+
+
+def pool_leads(department: str, narrow: dict):
+    """The department's unassigned leads, read a page at a time as they are asked for."""
+    for start in range(0, MAX_POOL_READ, MAX_PAGE):
+        page = read_pool(department, narrow, start, MAX_PAGE)
+        for row in page["rows"]:
+            yield {
+                "name": row["name"],
+                "stage": row["stage"],
+                "user": None,
+                "user_name": None,
+            }
+        if start + MAX_PAGE >= cint(page["total"]):
+            return
+
+
+def owned_leads(department: str, stages: list[str], narrow: dict):
+    """The department's leads in `stages`, one stage after the other. The ERP site lists the
+    last changed first, so each is read from its end: a lead someone is busy with goes last."""
+    for stage in stages:
+        params = {"department": department, "stage": stage, **narrow}
+        end = cint(call("list_leads", **params, page_length=1).get("total"))
+        while end > 0:
+            start = max(end - MAX_PAGE, 0)
+            page = call("list_leads", **params, start=start, page_length=end - start)
+            for row in reversed(page["rows"]):
+                yield {
+                    "name": row["name"],
+                    "stage": stage,
+                    "user": row.get("lead_owner") or None,
+                    "user_name": row.get("owner_name") or row.get("lead_owner"),
+                }
+            end = start
 
 
 @frappe.whitelist(methods=["POST"])
