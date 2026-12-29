@@ -33,6 +33,7 @@ from helpdesk.content_team import sees_no_tickets
 from helpdesk.divisions import can_see_division, company_or_own, record_company
 from helpdesk.helpdesk.doctype.hd_customer.hd_customer import (
     add_customer_contact,
+    can_set_ticket_owner,
     customer_for_email,
 )
 from helpdesk.helpdesk.doctype.hd_settings.helpers import (
@@ -1919,7 +1920,32 @@ def _is_customer_manager(customer: str, user: str) -> bool:
     )
 
 
+def _only_own_tickets(user: str) -> bool:
+    """HD Settings "People see only their own tickets": an agent then sees the tickets they
+    raised, the ones given to them and, as a customer's own project coordinator, that
+    customer's. Whoever runs the support work or gives tickets out still sees them all."""
+    if not frappe.db.get_single_value("HD Settings", "only_own_tickets"):
+        return False
+    from helpdesk.copilot import people
+
+    return not (
+        can_set_ticket_owner(user)
+        or user == automation_user()
+        or user in people.leaders()
+        or any(
+            user in group["users"]
+            for group in people.groups(people.COORDINATOR, "common")
+        )
+    )
+
+
 def _agent_has_permission(doc, user: str) -> bool:
+    if _only_own_tickets(user):
+        from helpdesk.copilot import people
+
+        return _is_assigned(doc, user) or user in people.own_coordinators(
+            doc.get("customer")
+        )
     if not frappe.db.get_single_value("HD Settings", "restrict_tickets_by_agent_group"):
         return True
     show_tickets_without_team = frappe.db.get_single_value(
@@ -2066,6 +2092,16 @@ def _customer_query(user: str) -> str:
 
 def _agent_query(user: str) -> str | None:
     query = _get_base_visibility(user)
+
+    if _only_own_tickets(user):
+        from helpdesk.copilot import people
+
+        query += (
+            f" OR {inbox_purposes.assigned_sql(user, '`tabHD Ticket`.`name`')}"
+        )
+        if customers := people.coordinated_customers(user):
+            query += f" OR {_build_in_clause('customer', customers)}"
+        return query
 
     if not frappe.db.get_single_value("HD Settings", "restrict_tickets_by_agent_group"):
         return  # Restrictions disabled, return all tickets

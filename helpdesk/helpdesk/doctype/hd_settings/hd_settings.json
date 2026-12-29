@@ -10,6 +10,7 @@
   "default_priority",
   "column_break_nvbf",
   "agent_groups_section",
+  "only_own_tickets",
   "restrict_tickets_by_agent_group",
   "do_not_restrict_tickets_without_an_agent_group",
   "column_break_dxlq",
@@ -122,6 +123,13 @@
    "fieldname": "agent_groups_section",
    "fieldtype": "Section Break",
    "label": "Team Restrictions"
+  },
+  {
+   "default": "0",
+   "description": "An agent sees the tickets they raised and those assigned to them. Managers, department heads, Leaders and project coordinators still see the others.",
+   "fieldname": "only_own_tickets",
+   "fieldtype": "Check",
+   "label": "People see only their own tickets"
   },
   {
    "default": "0",
@@ -654,7 +662,7 @@
  "grid_page_length": 50,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-11 18:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HD Settings",
