@@ -153,7 +153,7 @@ const tiles = computed(() => {
       label: __("Total leads"),
       value: s.total.toLocaleString(),
       sub:
-        r.kind === "employee"
+        r.kind === "employee" && r.employee
           ? __("assigned to {0}", r.employee_name)
           : __("in the lead database"),
       hint: __("Every lead owned {0}, in any stage.", when),

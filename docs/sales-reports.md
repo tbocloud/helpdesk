@@ -8,7 +8,7 @@ leads by stage with a chart, active clients by stage, a meeting and proposal tra
 observations):
 
 - **Sales report** (the Sales Employee report): Sales → Sales report, `/helpdesk/reports/sales`,
-  `SalesEmployeeReport`. One salesperson's month.
+  `SalesEmployeeReport`. One salesperson's month, or everyone's (*All* in a manager's picker).
 - **Sales Head report**: Sales → Sales Head report, `/helpdesk/reports/sales-head`,
   `SalesHeadReport`. The team's month, with its sales and each person's targets.
 
@@ -159,6 +159,12 @@ its own figures by the person's roles there.
 | --- | --- | --- |
 | Anyone with Leads (`can_use_leads`) | their own month | — |
 | Sales Heads, Sales Managers, whoever sets targets (`can_see_head_report`: `manages_sales` or `can_give_targets`) | anyone's, from a picker of the sales team | yes |
+
+**All** in the picker (2026-12-29, the owner asked for it; `employee=all`) is the same report
+for everyone in the manager's scope, on the page and in the slides: the ERP site is asked with
+no owner, so it counts what the Sales Head report counts, leads nobody owns included. The
+targets are the whole team's, and the tracker and the deal board name each lead's salesperson.
+It needs what the Sales Head report needs (`require_head`).
 
 Someone else's month is refused unless the person may see the Sales Head report
 (`report_person`); the ERP site still refuses a salesperson outside their sales scope. The
