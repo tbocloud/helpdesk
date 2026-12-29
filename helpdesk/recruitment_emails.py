@@ -10,7 +10,7 @@ hooking one of the three; an interview saved in the hub has them read at once (`
 `applicants_seen` (the last application's creation) and an HD Interview Email per interview
 (what its people were last told) keep anything from being sent twice. Interview times are compared in the ERP site's time zone."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from urllib.parse import quote
 
 import frappe
@@ -422,7 +422,7 @@ def run():
     same email."""
     with filelock("hd_recruitment_emails", timeout=LOCK_WAIT):
         # ends the job's transaction, which can't see what the run before this one noted
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep
         send_due()
 
 
@@ -462,7 +462,7 @@ def tell_hr(client: CRMClient, settings):
             SETTINGS, "applicants_seen", str(application["creation"])
         )
         # sent and noted together, so a later failure doesn't send it again
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep
 
 
 def about_interviews(settings) -> bool:
@@ -490,7 +490,7 @@ def tell_about_interviews(client: CRMClient, settings):
             client, settings, interview, told.get(interview["name"]), now
         )
         # queued and noted together, so a later failure doesn't send it again
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep
         deliver(queued)
     frappe.db.delete(TOLD, {"scheduled_at": ("<", add_days(now, -KEEP_DAYS))})
 
@@ -777,7 +777,7 @@ def date_text(when: datetime) -> str:
     return formatdate(when, "EEEE, d MMMM yyyy")
 
 
-def time_text(when: datetime) -> str:
+def time_text(when: datetime | time) -> str:
     return when.strftime("%I:%M %p").lstrip("0")
 
 
