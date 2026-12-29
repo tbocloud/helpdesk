@@ -297,7 +297,18 @@ starts with the number of leads, in bold: "404 leads", or "71 of 404 leads match
 or search narrows it. The tab's whole count (also its pill's number) comes from an unfiltered
 answer when there is one, else from one extra `list_leads` call of that tab with `page_length`
 1, kept per tab until Refresh; the pill once showed the filtered number, which read as the tab's
-size. What narrows the list beyond the toolbar follows in that row as removable chips, with **Clear
+size. The **calendar button** next to Created keeps one day's leads, and goes by the tab (its label
+says which): on Called, *Called on…*, every lead called that day, even when called again since
+(`metric=called`); elsewhere *Active on…*, the leads created or worked on that day: a stage move, a
+call, a note, an email, a follow-up set or done, or any edit by a person (`metric=activity`), both
+with a one-day `custom` period. The URL keeps `metric=activity` for either, so the day stays when
+the tab changes. It is apart from Created, which only looks at when the lead was created; each takes
+the other's place, as both are the list's one `metric`, and so do the day and *Last called*. It
+needs TBO Smart's hub leads API v1.65 (`get_options` sends `can_filter_activity`); before that
+Called goes by the last call and the other tabs show the leads created that day (*Created on…*). The
+ERP site's change feed keeps 30 days, so an older day has the leads created, contacted or moved that
+day but not other edits. A click anywhere on the button opens the calendar (`showPicker`: Chrome
+alone opens it only from its own small icon). What narrows the list beyond the toolbar follows in that row as removable chips, with **Clear
 all** at its right end while any filter is on. The leads are a table: lead (name, company, department, segment,
 category, number, score), stage, owner, product, source (where the lead came from; the column
 stays out while an older TBO Smart sends no `source` with the rows), last call, next follow-up, updated, and the call
