@@ -39,7 +39,8 @@ checks the same access, and refuses a project the person can't see.
 - **Status, due dates, payments and AMC are as of today. Tasks and hours stand as the range
   ended** (today while it runs): a task is done when completed by the range's last day
   (`work_calendar.done_by`), overdue when due before the day after it and not done then
-  (`period_cutoff`), and hours count when logged by then. For a range that is over, the
+  (`period_cutoff`), and hours count when logged by then. A task made after the range isn't
+  in it, unless it was done or due by then (entered late). For a range that is over, the
   slides that show both say which day each is from (`Slides.dated`).
 - **The range** decides the team's work (tasks due in it, hours logged in it) and which
   projects are listed (`ran_in`): those whose dates overlap it (an open project runs until
@@ -121,9 +122,11 @@ narrowed, the team's tasks and hours are those on the kept projects.
 Sections: Summary (status ring, how the delayed ones grew, four groups of cards; completion,
 types, leads), Projects, Attention (and decisions), Delivery, Due tasks, Hours, Payments,
 AMC, Team, Workload (and the daily contribution grid). Every table sorts by its headings.
-A card opens the projects behind it; a type or a lead narrows the report to it; a project or
-person opens their panel, with their own PDF; a figure in the timesheet matrix opens its time
-entries.
+Every number card opens what is behind it: its projects with their share of the number, or,
+under Due tasks, the task list narrowed to it (`DRILLS` in `ProjectReport.vue`); a type or a
+lead narrows the report to it; a project or person opens their panel, with their own PDF; a
+figure in the timesheet matrix opens its time entries. Changing a filter drops the request still running, so a slow answer for the filters
+before never replaces the newer one.
 
 ## Downloads
 

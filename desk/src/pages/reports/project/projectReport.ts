@@ -416,6 +416,27 @@ export function moneyTotals(values: Money[]) {
     .join(" + ");
 }
 
+/** What an Attention card opens. */
+export type AttentionDrill =
+  | "attention"
+  | "delayed"
+  | "with_overdue_tasks"
+  | "against_estimate"
+  | "open_completion";
+
+/** What a Payments card opens: the projects its amount adds up from. */
+export type FinanceDrill =
+  | "pay_quoted"
+  | "pay_received"
+  | "pay_overdue"
+  | "pay_due"
+  | "pay_not_due"
+  | "pay_balance";
+
+/** Invoiced and unpaid, not late yet. */
+export const dueNow = (p: ProjectRow) =>
+  p.outstanding == null ? null : p.outstanding - (p.overdue_amount ?? 0);
+
 /** What an AMC overview tile opens. */
 export type AmcDrill =
   | "under_amc"

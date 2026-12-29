@@ -10,7 +10,13 @@
     "
   >
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-      <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
+      <StatTile
+        v-for="{ drill, ...tile } in tiles"
+        :key="drill"
+        v-bind="tile"
+        action
+        @click="emit('drill', drill)"
+      />
     </div>
 
     <h3 class="text-sm font-semibold text-ink-gray-8">
@@ -53,6 +59,7 @@ import {
   moneyText,
   pctText,
   STATE,
+  type AttentionDrill,
   type Decision,
   type ProjectReport,
   type ProjectRow,
@@ -62,6 +69,7 @@ import ReportTable, { type ReportColumn } from "./ReportTable.vue";
 
 const props = defineProps<{ report: ProjectReport }>();
 const emit = defineEmits<{
+  drill: [what: AttentionDrill];
   project: [project: string];
   decision: [decision: Decision];
 }>();
@@ -77,36 +85,48 @@ const attention = computed(() =>
     )
 );
 
-const tiles = computed(() => {
+interface Tile {
+  drill: AttentionDrill;
+  label: string;
+  value: string | number;
+  sub: string;
+  valueTone?: Tone;
+}
+const tiles = computed<Tile[]>(() => {
   const s = props.report.summary;
   const over = s.over_estimate_pct;
   const when = (n: number, tone: Tone): Tone => (n ? tone : "neutral");
   return [
     {
+      drill: "attention",
       label: __("Need attention"),
       value: s.attention,
       sub: __("of {0} projects", String(s.total)),
       valueTone: when(s.attention, "danger"),
     },
     {
+      drill: "delayed",
       label: __("Delayed"),
       value: s.delayed,
       sub: __("{0} by over 30 days", String(s.late_over_30)),
       valueTone: when(s.delayed, "danger"),
     },
     {
+      drill: "with_overdue_tasks",
       label: __("Overdue tasks"),
       value: s.tasks.overdue.toLocaleString(),
       sub: __("in {0} projects", String(s.with_overdue_tasks)),
       valueTone: when(s.tasks.overdue, "danger"),
     },
     {
+      drill: "against_estimate",
       label: __("Hours against estimate"),
       value: over == null ? "—" : `${over > 0 ? "+" : ""}${over}%`,
       sub: __("on the {0} projects with one", String(s.estimated)),
       valueTone: when(over != null && over > 0 ? 1 : 0, "warning"),
     },
     {
+      drill: "open_completion",
       label: __("Average completion"),
       value: pctText(s.open_completion_pct),
       sub: __("of the open projects"),
