@@ -1,6 +1,6 @@
 """The experience certificate of an employee who left (docs/hr-dashboard.md, "The experience
 certificate"): as the page previews it, its PDF, and saved on the Employee or emailed. The
-Employee is the ERP site's, read as the signed-in person; the hub keeps nothing."""
+Employee is the ERP site's, read as the signed-in person; the hub keeps only its serial number."""
 
 import base64
 import mimetypes
@@ -14,6 +14,11 @@ from helpdesk.api.hr_offer_email import checked_email, email_letter
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
+from helpdesk.helpdesk.doctype.hd_letter_number.hd_letter_number import (
+    EXPERIENCE,
+    issue_number,
+    printed_number,
+)
 from helpdesk.utils import document_file, report_brand
 
 TEMPLATE = "helpdesk/templates/hr/experience_certificate.html"
@@ -55,7 +60,7 @@ def preview_certificate(name: str, issued_on: str, title: str | None = None) -> 
 
 @frappe.whitelist()
 def certificate_pdf(name: str, issued_on: str, title: str | None = None) -> None:
-    """The certificate as a PDF; nothing is kept."""
+    """The certificate as a PDF; only its serial number is kept."""
     require_access()
     filename, content = certificate_file(left_employee(name), issued_on, title)
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
@@ -120,6 +125,7 @@ def certificate_html(doc: dict, issued_on: str, title: str | None) -> str:
             "brand": report_brand(COMPANY),
             "title": _("Experience certificate"),
             "company": COMPANY,
+            "serial_number": printed_number(EXPERIENCE, doc),
             "person": f"{title or ''} {doc['employee_name']}".strip(),
             "article": "an" if designation[0].lower() in "aeiou" else "a",
             "designation": designation,
@@ -131,6 +137,10 @@ def certificate_html(doc: dict, issued_on: str, title: str | None) -> str:
 
 
 def certificate_file(doc: dict, issued_on: str, title: str | None) -> tuple[str, bytes]:
+    """(file name, content) of the certificate as it is issued, with its serial number."""
+    # refuses a wrong title or date before a number is given
+    certificate_html(doc, issued_on, title)
+    issue_number(EXPERIENCE, doc, doc["employee_name"])
     name = _("Experience certificate {0} {1}").format(doc["employee_name"], doc["name"])
     return document_file(certificate_html(doc, issued_on, title), name)
 

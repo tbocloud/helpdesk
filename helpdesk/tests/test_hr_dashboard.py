@@ -3,7 +3,14 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, add_years, get_first_day, getdate, today
+from frappe.utils import (
+    add_days,
+    add_years,
+    get_datetime,
+    get_first_day,
+    getdate,
+    today,
+)
 
 from helpdesk import recruitment_emails
 from helpdesk.api import (
@@ -14,6 +21,12 @@ from helpdesk.api import (
     hr_hiring,
     hr_leave,
     hr_offer_email,
+)
+from helpdesk.helpdesk.doctype.hd_letter_number.hd_letter_number import (
+    APPOINTMENT,
+    EXPERIENCE,
+    issue_number,
+    number_of,
 )
 from helpdesk.integrations.crm.client import CRMError, CRMPermissionError
 from helpdesk.integrations.crm.leads import LeadsError, LeadsNotDeployedError
@@ -1344,7 +1357,10 @@ class TestHrDashboard(FrappeTestCase):
             duties["body"] = "- Meet customers. <script>alert(1)</script>"
             save(sections)
             sendmail.assert_not_called()
+            self.assertIsNone(number_of(APPOINTMENT, offer))
             send()
+        number = number_of(APPOINTMENT, offer)
+        self.assertRegex(number, rf"^TBO/AL/{self.today:%y}/\d{{4}}$")
         mail = sendmail.call_args.kwargs
         self.assertEqual(mail["recipients"], ["asha@example.com"])
         # it is signed on paper: there is no link to answer at
@@ -1352,6 +1368,7 @@ class TestHrDashboard(FrappeTestCase):
         html = mail["attachments"][0]["fcontent"].decode()
         self.assertIn("Meet customers. &lt;script&gt;", html)
         self.assertIn("4 January 2027", html)
+        self.assertIn(number, html)
         letter = kept()
         self.assertEqual(letter["letter"], "standard")
         self.assertEqual(letter["joining_date"], "2027-01-04")
@@ -1365,6 +1382,7 @@ class TestHrDashboard(FrappeTestCase):
 
         as_hr(hr_appointment.appointment_letter_pdf, name)
         self.assertIn(b"Meet customers.", frappe.response.filecontent)
+        self.assertIn(number.encode(), frappe.response.filecontent)
 
         can["update"] = False
         self.assertRaises(frappe.PermissionError, save, sections)
@@ -1449,7 +1467,12 @@ class TestHrDashboard(FrappeTestCase):
                 title="<b>",
             )
 
+            # looking gives no number
+            self.assertIn(f"TBO/EL/{self.today:%y}/____", html)
+            self.assertIsNone(number_of(EXPERIENCE, employee))
             as_hr(hr_experience.save_certificate, **when)
+            number = number_of(EXPERIENCE, employee)
+            self.assertRegex(number, rf"^TBO/EL/{self.today:%y}/\d{{4}}$")
             sendmail.assert_not_called()
             as_hr(hr_experience.send_certificate, **when, **mail)
         self.assertEqual(
@@ -1459,7 +1482,12 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(sent["recipients"], ["asha@example.com"])
         self.assertIn(b"EXPERIENCE CERTIFICATE", sent["attachments"][0]["fcontent"])
         as_hr(hr_experience.certificate_pdf, **when)
-        self.assertIn(b"EXPERIENCE CERTIFICATE", frappe.response.filecontent)
+        # the same one each time it is issued
+        for content in (
+            sent["attachments"][0]["fcontent"],
+            frappe.response.filecontent,
+        ):
+            self.assertIn(number.encode(), content)
 
         for method, args in (
             (hr_experience.get_certificate, {"name": name}),
@@ -1470,6 +1498,22 @@ class TestHrDashboard(FrappeTestCase):
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, lambda: method(**args))
+
+    def test_letter_numbers_count_apart_and_again_each_year(self):
+        def issue(letter, name, year, created="2026-01-01"):
+            now = get_datetime(f"{year}-06-01 10:00:00")
+            with patch("frappe.model.naming.now_datetime", return_value=now):
+                return issue_number(letter, {"name": name, "creation": created}, "A")
+
+        self.assertEqual(issue(EXPERIENCE, "E-1", 2091), "TBO/EL/91/0001")
+        self.assertEqual(issue(EXPERIENCE, "E-2", 2091), "TBO/EL/91/0002")
+        self.assertEqual(issue(APPOINTMENT, "E-1", 2091), "TBO/AL/91/0001")
+        self.assertEqual(issue(EXPERIENCE, "E-3", 2092), "TBO/EL/92/0001")
+        # kept in a later year, but not by a new record with a deleted one's ID
+        self.assertEqual(issue(EXPERIENCE, "E-1", 2092), "TBO/EL/91/0001")
+        self.assertEqual(
+            issue(EXPERIENCE, "E-1", 2092, created="2092-01-01"), "TBO/EL/92/0002"
+        )
 
     def test_a_record_page_acts_fetches_and_attaches_through_tbo_smart(self):
         self.crm.lead_answers["act_on_hr_doc"] = {"doctype": "Attendance", "doc": {}}

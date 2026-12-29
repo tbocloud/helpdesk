@@ -1,0 +1,78 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-29 12:00:00.000000",
+ "description": "The serial number of each appointment letter and experience certificate HR issued: its ID, e.g. TBO/AL/26/0001 (docs/hr-dashboard.md, \"Letters' serial numbers\").",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "letter",
+  "person",
+  "record_type",
+  "record",
+  "record_created"
+ ],
+ "fields": [
+  {
+   "fieldname": "letter",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Letter",
+   "options": "Appointment Letter\nExperience Certificate",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Person",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record_type",
+   "fieldtype": "Data",
+   "label": "Record type",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "description": "The Job Offer or Employee on the ERP site.",
+   "fieldname": "record",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Record",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "description": "Tells it from a later record given the same ID.",
+   "fieldname": "record_created",
+   "fieldtype": "Data",
+   "label": "Record created",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk",
+ "name": "HD Letter Number",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "person"
+}

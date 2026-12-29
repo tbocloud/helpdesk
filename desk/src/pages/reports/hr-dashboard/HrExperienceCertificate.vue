@@ -111,7 +111,7 @@
               <p class="text-p-sm text-ink-gray-6">
                 {{
                   __(
-                    "These come from the employee's record. Change them there if they are wrong."
+                    "These come from the employee's record. Change them there if they are wrong. The serial number is given when the certificate is first downloaded, saved or sent, and stays the same after that."
                   )
                 }}
               </p>
@@ -134,6 +134,7 @@
       :draft="start.data!.draft"
       :values="{ issued_on: issuedOn, title }"
       kind="experience"
+      @sent="draw"
     />
   </div>
 </template>
@@ -217,8 +218,10 @@ watch([issuedOn, title], () => issuedOn.value && draw());
 const saving = createResource({
   url: "helpdesk.api.hr_experience.save_certificate",
   makeParams: values,
-  onSuccess: () =>
-    toast.success(__("Certificate saved on the employee's record")),
+  onSuccess() {
+    toast.success(__("Certificate saved on the employee's record"));
+    draw(); // with the serial number it was given
+  },
 });
 const sendOpen = ref(false);
 

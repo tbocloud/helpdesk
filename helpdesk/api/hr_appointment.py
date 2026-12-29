@@ -20,6 +20,11 @@ from helpdesk.api.hr_offer_email import checked_email, email_letter, sent_emails
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
+from helpdesk.helpdesk.doctype.hd_letter_number.hd_letter_number import (
+    APPOINTMENT,
+    issue_number,
+    printed_number,
+)
 from helpdesk.offer_letter_text import (
     appointment_role,
     appointment_sections,
@@ -70,10 +75,12 @@ def preview_appointment_letter(
 
 @frappe.whitelist()
 def appointment_letter_pdf(name: str) -> None:
-    """The letter as it is saved, as a PDF."""
+    """The letter as it is saved, as a PDF. An accepted offer's gets its serial number."""
     require_access()
     doc = read_hr_doc("Job Offer", name)["doc"]
     kept = kept_letter(doc)
+    if is_accepted(doc):
+        issue_number(APPOINTMENT, doc, doc.get("applicant_name"))
     filename, content = letter_file(doc, kept, saved_sections(doc, kept))
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     send_file(content, kind, filename, filename)
@@ -116,6 +123,7 @@ def send_appointment_letter(name: str, to: str, subject: str, message: str) -> N
                 "Write this job's duties under Role & responsibilities in the letter's text first."
             )
         )
+    issue_number(APPOINTMENT, doc, doc.get("applicant_name"))
     filename, content = letter_file(doc, kept, sections)
     kept.append("appointment_emails", email_letter(name, email, filename, content))
     # the letter that went, whatever the offer's designation becomes
@@ -129,7 +137,7 @@ def accepted_offer(name: str) -> tuple[dict, object]:
     require_action("hr-steps", "edit")
     answer = read_hr_doc("Job Offer", name)
     doc = answer["doc"]
-    if cint(doc.get("docstatus")) != 1 or doc.get("status") != "Accepted":
+    if not is_accepted(doc):
         frappe.throw(_("The job offer isn't accepted yet."))
     if not answer["permissions"].get("update"):
         frappe.throw(
@@ -137,6 +145,10 @@ def accepted_offer(name: str) -> tuple[dict, object]:
             frappe.PermissionError,
         )
     return doc, kept_letter(doc)
+
+
+def is_accepted(doc: dict) -> bool:
+    return cint(doc.get("docstatus")) == 1 and doc.get("status") == "Accepted"
 
 
 def with_joining(doc: dict, kept) -> dict:
@@ -151,7 +163,9 @@ def saved_sections(doc: dict, kept) -> list[dict]:
 
 
 def letter_html(doc: dict, sections: list[dict]) -> str:
-    return render_letter(doc, sections, _("Appointment letter"), appointment=True)
+    return render_letter(
+        doc, sections, _("Appointment letter"), printed_number(APPOINTMENT, doc)
+    )
 
 
 def letter_file(doc: dict, kept, sections: list[dict]) -> tuple[str, bytes]:
