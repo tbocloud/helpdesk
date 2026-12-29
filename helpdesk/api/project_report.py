@@ -671,7 +671,8 @@ def load_projects(scope: set[str] | None) -> tuple[list, set[str]]:
 def load_project_tasks(names: list[str], last) -> dict[str, list[dict]]:
     """{project: its tasks}, every one but cancelled and template ones, whenever due, as
     they stood at the end of `last` (now while the range runs): done when completed by
-    then, overdue when due before then and not done."""
+    then, overdue when due before then and not done. One made after `last` wasn't there
+    yet, unless its dates say it was (done or due by then, entered late)."""
     if not names:
         return {}
     Task = frappe.qb.DocType("Task")
@@ -687,6 +688,7 @@ def load_project_tasks(names: list[str], last) -> dict[str, list[dict]]:
             Task.exp_end_date,
             Task.completed_on,
             Task.custom_estimated_hours,
+            Task.creation,
         )
         .where(Task.project.isin(names) & Task.status.notin(["Cancelled", "Template"]))
         .run(as_dict=True)
@@ -696,6 +698,8 @@ def load_project_tasks(names: list[str], last) -> dict[str, list[dict]]:
     for r in rows:
         done = done_by(r.status, r.completed_on, last)
         due = getdate(r.exp_end_date) if r.exp_end_date else None
+        if getdate(r.creation) > last and not done and not (due and due <= last):
+            continue
         out[r.project].append(
             {
                 "name": r.name,

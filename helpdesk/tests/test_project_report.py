@@ -177,6 +177,15 @@ class TestProjectReport(FrappeTestCase):
         )
         self.assertEqual(row["actual_hours"], 0)
 
+    def test_a_task_made_after_the_range_is_not_counted_in_it(self):
+        project = self.project("PR Made later", end=add_days(today(), 30))
+        make_planned_task(project, "Made since", WORKER, 5, add_days(today(), 5))
+        make_planned_task(project, "Entered late", WORKER, 2, self.days[0])
+        row = self.row(self.report(), project)
+        self.assertEqual((row["tasks"]["total"], row["estimated_hours"]), (1, 2))
+        now = run_as_user(HEAD, project_report.get_report)
+        self.assertEqual(self.row(now, project)["tasks"]["total"], 2)
+
     def test_only_projects_that_ran_in_the_range(self):
         before = add_days(self.first, -40)
         ended = self.project("PR Ended before", end=add_days(self.first, -10))
