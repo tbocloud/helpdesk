@@ -533,7 +533,7 @@ the hub shows them. Nothing is stored here.
 **Only new leads (TASK-2026-01848).** A batch holds leads at **New Lead** that nobody has called
 yet, hot first, then the newest; follow-ups, yesterday's unanswered calls and quiet leads are not
 handed out (they are on *Follow-up* and the lead page). A call is listed only while its lead is
-still at New Lead: an answer that moves the stage (Not Responding, Busy, Follow-up Required,
+still at New Lead, or was given by hand on Assign leads and still has the stage it had then: an answer that moves the stage (Not Responding, Busy, Follow-up Required,
 Contacted, …) or a stage moved by hand takes it off. **Duplicates** stay out too: when two leads
 share a number (last 10 digits, a shared number aside), only the oldest is handed out and listed,
 so the client is called once (TBO Smart's `call-batches.md` §3, §5).
@@ -642,21 +642,24 @@ here.
 **What the page shows.** The header: *Leads › Assign leads*, the title and *Pick people on the
 left, then choose what to do on the right.* Then the **Department** picker on the left, labelled
 and always shown, so it is the first thing to choose (`?department=` in the URL). Then one strip
-of four numbers, as the owner's mockup draws it (figure over label, no icons): **Leads waiting in
-the pool** (in warning ink with *Less than a day of planned calls* when the pool is smaller than
-the day's plans and the department pulls from it), **Calls planned per day**, **Called today**
-(*99 of 170*) and **People on a daily plan** (*3 of 4*). Under them, the **People** list beside one action panel
-(sticky on a wide screen, under the list on a phone).
+of four numbers, as the owner's mockup draws it (figure over label, no icons): **Total leads** (every
+open lead of the department, whoever owns it, with *12 waiting in the pool* under it, in warning ink
+when that is less than a day of the plans and the department pulls from the pool), **Calls planned per day**, **Called today**
+(*99 of 170*) and **People on a daily plan** (*3 of 4*). Under them, the **People** list. One action panel stands beside all of these, from the
+top of the page (under the list on a phone). On a wide screen the page fits the window and doesn't
+scroll: a long people list scrolls inside its card and the panel's content above its button; in
+Give now the stage list shrinks first, so *How many?* stays in view. Only a window with less
+than 36rem under the header scrolls the page.
 
 **The people list.** A card headed *People · 1 selected* with a search box; the pick-everyone
 box sits in the table's header row (half-ticked when some are picked). Each row: a tick box, the person
-(`PersonAvatar` and name), **Daily plan**, **Called today** and **Leads they own**. The plan is a
+(`PersonAvatar` and name), **Daily plan**, **Called today** and **Leads** (the open leads they own). The plan is a
 pill in words and colour (`callPlans.planKind`): **Default · 100 a day** (gray, the department's
 slot sizes), **Custom · 70 a day** (brand, a plan of their own) or **No plan** (warning, a plan of
 0 calls: they get only the leads given by hand), with the plan spelled out under it: the product
 or industry (*For PhoebiX*), then one line per slot (*Morning: Ernakulam 40*, *Afternoon: Idukki
 20, Mixed 10*; `memberShares`, `sharesText`). Called today is a bar and *38 of 70 called*, or
-*Nothing handed out yet*; it opens the person's Today's calls. Leads they own opens their leads.
+*Nothing handed out yet*; it opens the person's Today's calls. Leads opens their leads.
 A click on a row picks only that person; the tick box adds or drops one, for several at once. A
 legend under the list explains the three pills. The list is a table only while its card is at
 least 650 px wide (compact columns; the action panel is 24rem, 26rem on very wide screens) (measured with `useElementSize`, not the screen width, so an open sidebar or the
@@ -667,12 +670,35 @@ the plan, then today's calls and the leads on one line, with pick-everyone in th
 names who (*Fidha V P*, with *Owns 452 leads · 100 calls a day*; or *3 people* and their names),
 then three tabs of equal width (`?tab=give|plan|back` in the URL) with a one-line hint and
 one main button each, pinned to the panel's bottom on a wide screen:
-- **Give now** (`AssignGiveNow.vue`): waiting leads now, without changing the daily plan.
+- **Give now** (`AssignGiveNow.vue`): leads now, without changing the daily plan (below).
 - **Daily plan** (`AssignDailyPlan.vue`): the calls of each slot, from which districts.
 - **Take back** (`AssignTakeBack.vue`): their leads back to the pool.
 
 A department's campaign product is the only product (the picker is locked and says why), and its
 campaign district the only district.
+
+**Give now, by stage.** Not only new leads waiting in the pool: any open lead of the department can
+be given, whoever owns it. The panel says how many there are (*StayVeX has 877*) and lists each
+stage that has some with its count and, for one person picked, how many they own already. Tick
+stages (*Pick all*), narrow by product (or industry) and district, say how many. It then says which
+stages the leads come from and who has them now (*Now with: Unassigned (10), Anjana (15)*) before
+**Assign 25 leads to …** moves them. Unassigned leads go first, then other people's, stage by stage,
+the longest untouched first, so a lead someone is busy with goes last. The person's own leads are
+never counted as something to give, nor those of anyone else picked with them. On Hold, won and
+lost leads are left out, as on the ERP site. The previous owner loses the lead and its calls not
+made yet. At most 500 at a time.
+
+**They are in Today's calls at once**, first, with the reason *Assigned to you*, at whatever open
+stage they are (needs the TBO Smart that answers `queued`; before it, only leads at New Lead come,
+with the next slot). The toast says how many: a lead with no phone or a newer duplicate is owned but
+not listed. They count towards the day's limit of calls, and one not called by the end of the last
+slot becomes overdue.
+
+Two reads, no change to TBO Smart: `get_department_stages` (one `list_leads` total per stage, twice
+with a person; kept a minute) and `pick_department_leads` (the exact leads, moving nothing). The
+names found go to `assign_leads`. Both first read `get_department_leads`, so the ERP site decides
+who may. Counts are the leads the signed-in person may see. *Pick unassigned leads one by one*
+opens the leads window.
 
 **A department without products gives leads by industry.** When a department has no products
 (TBO) and the ERP site sends its industries, Assign leads uses **Industry** where it would use
@@ -685,34 +711,13 @@ follow it). The leads window filters and gives by industry too and hides Set pro
 TBO Smart sends no industries, so the page stays as it was.
 
 **Districts.** When the ERP site sends a department's districts (those its open leads are in;
-`callPlans.hasDistricts`) with what waits in each (`unassigned_districts`), Give now lists them to
-take from, Daily plan offers them per slot, and Take back lists the people's own. District names
-are shown as the leads carry them (spellings that differ only in case or spacing are one). The
+`callPlans.hasDistricts`) with what waits in each (`unassigned_districts`), Give now narrows
+to one, Daily plan offers them per slot, and Take back lists the people's own. District names are shown as the leads carry them (spellings that differ only in case or spacing are one). The
 leads window gets a **District** filter with counts (*All districts*, each district, *No
 district*), each lead shows its district next to the stage, and *Give the next* takes an **In
 district** too. `save_call_plan`, `assign_leads` and `get_department_leads` send `district` only
 when one is chosen. An older TBO Smart sends no districts, so the district parts stay out instead
 of filtering nothing.
-
-**Give now.** A **Product** (or **Industry**) picker with how many wait (*StayveX · 291
-waiting*). With districts: **1. Where should leads come from?**, a list of tick boxes (frappe-ui
-`Checkbox`): *Any district* with the total (so leads without a district can be given too), then
-each district with its waiting leads, the fullest first; a district with none says *none* and
-can't be ticked; *Any district* and named districts don't mix (the last kind ticked wins); **Pick
-all with leads** ticks every district that has some; with one person picked a **They own** column
-shows their open leads there (one `get_department_leads` call, asked again only when their lead
-total changes). **2. How many?** (*How many each?* for several): a number and quick chips 10, 25,
-50, 100 and *All N* (what the ticked districts hold, per person). A preview says *Fidha V P gets 25
-leads now*, how many from each district, and *They own them at once. Their next batch can call
-them, at the latest the Afternoon slot at 14:00* (`nextSlotText`). Instead of a silently disabled
-button it says what is in the way: nothing waiting for the product, no district ticked, no number,
-more than 500, or *Only 60 leads are waiting in the districts you picked, and you need 75. Pick
-more districts or lower the amount.* The button says it all (*Give 25 leads to Fidha V P*, *Give
-25 leads each to 3 people*). Each person in turn takes from the fullest district left, so two
-people may get theirs from different districts; one `assign_leads` call per person and district.
-The toast says how many went (*Gave 50 leads to 2 people*, or *… The rest were taken meanwhile*),
-and the page reads its numbers again. **Pick leads one by one** opens the Unassigned window on that
-product (and the one district ticked).
 
 **Auto-assign when nobody did.** Under the panel, a clock line says when the department hands
 out leads on its own: *At 11:00, anyone with a plan who wasn't given leads here today is topped up
@@ -736,7 +741,7 @@ phone):
   department);
 - under Unassigned, tick leads and **Assign to** the person, or **Give the next 25 of PhoebiX**
   without picking (the ERP site takes the next unassigned leads with a phone, hot then newest);
-- Give now's **Pick leads one by one** opens the pool on the product and district chosen.
+- Give now's **Pick unassigned leads one by one** opens the pool on the product and district chosen.
 
 **Daily plan.** A box with the current plan (*Current plan (the department's): Morning: Mixed 50 /
 Afternoon: Mixed 50*; *No daily plan. Fidha V P gets leads only when you use Give now.*; for
@@ -841,8 +846,8 @@ a 403 becomes `LeadsForbiddenError` with the ERP site's reason), `desk/src/pages
 1. Open **Sales → Assign leads** and pick the **Department**. The list shows its people and
    their plans.
 2. Click a person (or tick several, or the box at the top for everyone).
-3. **Give now**: choose the product, tick the districts, say how many, check the preview and press
-   **Give 25 leads to …**.
+3. **Give now**: tick the stages, say how many, check whose leads would move and press
+   **Assign 25 leads to …**.
 4. **Daily plan**: choose **Use the department plan**, or **Choose districts for each slot** and
    add rows, for example Morning: Ernakulam 50; Afternoon: Idukki 20 and Mixed 10. Check the warning
    lines and whether the pool is enough, then press **Save plan for …**. It counts from the next
@@ -851,7 +856,7 @@ a 403 becomes `LeadsForbiddenError` with the ERP site's reason), `desk/src/pages
    **Remove plan** again to confirm. Give them leads with **Give now**.
 6. **Take back**: choose all their districts or some, press **Send N leads back to the pool** and
    confirm. Keep the page open until it says they are in the pool.
-7. To see or move single leads, press the number under **Leads they own**: tick leads to **Move
+7. To see or move single leads, press the number under **Leads**: tick leads to **Move
    to** someone else, **Unassign** or **Set product**; under **Unassigned**, assign them or give the
    next N.
 

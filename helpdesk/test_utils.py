@@ -6984,6 +6984,36 @@ def call_plans(**department) -> dict:
     }
 
 
+def department_lead_answers(leads: list[tuple]) -> dict:
+    """The ERP site's get_options, list_leads and get_department_leads answers for a
+    department's `leads` ((name, stage, owner or None), the last changed first)."""
+
+    def list_leads(stage=None, owner=None, start=0, page_length=20, **_params):
+        rows = [
+            {"name": n, "tbo_stage": s, "lead_owner": o, "owner_name": o and o.title()}
+            for n, s, o in leads
+            if s == stage and (not owner or o == owner)
+        ]
+        return {"rows": rows[start : start + page_length], "total": len(rows)}
+
+    def get_department_leads(start=0, page_length=50, **_params):
+        rows = [{"name": n, "stage": s} for n, s, o in leads if not o]
+        return {"rows": rows[start : start + page_length], "total": len(rows)}
+
+    return {
+        "get_options": {
+            "stages": [
+                {"name": "New Lead", "type": "Open"},
+                {"name": "Contacted", "type": "Ongoing"},
+                {"name": "On Hold", "type": "On Hold"},
+                {"name": "Closed – Lost", "type": "Lost"},
+            ]
+        },
+        "list_leads": list_leads,
+        "get_department_leads": get_department_leads,
+    }
+
+
 def prospect_run(name: str = "PR-0001", **fields) -> dict:
     """A TBO Prospect Run as the ERP site's prospect methods answer it: Resorts in Idukki
     through OpenStreetMap, Estimated, nothing found yet."""

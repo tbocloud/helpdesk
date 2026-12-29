@@ -1,5 +1,7 @@
 <template>
-  <div class="flex flex-col gap-5 p-4">
+  <div
+    class="flex flex-col gap-4 px-4 py-3 *:shrink-0 lg:min-h-0 lg:overflow-y-auto"
+  >
     <p v-if="!who.length" class="text-p-sm text-ink-gray-7">
       {{
         people.length === 1
@@ -50,7 +52,7 @@
         </label>
         <div
           v-if="scope.mode === 'some'"
-          class="flex max-h-64 flex-col overflow-y-auto rounded-xl border border-outline-gray-2"
+          class="flex max-h-64 flex-col overflow-y-auto lg:max-h-none rounded-xl border border-outline-gray-2"
         >
           <label
             v-for="row in districtRows"
@@ -119,7 +121,7 @@
 
   <div
     v-if="who.length"
-    class="flex flex-col gap-2 border-t border-outline-gray-2 bg-surface-base p-4 lg:sticky lg:bottom-0"
+    class="flex shrink-0 flex-col gap-2 rounded-b-xl border-t border-outline-gray-2 bg-surface-base px-4 py-3"
   >
     <div
       v-if="confirming"

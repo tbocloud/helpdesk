@@ -6,6 +6,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from helpdesk import daily_sales_report as job
 from helpdesk.api import call_batches as api
+from helpdesk.api.leads import clear_cached_reads
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.integrations.crm.leads import LeadsForbiddenError
 from helpdesk.test_utils import (
@@ -13,6 +14,7 @@ from helpdesk.test_utils import (
     call_batches_report,
     call_plans,
     create_agent,
+    department_lead_answers,
     enable_leads,
     hold_commits,
     make_sales_manager,
@@ -484,3 +486,94 @@ class TestCallPlans(FrappeTestCase):
         self.assertTrue(post)
         self.assertEqual(params["leads"], ["L-1"])
         self.assertRaises(frappe.ValidationError, api.unassign_leads, "GrowthX", "[]")
+
+
+class TestLeadsByStage(FrappeTestCase):
+    def setUp(self):
+        hold_commits(self)
+        self.addCleanup(frappe.set_user, "Administrator")
+        make_sales_manager(MANAGER, "Maya")
+        enable_leads()
+        self.crm = FakeCRM()
+        patcher = patch(FROM_SETTINGS, return_value=self.crm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.crm.lead_answers.update(
+            department_lead_answers(
+                [
+                    ("NEW-1", "New Lead", "anu@x.example"),
+                    ("CON-1", "Contacted", "anu@x.example"),
+                    ("CON-2", "Contacted", "ben@x.example"),
+                    ("CON-3", "Contacted", "anu@x.example"),
+                    ("CON-4", "Contacted", None),
+                    ("LOST-1", "Closed – Lost", "anu@x.example"),
+                    ("HOLD-1", "On Hold", "anu@x.example"),
+                ]
+            )
+        )
+        frappe.set_user(MANAGER)
+        clear_cached_reads()
+        self.addCleanup(clear_cached_reads)
+
+    def pick(self, users, stages, count):
+        return api.pick_department_leads(
+            "GrowthX", frappe.as_json(users), frappe.as_json(stages), count
+        )
+
+    def test_open_leads_are_counted_per_stage_with_the_persons_own(self):
+        result = api.get_department_stages("GrowthX", owner="ben@x.example")
+        self.assertEqual(
+            result,
+            {
+                "total": 5,
+                "stages": [
+                    {"stage": "New Lead", "leads": 1, "owned": 0},
+                    {"stage": "Contacted", "leads": 4, "owned": 1},
+                ],
+            },
+        )
+
+    def test_someone_who_may_not_assign_sees_no_counts(self):
+        self.crm.lead_answers["get_department_leads"] = CRMError("x", 403, "no")
+        with self.assertRaises(LeadsForbiddenError):
+            api.get_department_stages("GrowthX")
+        with self.assertRaises(LeadsForbiddenError):
+            self.pick(["ben@x.example"], ["Contacted"], 1)
+
+    def test_unassigned_leads_go_first_then_the_longest_untouched(self):
+        result = self.pick(["ben@x.example"], ["Contacted"], 2)
+        self.assertEqual(result["leads"], ["CON-4", "CON-3"])
+        self.assertEqual(result["stages"], [{"stage": "Contacted", "leads": 2}])
+        self.assertEqual(
+            [(o["user"], o["leads"]) for o in result["owners"]],
+            [(None, 1), ("anu@x.example", 1)],
+        )
+
+    def test_the_persons_own_and_closed_leads_are_never_picked(self):
+        result = self.pick(
+            ["ben@x.example"],
+            ["New Lead", "Contacted", "On Hold", "Closed – Lost"],
+            50,
+        )
+        self.assertEqual(result["leads"], ["CON-4", "NEW-1", "CON-3", "CON-1"])
+        # finding them moved nothing
+        self.assertFalse([c for c in self.crm.lead_calls if c[1]])
+
+    def test_every_page_of_a_long_stage_is_read(self):
+        self.crm.lead_answers.update(
+            department_lead_answers(
+                [(f"C-{i}", "Contacted", "anu@x.example") for i in range(230)]
+            )
+        )
+        result = self.pick(["ben@x.example"], ["Contacted"], 230)
+        self.assertEqual(result["leads"], [f"C-{i}" for i in reversed(range(230))])
+
+    def test_a_pick_needs_people_stages_and_a_sane_number(self):
+        for users, stages, count in (
+            ([], ["Contacted"], 5),
+            (["ben@x.example"], ["On Hold"], 5),
+            (["ben@x.example"], ["Contacted"], 0),
+            (["ben@x.example", "anu@x.example"], ["Contacted"], 251),
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                self.pick(users, stages, count)

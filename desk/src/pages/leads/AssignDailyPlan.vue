@@ -1,5 +1,7 @@
 <template>
-  <div class="flex flex-col gap-5 p-4">
+  <div
+    class="flex flex-col gap-4 px-4 py-3 *:shrink-0 lg:min-h-0 lg:overflow-y-auto"
+  >
     <p
       class="rounded-lg bg-surface-gray-1 px-3.5 py-3 text-p-sm text-ink-gray-7"
     >
@@ -344,7 +346,7 @@
   </div>
 
   <div
-    class="flex flex-col gap-2 border-t border-outline-gray-2 bg-surface-base p-4 lg:sticky lg:bottom-0"
+    class="flex shrink-0 flex-col gap-2 rounded-b-xl border-t border-outline-gray-2 bg-surface-base px-4 py-3"
   >
     <Button
       variant="solid"

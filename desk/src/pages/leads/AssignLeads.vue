@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full flex-col">
+  <div class="flex h-full min-h-0 flex-col">
     <LayoutHeader>
       <template #left-header>
         <div class="flex min-w-0 flex-col gap-1">
@@ -34,7 +34,11 @@
     </LayoutHeader>
 
     <div class="relative flex-1 overflow-y-auto overflow-x-hidden">
-      <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
+      <!-- on a wide screen the page fits the window: only the people and the panel scroll. A
+           very short window scrolls the page instead -->
+      <div
+        class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8 lg:h-full lg:min-h-[36rem] lg:pb-5"
+      >
         <TaskyState
           v-if="plans.error && !plans.data"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
@@ -98,88 +102,91 @@
           "
         />
 
-        <template v-else-if="current">
-          <!-- the department first, on the left: everything below is its own -->
-          <FormControl
-            :model-value="current.department"
-            type="select"
-            size="md"
-            class="w-full sm:w-72"
-            :label="__('Department')"
-            :options="departmentOptions"
-            @update:model-value="pickDepartment(String($event))"
-          />
-
-          <div
-            v-if="stuck"
-            class="flex flex-wrap items-center gap-3 rounded-xl border border-outline-gray-2 bg-warning-soft px-4 py-3"
-            role="alert"
-          >
-            <LucideTriangleAlert
-              class="size-4 shrink-0 text-warning"
-              aria-hidden="true"
+        <div
+          v-else-if="current"
+          class="grid grid-cols-1 gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_24rem] lg:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_26rem]"
+        >
+          <div class="flex min-w-0 flex-col gap-4 lg:min-h-0">
+            <!-- the department first, on the left: everything below is its own -->
+            <FormControl
+              :model-value="current.department"
+              type="select"
+              size="md"
+              class="w-full shrink-0 sm:w-72"
+              :label="__('Department')"
+              :options="departmentOptions"
+              @update:model-value="pickDepartment(String($event))"
             />
-            <p class="min-w-0 flex-1 text-sm text-ink-gray-9">
-              {{
-                stuck === "zero"
-                  ? __(
-                      "No one in {0} gets calls from the pool: everyone's plan is 0. {1} leads are waiting.",
-                      current.department,
-                      String(waiting)
-                    )
-                  : __(
-                      "{0} doesn't hand out pool leads, so the {1} waiting leads stay there. Turn it on in Settings, CRM, Lead departments.",
-                      current.department,
-                      String(waiting)
-                    )
-              }}
-            </p>
-            <Button
-              v-if="stuck === 'zero' && canEdit"
-              :label="__('Set a daily plan')"
-              @click="planEveryone"
-            />
-          </div>
 
-          <!-- today at a glance: one strip of four numbers -->
-          <section
-            class="grid grid-cols-2 rounded-xl border border-outline-gray-2 bg-surface-base lg:grid-cols-4"
-            :aria-label="__('Today at a glance')"
-          >
             <div
-              v-for="(stat, i) in stats"
-              :key="stat.label"
-              class="flex min-w-0 flex-col gap-1 border-outline-gray-2 px-5 py-4"
-              :class="STAT_BORDERS[i]"
+              v-if="stuck"
+              class="flex shrink-0 flex-wrap items-center gap-3 rounded-xl border border-outline-gray-2 bg-warning-soft px-4 py-3"
+              role="alert"
             >
-              <span
-                class="text-[22px] font-bold leading-none tracking-[-0.02em] tabular-nums"
-                :class="stat.warn ? 'text-warning' : 'text-ink-gray-9'"
-                >{{ stat.value }}
-                <span
-                  v-if="stat.of"
-                  class="ml-1 text-sm font-medium tracking-normal text-ink-gray-6"
-                  >{{ stat.of }}</span
-                ></span
-              >
-              <span class="text-sm text-ink-gray-6">{{ stat.label }}</span>
-              <span v-if="stat.warn" class="text-xs text-warning">{{
-                stat.warn
-              }}</span>
+              <LucideTriangleAlert
+                class="size-4 shrink-0 text-warning"
+                aria-hidden="true"
+              />
+              <p class="min-w-0 flex-1 text-sm text-ink-gray-9">
+                {{
+                  stuck === "zero"
+                    ? __(
+                        "No one in {0} gets calls from the pool: everyone's plan is 0. {1} leads are waiting.",
+                        current.department,
+                        String(waiting)
+                      )
+                    : __(
+                        "{0} doesn't hand out pool leads, so the {1} waiting leads stay there. Turn it on in Settings, CRM, Lead departments.",
+                        current.department,
+                        String(waiting)
+                      )
+                }}
+              </p>
+              <Button
+                v-if="stuck === 'zero' && canEdit"
+                :label="__('Set a daily plan')"
+                @click="planEveryone"
+              />
             </div>
-          </section>
 
-          <div
-            class="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start 2xl:grid-cols-[minmax(0,1fr)_26rem]"
-          >
+            <!-- today at a glance: one strip of four numbers -->
+            <section
+              class="grid shrink-0 grid-cols-2 rounded-xl border border-outline-gray-2 bg-surface-base lg:grid-cols-4"
+              :aria-label="__('Today at a glance')"
+            >
+              <div
+                v-for="(stat, i) in stats"
+                :key="stat.label"
+                class="flex min-w-0 flex-col gap-1 border-outline-gray-2 px-4 py-3"
+                :class="STAT_BORDERS[i]"
+              >
+                <span
+                  class="text-[22px] font-bold leading-none tracking-[-0.02em] text-ink-gray-9 tabular-nums"
+                  >{{ stat.value }}
+                  <span
+                    v-if="stat.of"
+                    class="ml-1 text-sm font-medium tracking-normal text-ink-gray-6"
+                    >{{ stat.of }}</span
+                  ></span
+                >
+                <span class="text-sm text-ink-gray-6">{{ stat.label }}</span>
+                <span
+                  v-if="stat.note"
+                  class="text-xs tabular-nums"
+                  :class="stat.warn ? 'text-warning' : 'text-ink-gray-6'"
+                  >{{ stat.note }}</span
+                >
+              </div>
+            </section>
+
             <!-- the people, and what each is handed -->
             <section
               ref="peopleCard"
-              class="min-w-0 overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
+              class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base lg:min-h-0"
               :aria-labelledby="peopleHeading"
             >
               <div
-                class="flex flex-wrap items-center gap-3 border-b border-outline-gray-2 px-4 py-4"
+                class="flex shrink-0 flex-wrap items-center gap-3 border-b border-outline-gray-2 px-4 py-3"
               >
                 <!-- stacked, the list has no header row: pick-everyone sits here -->
                 <Checkbox
@@ -240,7 +247,7 @@
               <template v-else>
                 <div
                   v-if="wide"
-                  class="grid h-11 items-center gap-3 border-b border-outline-gray-2 bg-surface-gray-1 px-4 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
+                  class="grid h-11 shrink-0 items-center gap-3 border-b border-outline-gray-2 bg-surface-gray-1 px-4 text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
                   :class="rowColumns"
                 >
                   <span v-if="canEdit" class="flex">
@@ -255,10 +262,12 @@
                   <span aria-hidden="true">{{ __("Daily plan") }}</span>
                   <span aria-hidden="true">{{ __("Called today") }}</span>
                   <span aria-hidden="true" class="text-right">{{
-                    __("Leads they own")
+                    __("Leads")
                   }}</span>
                 </div>
-                <ul class="divide-y divide-outline-gray-1">
+                <ul
+                  class="divide-y divide-outline-gray-1 lg:min-h-0 lg:overflow-y-auto"
+                >
                   <li
                     v-for="member in shown"
                     :key="member.user"
@@ -292,7 +301,7 @@
                     </span>
                     <span
                       class="flex min-w-0 flex-col items-start gap-1"
-                      :class="canEdit && !wide && 'col-start-2'"
+                      :class="wide ? 'pt-1' : canEdit && 'col-start-2'"
                     >
                       <span
                         class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium"
@@ -326,6 +335,7 @@
                       <button
                         type="button"
                         class="flex flex-col items-start gap-1 justify-self-start rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                        :class="wide && 'mt-1.5'"
                         :aria-label="
                           __(
                             'See today\'s calls of {0}: {1} of {2} called',
@@ -372,7 +382,7 @@
                       <button
                         type="button"
                         class="shrink-0 rounded text-sm text-ink-gray-9 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                        :class="wide && 'justify-self-end'"
+                        :class="wide && 'mt-1 justify-self-end'"
                         :aria-label="
                           canEdit
                             ? __(
@@ -393,7 +403,7 @@
                 </ul>
               </template>
               <p
-                class="flex flex-wrap gap-x-5 gap-y-2 border-t border-outline-gray-2 px-4 py-3.5 text-xs text-ink-gray-6"
+                class="flex shrink-0 flex-wrap gap-x-5 gap-y-2 border-t border-outline-gray-2 px-4 py-3 text-xs text-ink-gray-6"
               >
                 <span
                   v-for="kind in LEGEND"
@@ -414,131 +424,131 @@
                 </span>
               </p>
             </section>
-
-            <!-- a viewer watches: nothing to act on -->
-            <section
-              v-if="!canEdit"
-              class="flex flex-col gap-2 rounded-xl border border-outline-gray-2 bg-surface-base p-4 lg:sticky lg:top-0"
-              :aria-labelledby="panelHeading"
-            >
-              <h2
-                :id="panelHeading"
-                class="flex items-center gap-2 text-base font-semibold text-ink-gray-9"
-              >
-                <LucideEye class="size-4 text-ink-gray-6" aria-hidden="true" />
-                {{ __("View only") }}
-              </h2>
-              <p class="text-p-sm text-ink-gray-7">
-                {{
-                  __(
-                    "You can watch {0}: plans, today's calls and leads. Ask a Sales Manager or the department head to change them.",
-                    current.department
-                  )
-                }}
-              </p>
-              <p class="text-xs text-ink-gray-5 tabular-nums" aria-live="off">
-                {{ updatedText }}
-              </p>
-            </section>
-
-            <!-- what to do for the people picked -->
-            <section
-              v-else
-              class="flex min-w-0 flex-col rounded-xl border border-outline-gray-2 bg-surface-base lg:sticky lg:top-0 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
-              :aria-labelledby="panelHeading"
-            >
-              <TaskyState
-                v-if="!pickedMembers.length"
-                class="px-4 py-12"
-                :icon="LucideMousePointerClick"
-                :title="__('Pick someone to start')"
-                :message="
-                  __(
-                    'Pick one or more people on the list. Then give them leads now, set their daily plan, or take leads back.'
-                  )
-                "
-              >
-                <h2 :id="panelHeading" class="sr-only">
-                  {{ __("Assign leads") }}
-                </h2>
-              </TaskyState>
-              <template v-else>
-                <div class="flex flex-col gap-3 px-4 pt-4">
-                  <div class="flex min-w-0 items-center gap-3">
-                    <PersonAvatar
-                      v-if="pickedMembers.length === 1"
-                      :name="pickedMembers[0].full_name"
-                      size="lg"
-                    />
-                    <span
-                      v-else
-                      class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-gray-3 text-sm font-semibold text-ink-gray-8 tabular-nums"
-                      aria-hidden="true"
-                      >{{ pickedMembers.length }}</span
-                    >
-                    <div class="min-w-0">
-                      <h2
-                        :id="panelHeading"
-                        class="truncate text-base font-semibold text-ink-gray-9"
-                      >
-                        {{ pickedLabel }}
-                      </h2>
-                      <p class="truncate text-sm text-ink-gray-6 tabular-nums">
-                        {{ pickedLine }}
-                      </p>
-                    </div>
-                  </div>
-                  <div
-                    class="grid grid-cols-3 gap-1 rounded-lg bg-surface-gray-2 p-1"
-                    role="group"
-                    :aria-label="__('What to do')"
-                  >
-                    <button
-                      v-for="option in TABS"
-                      :key="option.value"
-                      type="button"
-                      class="h-9 rounded-md text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
-                      :class="
-                        tab === option.value
-                          ? 'bg-surface-base text-ink-gray-9 shadow-sm'
-                          : 'text-ink-gray-6 hover:text-ink-gray-9'
-                      "
-                      :aria-pressed="tab === option.value"
-                      @click="tab = option.value"
-                    >
-                      {{ option.label }}
-                    </button>
-                  </div>
-                  <p class="text-p-sm text-ink-gray-6">
-                    {{ TAB_HINTS[tab] }}
-                  </p>
-                </div>
-                <AssignGiveNow
-                  v-if="tab === 'give'"
-                  :key="`give|${current.department}`"
-                  :department="current"
-                  :people="pickedMembers"
-                  @changed="plans.reload()"
-                  @pick-leads="openPool"
-                />
-                <AssignDailyPlan
-                  v-else-if="tab === 'plan'"
-                  :key="`plan|${current.department}`"
-                  :department="current"
-                  :people="pickedMembers"
-                  @saved="replaceDepartment"
-                />
-                <AssignTakeBack
-                  v-else
-                  :key="`back|${current.department}`"
-                  :department="current"
-                  :people="pickedMembers"
-                  @changed="plans.reload()"
-                />
-              </template>
-            </section>
           </div>
-        </template>
+
+          <!-- a viewer watches: nothing to act on -->
+          <section
+            v-if="!canEdit"
+            class="flex flex-col gap-2 rounded-xl border border-outline-gray-2 bg-surface-base p-4 lg:self-start"
+            :aria-labelledby="panelHeading"
+          >
+            <h2
+              :id="panelHeading"
+              class="flex items-center gap-2 text-base font-semibold text-ink-gray-9"
+            >
+              <LucideEye class="size-4 text-ink-gray-6" aria-hidden="true" />
+              {{ __("View only") }}
+            </h2>
+            <p class="text-p-sm text-ink-gray-7">
+              {{
+                __(
+                  "You can watch {0}: plans, today's calls and leads. Ask a Sales Manager or the department head to change them.",
+                  current.department
+                )
+              }}
+            </p>
+            <p class="text-xs text-ink-gray-5 tabular-nums" aria-live="off">
+              {{ updatedText }}
+            </p>
+          </section>
+
+          <!-- what to do for the people picked -->
+          <section
+            v-else
+            class="flex min-w-0 flex-col rounded-xl border border-outline-gray-2 bg-surface-base lg:max-h-full lg:self-start"
+            :aria-labelledby="panelHeading"
+          >
+            <TaskyState
+              v-if="!pickedMembers.length"
+              class="px-4 py-12"
+              :icon="LucideMousePointerClick"
+              :title="__('Pick someone to start')"
+              :message="
+                __(
+                  'Pick one or more people on the list. Then give them leads now, set their daily plan, or take leads back.'
+                )
+              "
+            >
+              <h2 :id="panelHeading" class="sr-only">
+                {{ __("Assign leads") }}
+              </h2>
+            </TaskyState>
+            <template v-else>
+              <div class="flex shrink-0 flex-col gap-3 px-4 pt-4">
+                <div class="flex min-w-0 items-center gap-3">
+                  <PersonAvatar
+                    v-if="pickedMembers.length === 1"
+                    :name="pickedMembers[0].full_name"
+                    size="lg"
+                  />
+                  <span
+                    v-else
+                    class="grid size-9 shrink-0 place-items-center rounded-full bg-surface-gray-3 text-sm font-semibold text-ink-gray-8 tabular-nums"
+                    aria-hidden="true"
+                    >{{ pickedMembers.length }}</span
+                  >
+                  <div class="min-w-0">
+                    <h2
+                      :id="panelHeading"
+                      class="truncate text-base font-semibold text-ink-gray-9"
+                    >
+                      {{ pickedLabel }}
+                    </h2>
+                    <p class="truncate text-sm text-ink-gray-6 tabular-nums">
+                      {{ pickedLine }}
+                    </p>
+                  </div>
+                </div>
+                <div
+                  class="grid grid-cols-3 gap-1 rounded-lg bg-surface-gray-2 p-1"
+                  role="group"
+                  :aria-label="__('What to do')"
+                >
+                  <button
+                    v-for="option in TABS"
+                    :key="option.value"
+                    type="button"
+                    class="h-9 rounded-md text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    :class="
+                      tab === option.value
+                        ? 'bg-surface-base text-ink-gray-9 shadow-sm'
+                        : 'text-ink-gray-6 hover:text-ink-gray-9'
+                    "
+                    :aria-pressed="tab === option.value"
+                    @click="tab = option.value"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+                <p class="text-p-sm text-ink-gray-6">
+                  {{ TAB_HINTS[tab] }}
+                </p>
+              </div>
+              <AssignGiveNow
+                v-if="tab === 'give'"
+                :key="`give|${current.department}`"
+                :department="current"
+                :people="pickedMembers"
+                @changed="plans.reload()"
+                @pick-leads="openPool"
+              />
+              <AssignDailyPlan
+                v-else-if="tab === 'plan'"
+                :key="`plan|${current.department}`"
+                :department="current"
+                :people="pickedMembers"
+                @saved="replaceDepartment"
+              />
+              <AssignTakeBack
+                v-else
+                :key="`back|${current.department}`"
+                :department="current"
+                :people="pickedMembers"
+                @changed="plans.reload()"
+              />
+            </template>
+          </section>
+        </div>
       </div>
     </div>
   </div>
@@ -591,6 +601,7 @@ import {
   poolStuck,
   sharesText,
   type CallPlans,
+  type DepartmentStages,
   type PlanDepartment,
   type PlanKind,
   type PlanMember,
@@ -604,7 +615,7 @@ const TABS: { label: string; value: Tab }[] = [
   { label: __("Take back"), value: "back" },
 ];
 const TAB_HINTS: Record<Tab, string> = {
-  give: __("Hand over waiting leads right now. They own them at once."),
+  give: __("Assign leads right now. They own them at once."),
   plan: __(
     "Set how many calls they get in each slot, and from which districts."
   ),
@@ -654,8 +665,7 @@ const stuck = computed(() => (current.value ? poolStuck(current.value) : null));
 
 // a department's viewer sees the page but changes nothing; an older ERP site sends no can_edit
 const canEdit = computed(() => current.value?.can_edit !== false);
-// the list is a table only when its card has room for the columns (their minimums, the gaps and
-// the row padding add up to 648px): the card's width, not the
+// the list is a table only when its card has room for the columns and a full name: the card's width, not the
 // screen's, decides, so an open sidebar or the panel beside it never squeezes the columns
 const WIDE_LIST = 650;
 const peopleCard = ref<HTMLElement | null>(null);
@@ -664,10 +674,10 @@ const wide = computed(() => peopleWidth.value >= WIDE_LIST);
 const rowColumns = computed(() =>
   canEdit.value
     ? wide.value
-      ? "grid-cols-[1.5rem_minmax(8.5rem,1fr)_minmax(0,12.5rem)_8rem_5rem]"
+      ? "grid-cols-[1.5rem_minmax(8.5rem,1.1fr)_minmax(8.5rem,1fr)_8rem_4rem]"
       : "grid-cols-[1.5rem_minmax(0,1fr)]"
     : wide.value
-    ? "grid-cols-[minmax(8.5rem,1fr)_minmax(0,12.5rem)_8rem_5rem]"
+    ? "grid-cols-[minmax(8.5rem,1.1fr)_minmax(8.5rem,1fr)_8rem_4rem]"
     : "grid-cols-[minmax(0,1fr)]"
 );
 
@@ -733,6 +743,22 @@ function replaceDepartment(department: PlanDepartment) {
 
 // ---------- today at a glance ----------
 
+// every open lead of the department, whoever owns it
+const totals = createResource<DepartmentStages>({
+  url: "helpdesk.api.call_batches.get_department_stages",
+});
+function loadTotals() {
+  totals.abort();
+  totals.submit({ department: current.value?.department });
+}
+watch(
+  () => current.value?.department,
+  (department) => {
+    totals.reset();
+    if (department) loadTotals();
+  }
+);
+
 const waiting = computed(() =>
   current.value ? leadsReady(current.value, null) : 0
 );
@@ -760,9 +786,11 @@ const STAT_BORDERS = [
 ];
 const stats = computed(() => [
   {
-    label: __("Leads waiting in the pool"),
-    value: waiting.value.toLocaleString(),
-    warn: poolShort.value ? __("Less than a day of planned calls") : "",
+    label: __("Total leads"),
+    value: totals.data?.total.toLocaleString() ?? "–",
+    note: __("{0} waiting in the pool", waiting.value.toLocaleString()),
+    // fewer than a day of planned calls
+    warn: poolShort.value,
   },
   {
     label: __("Calls planned per day"),
