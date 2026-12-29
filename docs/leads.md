@@ -89,7 +89,7 @@ user exists there with a sales role, applies what they may see, and records writ
 | `get_stale_leads` | GET | `days` | `[{name, lead_name, company_name, lead_owner, tbo_department, tbo_stage, last_activity_on, idle_days}]` idle for `days` or more, scoped to the acting user's visibility |
 | `create_lead` | POST | `data, allow_duplicate` (1 only after the person confirmed) | the lead (at least `name`); an email another lead has is refused with DuplicateEntryError "Possible duplicate of <lead> (<owner>)" unless `allow_duplicate`; a number another lead has always ("... it already has the number <number>, and a number belongs to one lead.", [One lead per number](#one-lead-per-number)) |
 | `update_lead` | POST | `name, data` | the lead |
-| `set_stage` | POST | `name, stage, note` | the lead |
+| `set_stage` | POST | `name, stage, note` | the lead (the hub's own `set_stage` also takes `next_follow_up`: [Notes on a stage move](#notes-on-a-stage-move-2026-12-29)) |
 | `add_note` | POST | `name, note` | the note |
 
 - `metric` (`new`, `intake`, `contacted`, `meetings`, `quotations`, `won`, `lost`, `stale`,
@@ -260,11 +260,12 @@ Interested, Wrong Number, Small Business, and any stage the ERP site adds) is a 
 of the row lists the ones the ERP site allows from here, and a lead in a side stage shows it as a
 "Now" pill (the list's stage tone and icon). Only what the ERP site allows from here moves the
 lead: a step opens the Move stage dialog with its stage picked, and the others stay dimmed but focusable (`aria-disabled`) with the reason
-as a tooltip. The dialog itself is unchanged: an optional note, and the ERP site's message when it
-refuses a move. The dialog never offers a main-path stage before the current one: past
+as a tooltip. The dialog asks for a note ([Notes on a stage move](#notes-on-a-stage-move-2026-12-29))
+and shows the ERP site's message when it refuses a move. The dialog never offers a main-path stage before the current one: past
 Meeting Scheduled, it lists neither Meeting Scheduled nor New Lead or Contacted (a lead in a side
 stage is offered every stage the ERP site allows); the done steps keep their ticked look but aren't clickable, with the full stage name as the tooltip. A path stage the ERP site doesn't have is left out. On a phone the row is one
-**Stage: Contacted** button that opens the same dialog. Left: the AI suggests and WhatsApp cards
+**Stage: Contacted** button that opens the same dialog. Under the header, full width, **Latest
+notes** (`LeadNotes.vue`). Left: the AI suggests and WhatsApp cards
 and the **Activity** timeline with the add-note box. Right (first on a phone): the duplicate
 notice (unchanged: Open and Merge), **Next step** (the follow-up date), **Numbers**
 (`LeadNumbers.vue`, old and wrong numbers struck through), **Contacts** (`LeadContacts.vue`,
@@ -351,6 +352,28 @@ If the move is refused anyway (the proposal was brought back meanwhile), the ERP
 shows in the dialog as any refusal does. To keep the rule whole the Proposal step can't be
 skipped (the Documents card offers *Sent outside the system…* instead). An older TBO Smart sends
 no `won_refused`, and nothing changes.
+
+### Notes on a stage move (2026-12-29)
+
+Someone new to a lead has to understand it from its notes, so some moves ask for one that
+describes what happened. **Contacted**, **First / Second / Third Meeting Completed**, **Positive /
+Interested**, **Follow-up Required**, **On Hold** and **Closed – Lost** need a note of at least five words; the Move stage
+dialog says what to write for each (`STAGE_NOTE_HINTS` in `leads.ts`). **Follow-up Required** also
+needs the **follow-up date** (today or later; one already planned is filled in).
+Every other stage keeps the optional note.
+
+- The hub's `set_stage` checks the same (`STAGES_NEEDING_NOTE`, `STAGE_NOTE_MIN_WORDS`). The date
+  goes through `update_lead` before the move, so a refused date never leaves the lead moved
+  without one, and the earlier follow-ups close as they do from Edit.
+- The ERP site keeps a Closed – Lost note only as the lost reason, which it doesn't send with the
+  lead, so the hub adds the same text as a note too.
+- The AI's *Move to …* opens the dialog when the suggested stage needs a note.
+- **Latest notes** (`LeadNotes.vue`) shows the three newest notes in full right under the lead's
+  header, each with who wrote it, when, and the stage the lead was in; *Show all* lists the rest.
+  It is hidden while the lead has no note. Activity still lists everything.
+- Not covered: a call's result (which moves the stage by itself, [Call
+  outcomes](#call-outcomes-stages-and-the-last-call)), Bulk edit, the mobile app and the ERPNext
+  desk.
 
 ### Proposal Sent needs the proposal (2026-12-01)
 
@@ -1564,7 +1587,7 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
   box only if it's still that lead and the text wasn't changed meanwhile. Edit lead has no
   Remarks; the lead page's note composer does that.
 - **Lead** (`/helpdesk/leads/<name>`, `Lead.vue`): details, *Move stage* (the primary
-  action; only `allowed_stages`, with an optional note), *Edit* (the same dialog, sending
+  action; only `allowed_stages`, with a note some stages require), *Edit* (the same dialog, sending
   only changed fields), a note composer and the timeline, and the quotations read-only
   (`LeadQuotations.vue`). The lead's **source** (where it came from: Website, Phone call,
   Staff referral, Prospecting – <provider>, Meta Lead Ads, or the one picked on the form)
@@ -1597,7 +1620,7 @@ the same reads: [sales-dashboard.md](sales-dashboard.md).
     the phrases that show it, and the **next step** with its channel and day (already the
     follow-up when nothing else was planned);
   - a **stage to move to** with its reason: *Move to …* (a person's click; the ERP site
-    records them) or *Dismiss*. The AI never suggests Won or Lost;
+    records them; a stage that needs a note opens the Move stage dialog) or *Dismiss*. The AI never suggests Won or Lost;
   - a **message to send**: the stored draft, or *Draft a message* (WhatsApp or Email). The
     person edits it, *Open in WhatsApp* / *Open in mail* opens their own app with the text,
     they press Send there, then *I sent it* logs it on the lead. **Nothing is sent from the

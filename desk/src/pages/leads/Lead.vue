@@ -224,6 +224,7 @@
             @click="openStageDialog()"
           />
         </header>
+        <LeadNotes v-if="data" :key="leadId" :timeline="data.timeline ?? []" />
         <TaskyState
           v-if="detail.error && !data"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
@@ -418,11 +419,13 @@
             />
             <LeadAISuggests
               :lead-id="leadId"
+              :stage="lead?.tbo_stage"
               :last-reply="{
                 class: lead?.last_reply_class,
                 on: lead?.last_reply_on,
               }"
               @changed="detail.reload()"
+              @move="openStageDialog"
             />
             <section
               class="min-w-0 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
@@ -556,6 +559,7 @@
       <form
         :id="stageFormId"
         class="flex flex-col gap-4"
+        novalidate
         @submit.prevent="submitStage"
       >
         <fieldset
@@ -653,12 +657,32 @@
           </div>
         </div>
         <FormControl
+          v-if="needsFollowUpDate"
+          v-model="stageFollowUp"
+          class="sm:max-w-60"
+          type="date"
+          required
+          :min="today()"
+          :label="__('Follow-up date')"
+        />
+        <FormControl
           v-if="!needsProposalFile"
           v-model="stageNote"
           type="textarea"
-          :rows="2"
-          :label="__('Note (optional)')"
-          :placeholder="__('Why it moved, for whoever picks it up next')"
+          :rows="noteHint ? 4 : 2"
+          :required="!!noteHint"
+          :label="noteHint ? __('What happened') : __('Note (optional)')"
+          :placeholder="
+            noteHint || __('Why it moved, for whoever picks it up next')
+          "
+          :description="
+            noteHint
+              ? __(
+                  'At least {0} words, so a new colleague can understand the lead from it.',
+                  String(STAGE_NOTE_MIN_WORDS)
+                )
+              : undefined
+          "
         />
         <p v-if="stageError" role="alert" class="text-p-sm text-danger">
           {{ stageError }}
@@ -737,6 +761,7 @@ import HandoverDialog from "./HandoverDialog.vue";
 import LeadAttachments from "./LeadAttachments.vue";
 import LeadAISuggests from "./LeadAISuggests.vue";
 import LeadBilling from "./LeadBilling.vue";
+import LeadNotes from "./LeadNotes.vue";
 import LeadNumbers from "./LeadNumbers.vue";
 import LeadContacts from "./LeadContacts.vue";
 import LeadCallEntry from "./LeadCallEntry.vue";
@@ -771,7 +796,10 @@ import {
   stageTone,
   STAGE_PATH,
   CLOSED_WON,
+  FOLLOW_UP_REQUIRED,
   PROPOSAL_SENT,
+  STAGE_NOTE_HINTS,
+  STAGE_NOTE_MIN_WORDS,
   unsavedNote,
   type LeadDetail,
   type LeadNumber,
@@ -1095,7 +1123,17 @@ function submitNote() {
 const showStage = ref(false);
 const nextStage = ref("");
 const stageNote = ref("");
+const stageFollowUp = ref("");
 const stageError = ref("");
+const today = () => dayjs().format("YYYY-MM-DD");
+
+/** what to write, on a stage that needs a note describing what happened; else empty */
+const noteHint = computed(() => STAGE_NOTE_HINTS[nextStage.value] || "");
+const needsFollowUpDate = computed(
+  () => nextStage.value === FOLLOW_UP_REQUIRED
+);
+// another stage asks for something else, so the last one's message no longer applies
+watch(nextStage, () => (stageError.value = ""));
 
 /** the ERP site's reason Closed – Won isn't open yet: the proposal hasn't gone to the client */
 const wonRefused = computed(
@@ -1196,6 +1234,9 @@ function openStageDialog(preselect?: string) {
     preselect ||
     (stageChoices.value.length === 1 ? stageChoices.value[0].name : "");
   stageNote.value = "";
+  // a follow-up already planned is offered; an overdue one isn't
+  const planned = lead.value?.next_follow_up || "";
+  stageFollowUp.value = planned >= today() ? planned : "";
   stageError.value = "";
   showStage.value = true;
 }
@@ -1221,6 +1262,22 @@ const setStage = createResource({
   },
 });
 
+/** What the picked stage still needs before the lead can move there, in words; else empty. */
+function missingFromMove() {
+  if (needsFollowUpDate.value) {
+    if (!stageFollowUp.value) return __("Pick the follow-up date.");
+    if (stageFollowUp.value < today())
+      return __("Pick a follow-up date from today on.");
+  }
+  const words = stageNote.value.split(/\s+/).filter(Boolean).length;
+  if (noteHint.value && words < STAGE_NOTE_MIN_WORDS)
+    return __(
+      "Describe what happened in at least {0} words.",
+      String(STAGE_NOTE_MIN_WORDS)
+    );
+  return "";
+}
+
 function submitStage() {
   if (
     setStage.loading ||
@@ -1229,11 +1286,13 @@ function submitStage() {
     needsProposalFile.value
   )
     return;
-  stageError.value = "";
+  stageError.value = missingFromMove();
+  if (stageError.value) return;
   setStage.submit({
     name: props.leadId,
     stage: nextStage.value,
     note: stageNote.value.trim() || null,
+    next_follow_up: needsFollowUpDate.value ? stageFollowUp.value : null,
   });
 }
 </script>

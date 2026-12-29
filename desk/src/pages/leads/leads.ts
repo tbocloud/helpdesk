@@ -825,6 +825,36 @@ export const CLOSED_WON = "Closed – Won";
 export const PROPOSAL_SENT = "Proposal Sent";
 /** Moving here asks why the lead was lost (the ERP site's lost reason). */
 export const CLOSED_LOST = "Closed – Lost";
+/** Moving here needs the day to follow up, besides its note. */
+export const FOLLOW_UP_REQUIRED = "Follow-up Required";
+
+const MEETING_NOTE_HINT = __(
+  "Who you met, what they need, what they said about price and timing, and what was agreed next"
+);
+/** Moving to one of these needs a note that describes what happened, with what to write as
+ * its hint (docs/leads.md, Notes on a stage move; helpdesk/api/leads.py checks the same
+ * stages and word count). */
+export const STAGE_NOTE_HINTS: Record<string, string> = {
+  Contacted: __(
+    "Who you spoke to, what their business does, what they need, and what comes next"
+  ),
+  "First Meeting Completed": MEETING_NOTE_HINT,
+  "Second Meeting Completed": MEETING_NOTE_HINT,
+  "Third Meeting Completed": MEETING_NOTE_HINT,
+  "Positive / Interested": __(
+    "What they are interested in, why, who decides, and what they expect from us next"
+  ),
+  [FOLLOW_UP_REQUIRED]: __(
+    "What was discussed, why they need a follow-up, and what to say or send that day"
+  ),
+  "On Hold": __(
+    "Why it is on hold, what they are waiting for, and when to come back to them"
+  ),
+  [CLOSED_LOST]: __(
+    "Why we lost it: price, timing, another vendor, and what they said in the end"
+  ),
+};
+export const STAGE_NOTE_MIN_WORDS = 5;
 
 export const STAGE_PATH: { stage: string; label?: string; pill: string }[] = [
   { stage: "New Lead", pill: "new" },

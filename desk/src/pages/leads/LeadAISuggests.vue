@@ -168,7 +168,7 @@
 
           <!-- a stage to move to: only a person moves it -->
           <div
-            v-if="insight.suggested_stage"
+            v-if="insight.suggested_stage && insight.suggested_stage !== stage"
             class="flex flex-col gap-2 px-5 py-3"
           >
             <p class="text-p-sm text-ink-gray-8">
@@ -181,7 +181,7 @@
               <Button
                 :label="__('Move to {0}', insight.suggested_stage)"
                 :loading="applyStage.loading"
-                @click="applyStage.submit({ name: leadId })"
+                @click="moveToSuggested(insight.suggested_stage)"
               />
               <Button
                 variant="ghost"
@@ -347,16 +347,22 @@ import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSmile from "~icons/lucide/smile";
 import LucideTarget from "~icons/lucide/target";
 import LucideTriangleAlert from "~icons/lucide/triangle-alert";
-import type { LeadAI, LeadDraft } from "./leads";
+import { STAGE_NOTE_HINTS, type LeadAI, type LeadDraft } from "./leads";
 import { REPLY_HINT, REPLY_LOOK, type ReplyClass } from "./outreach";
 
 const props = defineProps<{
   leadId: string;
+  /** the stage the lead is in: a suggestion it already followed is left out */
+  stage?: string | null;
   /** how the lead's last email reply was sorted (absent from an older TBO Smart) */
   lastReply?: { class?: ReplyClass | null; on?: string | null };
 }>();
 /** the lead changed here (a stage applied, a message logged): reload it */
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{
+  changed: [];
+  /** the suggested stage needs a note: the Move stage dialog asks for it */
+  move: [stage: string];
+}>();
 
 const titleId = useId();
 const SENTIMENT_ICONS: Record<string, Component> = {
@@ -466,6 +472,11 @@ const applyStage = createResource({
   },
   onError,
 });
+
+function moveToSuggested(stage: string) {
+  if (stage in STAGE_NOTE_HINTS) emit("move", stage);
+  else applyStage.submit({ name: props.leadId });
+}
 
 const dismissStage = createResource({
   url: "helpdesk.api.leads.dismiss_ai_stage",
