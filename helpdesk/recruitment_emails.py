@@ -6,9 +6,9 @@ text per round.
 
 Applications and interviews are the ERP site's records, made on the careers site, in the hub
 or on the ERP desk, so the hub reads them every 5 minutes with its own connection rather than
-hooking one of the three. `applicants_seen` (the last application's creation) and an HD
-Interview Email per interview (what its people were last told) keep anything from being
-sent twice. Interview times are compared in the ERP site's time zone."""
+hooking one of the three; an interview saved in the hub has them read at once (`run_soon`).
+`applicants_seen` (the last application's creation) and an HD Interview Email per interview
+(what its people were last told) keep anything from being sent twice. Interview times are compared in the ERP site's time zone."""
 
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -25,6 +25,7 @@ from frappe.utils import (
     now_datetime,
     validate_email_address,
 )
+from frappe.utils.synchronization import filelock
 
 from helpdesk.amc import PLACEHOLDER, cc_addresses, fill_placeholders
 from helpdesk.divisions import crm_client
@@ -51,6 +52,8 @@ APPLICATIONS_A_RUN = 50
 KEEP_DAYS = 30
 FAILURE_KEY = "hd_recruitment_emails_failed"
 TIME_ZONE_KEY = "hd_erp_time_zone"
+# seconds a run waits for the one before it
+LOCK_WAIT = 120
 
 ABOUT_APPLICATION = (
     "applicant_name",
@@ -406,8 +409,24 @@ def note_upcoming_interviews(settings, already_on: bool):
 # --- the job ---
 
 
+def run_soon():
+    """An interview was saved in the hub: its emails go now, not at the next 5 minutes."""
+    if about_interviews(frappe.get_cached_doc(SETTINGS)):
+        frappe.enqueue(
+            "helpdesk.recruitment_emails.run", queue="short", enqueue_after_commit=True
+        )
+
+
 def run():
-    """Scheduler (every 5 minutes)."""
+    """Scheduler (every 5 minutes), and `run_soon`. One at a time, or two would send the
+    same email."""
+    with filelock("hd_recruitment_emails", timeout=LOCK_WAIT):
+        # ends the job's transaction, which can't see what the run before this one noted
+        frappe.db.commit()
+        send_due()
+
+
+def send_due():
     settings = frappe.get_doc(SETTINGS)
     if not (cint(settings.email_hr) or about_interviews(settings)):
         return
@@ -467,16 +486,32 @@ def tell_about_interviews(client: CRMClient, settings):
         )
     }
     for interview in upcoming_interviews(client, now):
-        tell_about(client, settings, interview, told.get(interview["name"]), now)
+        queued = tell_about(
+            client, settings, interview, told.get(interview["name"]), now
+        )
+        # queued and noted together, so a later failure doesn't send it again
         frappe.db.commit()
+        deliver(queued)
     frappe.db.delete(TOLD, {"scheduled_at": ("<", add_days(now, -KEEP_DAYS))})
 
 
-def tell_about(client, settings, interview: dict, told, now: datetime):
-    """The emails this interview needs now, if any, and what its people then know."""
+def deliver(queued: list):
+    """Send the queued emails now rather than at the queue's next turn. One that fails
+    stays in the Email Queue with its error, which tries it again."""
+    for email in queued:
+        try:
+            email.send()
+        except Exception:
+            # the queue has noted the error on the email
+            continue
+
+
+def tell_about(client, settings, interview: dict, told, now: datetime) -> list:
+    """Queue the emails this interview needs now, if any, and note what its people then
+    know. The queued emails."""
     starts = starts_at(interview)
     if not starts or starts <= now:
-        return
+        return []
     cancelled = is_cancelled(interview)
     kind = due_email(settings, interview, starts, cancelled, told, now)
     known = (told.interviewers or "").splitlines() if told else []
@@ -495,8 +530,9 @@ def tell_about(client, settings, interview: dict, told, now: datetime):
             theirs = None
         if theirs:
             letters.append((f"interviewer_{theirs}", person))
+    queued = []
     if letters and in_scope(client, settings, interview):
-        send_letters(client, settings, letters, interview, starts, told)
+        queued = send_letters(client, settings, letters, interview, starts, told)
 
     moved = not told or told.scheduled_at != starts or told.cancelled
     # an email inside the reminder's time is the reminder too
@@ -519,6 +555,7 @@ def tell_about(client, settings, interview: dict, told, now: datetime):
                 "seen_modified": str(interview.get("modified")),
             },
         )
+    return queued
 
 
 def due_email(
@@ -644,9 +681,11 @@ def erp_now(client: CRMClient) -> datetime:
 # --- the emails ---
 
 
-def send_letters(client, settings, letters: list[tuple], interview, starts, told):
-    """Each (email, interviewer or None for the applicant). All that comes from the ERP site
-    is read before the first goes, so a failed read leaves none sent."""
+def send_letters(
+    client, settings, letters: list[tuple], interview, starts, told
+) -> list:
+    """Queue each (email, interviewer or None for the applicant), and return them. All that
+    comes from the ERP site is read before the first, so a failed read leaves none sent."""
     applicant = client.get_doc("Job Applicant", interview["job_applicant"]) or {}
     opening = opening_of(
         client, interview.get("job_opening") or applicant.get("job_title")
@@ -671,6 +710,7 @@ def send_letters(client, settings, letters: list[tuple], interview, starts, told
             previous_date=date_text(told.scheduled_at),
             previous_time=time_text(told.scheduled_at),
         )
+    queued = []
     for kind, interviewer in letters:
         address = interviewer or email
         if not address:
@@ -679,7 +719,7 @@ def send_letters(client, settings, letters: list[tuple], interview, starts, told
             values["interviewer_name"] = (
                 frappe.db.get_value("User", interviewer, "full_name") or interviewer
             )
-        send(
+        email_queue = send(
             settings,
             kind,
             [address],
@@ -687,6 +727,9 @@ def send_letters(client, settings, letters: list[tuple], interview, starts, told
             reply_to=settings.reply_to,
             interview_round=round_of(interview),
         )
+        if email_queue:
+            queued.append(email_queue)
+    return queued
 
 
 def application_values(client: CRMClient, application: dict) -> dict:
@@ -721,7 +764,7 @@ def send(
     interview_round: str | None = None,
 ):
     subject, body = wording(settings, kind, interview_round)
-    frappe.sendmail(
+    return frappe.sendmail(
         sender=sender(settings),
         recipients=recipients,
         reply_to=reply_to or None,

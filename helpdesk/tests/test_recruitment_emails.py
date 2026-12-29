@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import get_datetime_in_timezone
 
 from helpdesk import recruitment_emails as emails
+from helpdesk.api import hr_actions
 from helpdesk.api import recruitment_emails as api
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.patches.v16_0_3 import hr_email_defaults
@@ -132,6 +133,46 @@ class TestRecruitmentEmails(FrappeTestCase):
         (cancelled,) = self.run_job()
         self.assertIn("is cancelled", cancelled["subject"])
         self.assertEqual(self.run_job(), [])
+
+    def test_an_interview_email_is_delivered_once_noted(self):
+        self.save(email_hr=0)
+        self.erp.add_applicant()
+        self.erp.add_interview("INT-1", self.next_week)
+        self.erp.add_interview("INT-2", self.next_week)
+        noted = []
+
+        def refuse():
+            noted.append(frappe.db.count(emails.TOLD))
+            raise OSError("the mail server is down")
+
+        with patch("frappe.sendmail") as sendmail:
+            sendmail.return_value.send.side_effect = refuse
+            emails.run()
+        self.assertEqual(noted, [1, 2])
+        # the Email Queue tries again, not the next run
+        self.assertEqual(self.run_job(), [])
+
+    def test_an_interview_saved_in_the_hub_is_emailed_at_once(self):
+        def queued(act) -> list[str]:
+            with (
+                patch("helpdesk.api.hr_actions.hr_call", return_value={}),
+                patch("frappe.enqueue") as enqueue,
+            ):
+                run_as_user(HR[0], act)
+            return [c.args[0] for c in enqueue.call_args_list if c.args]
+
+        def save(doctype="Interview"):
+            return lambda: hr_actions.save_hr_doc({"doctype": doctype})
+
+        def cancel():
+            hr_actions.act_on_hr_doc("Interview", "INT-1", "cancel")
+
+        job = "helpdesk.recruitment_emails.run"
+        self.assertNotIn(job, queued(save()))
+        self.save(email_hr=0)
+        self.assertIn(job, queued(save()))
+        self.assertIn(job, queued(cancel))
+        self.assertNotIn(job, queued(save("Goal")))
 
     def test_the_email_says_where_the_interview_is(self):
         for place in (
