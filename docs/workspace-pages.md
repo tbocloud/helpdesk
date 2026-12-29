@@ -1039,9 +1039,10 @@ dialog and the reports (`helpdesk/work_hours.py`):
   so a too-old day left a greyed-out button and no message.
 - **Today's bar on My board** (owner's request, 2026-12-27): `DayProgress.vue`, one card between the
   title and the columns (not on a project's board), shows the person's own day from
-  `tasky.api.get_my_day` (`time_sessions.day_progress`). The target is **6 hours a day** (the owner's
-  pace), from HD Work Settings' Development Hours per Day, the number Team capacity plans with, or
-  the day's own hours when it is shorter. It is one plain continuous bar (the owner tried hour
+  `tasky.api.get_my_day` (`time_sessions.day_progress`). The target is the **day's
+  real work hours**, `max_hours(day)`: 10:00 to 18:00 with an hour's lunch is 7, and 8 while no
+  lunch is set in HD Work Settings. (Changed 2026-12-28; it was 6, Development Hours per Day, which
+  Team capacity and delivery dates still use.) It is one plain continuous bar (the owner tried hour
   blocks and chose this back). The solid part is today's timesheets, the dimmer part time timers
   recorded that no timesheet has yet, and the line the pace: the hours that keep up with the target
   by now, growing evenly over the work day (it waits during lunch). Half an hour or more behind it is

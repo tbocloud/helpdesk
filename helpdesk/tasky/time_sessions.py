@@ -388,19 +388,15 @@ def day_progress(user: str) -> dict:
     """The person's work day so far, for My board's progress bar.
 
     On a day off only {working: False, day_off} (why, in words). Otherwise `target` is the
-    hours expected in a day (HD Work Settings' Development Hours per Day, 6, as Team capacity
-    plans with; never more than the day holds), `logged` what is in timesheets, `on_timers`
-    what timers recorded and no timesheet has yet (as far as the daily cap lets it be logged)
-    and `pace` the hours that keep up with the target by now: it grows evenly over the work
-    day and waits during lunch, when `break_until` is set."""
-    from helpdesk.api.customization import hours_per_day
-
+    day's own work hours (`max_hours`: 10:00 to 18:00 less lunch is 7), `logged` what is in
+    timesheets, `on_timers` what timers recorded and no timesheet has yet (as far as the
+    daily cap lets it be logged) and `pace` the hours that keep up with the target by now: it
+    grows evenly over the work day and waits during lunch, when `break_until` is set."""
     now_ = now_datetime()
     today = now_.date()
-    capacity = max_hours(today)
-    if not capacity:
+    target = max_hours(today)
+    if not target:
         return {"working": False, "day_off": day_off_reason(today)}
-    target = min(hours_per_day(), capacity)
     windows = work_windows(today)
     logged = timesheet_hours(user, today)
     on_timers = unlogged_hours(user, today) + running_hours(user, today)
@@ -417,7 +413,7 @@ def day_progress(user: str) -> dict:
         "ended": now_ >= windows[-1][1],
         "target": target,
         "logged": round(logged, 2),
-        "on_timers": round(min(on_timers, max(capacity - logged, 0)), 2),
+        "on_timers": round(min(on_timers, max(target - logged, 0)), 2),
         "pace": round(target * gone / whole, 2),
     }
 

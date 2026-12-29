@@ -123,10 +123,11 @@ class TestWorkWindows(WorkHoursCase):
 
 
 class TestDayProgress(WorkHoursCase):
-    """My board's progress bar (tasky.api.get_my_day), at 6 hours a day, lunch 1 to 2."""
+    """My board's progress bar (tasky.api.get_my_day): 10 to 6 with lunch 1 to 2, 7 hours."""
 
     def setUp(self):
         super().setUp()
+        # Team capacity's 6 hours a day play no part in the bar
         set_work_settings(
             lunch_start="13:00:00", lunch_end="14:00:00", dev_hours_per_day=6
         )
@@ -156,7 +157,7 @@ class TestDayProgress(WorkHoursCase):
 
         self.assertEqual(
             (day["target"], day["logged"], day["on_timers"]),
-            (6, 2, 1.25),
+            (7, 2, 1.25),
         )
         self.assertFalse(day["ended"])
 
@@ -173,8 +174,8 @@ class TestDayProgress(WorkHoursCase):
 
     def test_the_day_waits_during_lunch(self):
         day = self.my_day_at(13, 20)
-        # 3 of the day's 7 work hours are gone, so 3/7 of the 6 expected
-        self.assertEqual(day["pace"], 2.57)
+        # 3 of the day's 7 work hours are gone
+        self.assertEqual(day["pace"], 3)
         self.assertEqual(day["break_until"], str(at(self.today, 14)))
         self.assertIsNone(self.my_day_at(14)["break_until"])
 
@@ -182,26 +183,26 @@ class TestDayProgress(WorkHoursCase):
         self.assertEqual(self.my_day_at(9)["pace"], 0)
         evening = self.my_day_at(19)
         self.assertTrue(evening["ended"])
-        self.assertEqual(evening["pace"], 6)
+        self.assertEqual(evening["pace"], 7)
 
     def test_hours_past_the_target_are_kept(self):
         self.as_dev(
-            lambda: make_timesheet(self.project, 7, at(self.today, 10), self.task)
+            lambda: make_timesheet(self.project, 8, at(self.today, 10), self.task)
         )
         day = self.my_day_at(18)
-        self.assertEqual((day["target"], day["logged"]), (6, 7))
+        self.assertEqual((day["target"], day["logged"]), (7, 8))
 
-    def test_a_short_saturday_still_expects_six_hours(self):
+    def test_a_short_saturday_expects_its_own_hours(self):
         with patch(
             "helpdesk.work_hours.day_hours", return_value=(time(10), time(17, 30))
         ):
             day = self.my_day_at(11)
-        self.assertEqual(day["target"], 6)
+        self.assertEqual(day["target"], 6.5)
         self.assertEqual(day["ends_at"], str(at(self.today, 17, 30)))
 
-    def test_a_day_shorter_than_the_target_expects_its_own_hours(self):
-        with patch("helpdesk.work_hours.day_hours", return_value=(time(10), time(13))):
-            self.assertEqual(self.my_day_at(11)["target"], 3)
+    def test_without_a_lunch_break_the_whole_day_is_expected(self):
+        set_work_settings(lunch_start=None, lunch_end=None)
+        self.assertEqual(self.my_day_at(11)["target"], 8)
 
     def test_a_day_off_says_why(self):
         with patch(
