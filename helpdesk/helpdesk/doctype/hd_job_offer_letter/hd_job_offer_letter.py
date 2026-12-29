@@ -27,6 +27,11 @@ class HDJobOfferLetter(Document):
     def extend_link(self):
         self.link_expires_on = add_days(now_datetime(), LINK_DAYS)
 
+    def kept_texts(self, fieldname: str = "texts") -> dict[str, list[dict]]:
+        """HR's own text, {letter: its sections}; none for a letter in the hub's own words. The
+        appointment letter's is in `appointment_texts`."""
+        return frappe.parse_json(self.get(fieldname) or "{}")
+
     def keep_answer(self, answer: str, by: str | None = None):
         """`answer`: Accepted or Rejected; `by`: who marked it, none for the applicant."""
         self.answer = answer

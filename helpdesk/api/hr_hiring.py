@@ -1,30 +1,44 @@
 """From an application to a job offer (docs/hr-dashboard.md, "Hiring from an applicant"): an
 applicant's interviews and job offer, a new Job Offer filled from the applicant, and the
 offer letter as the page previews it and as its PDF. The records are the ERP site's, read
-as the signed-in person; the hub keeps nothing."""
+as the signed-in person; the hub keeps only what HD Job Offer Letter does."""
 
 import mimetypes
+import re
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, fmt_money, formatdate, get_fullname, in_words, today
-from frappe.utils.html_utils import sanitize_html
-
-from helpdesk.api.hr_actions import (
-    SALES_NOTICE_DAYS,
-    hr_call,
-    is_sales_role,
-    read_hr_doc,
+from frappe.utils import (
+    cint,
+    cstr,
+    flt,
+    fmt_money,
+    formatdate,
+    get_fullname,
+    in_words,
+    today,
 )
+from frappe.utils.html_utils import sanitize_html
+from markupsafe import Markup
+
+from helpdesk.api.hr_actions import NOTICE_DAYS, hr_call, read_hr_doc
 from helpdesk.api.hr_dashboard import hhmm
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
+from helpdesk.offer_letter_text import (
+    ACCOUNTS_ROLE,
+    clean_sections,
+    default_sections,
+    field_value,
+    filled_sections,
+    needs_duties,
+)
 from helpdesk.recruitment_emails import is_cancelled, round_of
 from helpdesk.utils import document_file, report_brand
 
-STANDARD_LETTER = "helpdesk/templates/hr/job_offer_letter.html"
-SALES_LETTER = "helpdesk/templates/hr/job_offer_letter_sales.html"
-# a value the sales letter's sentences can't do without, still to fill in
+LETTER_TEMPLATE = "helpdesk/templates/hr/job_offer_letter.html"
+LETTER = "HD Job Offer Letter"
+# a value the letter's sentences can't do without, still to fill in
 BLANK = "________"
 # an offer the applicant turned down, or HR withdrew: another can be made
 CLOSED_OFFERS = {"Rejected", "Cancelled"}
@@ -84,62 +98,154 @@ def applicant_rows(doctype: str, job_applicant: str, fields: list[str]) -> list[
 
 
 @frappe.whitelist(methods=["POST"])
-def preview_job_offer(doc: dict | str, letter: str | None = None) -> dict:
-    """{letter, html}: the offer letter for the values on the page, saved or not. `letter`
-    is "sales" or "standard"; without it, the one for the offer's role."""
+def preview_job_offer(
+    doc: dict | str, letter: str | None = None, texts: dict | str | None = None
+) -> dict:
+    """{letter, html, sections, placeholders, needs_duties}: the offer letter for
+    the values on the page, saved or not. `letter` is "sales", "accounts" or "standard"; without it, the one for the
+    offer's role.
+    `texts` is HR's own text, {letter: its sections}; `sections` the hub's, and `placeholders`
+    what a text can name in braces; `needs_duties` when the letter can't go before HR writes
+    what the job is."""
     require_access()
     doc = frappe.parse_json(doc) if isinstance(doc, str) else doc
+    texts = frappe.parse_json(texts) if isinstance(texts, str) else texts
     letter = letter or letter_for(doc)
-    return {"letter": letter, "html": offer_letter(doc, letter)}
+    return {
+        "letter": letter,
+        "html": offer_letter(doc, letter, texts),
+        "sections": default_sections(letter),
+        "placeholders": list(letter_values(doc)),
+        "needs_duties": needs_duties(letter, letter_sections(letter, texts)),
+    }
 
 
 @frappe.whitelist()
 def job_offer_pdf(name: str, letter: str | None = None) -> None:
     """The saved offer's letter as a PDF."""
     doc = read_hr_doc("Job Offer", name)["doc"]
-    filename, content = offer_file(doc, letter or letter_for(doc))
+    texts = kept_letter(doc).kept_texts()
+    filename, content = offer_file(doc, letter or letter_for(doc), texts)
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     send_file(content, kind, filename, filename)
 
 
-def offer_file(doc: dict, letter: str) -> tuple[str, bytes]:
+def kept_letter(offer: dict):
+    """What the hub keeps of an offer's letter, blank when nothing is kept yet, or only of a
+    deleted offer: HRMS gives the last offer's number again once it is deleted."""
+    created = cstr(offer.get("creation"))
+    if not frappe.db.exists(LETTER, offer["name"]):
+        return frappe.get_doc(
+            {"doctype": LETTER, "job_offer": offer["name"], "offer_created": created}
+        )
+    kept = frappe.get_doc(LETTER, offer["name"])
+    if kept.offer_created != created:
+        # what the last one leaves: its link, answer and emails were about someone else
+        kept.delete(ignore_permissions=True)
+        return kept_letter(offer)
+    return kept
+
+
+def offer_file(doc: dict, letter: str, texts: dict | None = None) -> tuple[str, bytes]:
     """(file name, content) of the offer's letter."""
     title = _("Job offer {0} {1}").format(doc.get("applicant_name") or "", doc["name"])
-    return document_file(offer_letter(doc, letter), title)
+    return document_file(offer_letter(doc, letter, texts), title)
 
 
 def letter_for(doc: dict) -> str:
-    return "sales" if is_sales_role(doc) else "standard"
+    """The letter an offer starts on, by its designation or department."""
+    role = f"{doc.get('designation') or ''} {doc.get('department') or ''}".lower()
+    if "sales" in role or "business development" in role:
+        return "sales"
+    return "accounts" if re.search(ACCOUNTS_ROLE, role) else "standard"
 
 
-def offer_letter(doc: dict, letter: str) -> str:
-    return sales_letter(doc) if letter == "sales" else standard_letter(doc)
+def letter_sections(
+    letter: str, texts: dict | None, standard=default_sections
+) -> list[dict]:
+    """HR's own text for the letter in `texts`, or else the hub's, `standard(letter)`."""
+    own = (texts or {}).get(letter)
+    return standard(letter) if own is None else clean_sections(own)
 
 
-def sales_letter(doc: dict) -> str:
-    """HR's offer letter for sales people: fixed clauses, with the offer's own values."""
+def offer_letter(doc: dict, letter: str, texts: dict | None = None) -> str:
+    """The letter's HTML, with HR's own text for it in `texts` or else the hub's."""
+    return render_letter(doc, letter_sections(letter, texts), _("Job offer"))
+
+
+def render_letter(
+    doc: dict, sections: list[dict], title: str, appointment: bool = False
+) -> str:
+    """The offer's letter, or the appointment letter after it, with these sections as its text."""
+    sections = filled_sections(sections, letter_values(doc))
     brand = report_brand(doc.get("company"))
+    headed = [s for s in sections if s["heading"]]
+    for number, section in enumerate(headed, 1):
+        section["number"] = number
+    start = sections.index(headed[0]) if headed else len(sections)
     return frappe.render_template(  # the app's own fixed template, not user input - nosemgrep
-        SALES_LETTER,
+        LETTER_TEMPLATE,
         {
             "brand": brand,
-            "title": _("Job offer"),
+            "title": title,
+            "appointment": appointment,
             "company": brand["name"],
             "applicant": doc.get("applicant_name") or BLANK,
             "position": doc.get("designation") or BLANK,
             "offer_date": date_text(doc.get("offer_date") or today()),
             "joining": date_text(doc.get("date_of_joining")) or BLANK,
-            "valid_till": date_text(doc.get("offer_valid_till")),
-            "salary": monthly_salary(doc) or BLANK,
-            "probation": months(doc.get("probation_period_days") or 90),
-            "notice": cint(doc.get("notice_number_of_days")) or SALES_NOTICE_DAYS,
-            "working_days": working_days(doc.get("weekly_off_days")),
             "signatory": get_fullname(),
             "components": components(doc),
-            "offer_terms": offer_terms(doc),
-            "terms": clean_terms(doc),
+            "opening": sections[:start],
+            "sections": sections[start:],
         },
     )
+
+
+def letter_values(doc: dict) -> dict[str, str]:
+    """What a letter's text can name in braces, for this offer. A value it can't do without prints
+    as a blank line while it is empty."""
+    terms = Markup("").join(
+        Markup('<p style="white-space: pre-line"><strong>{}:</strong> {}</p>').format(
+            *row
+        )
+        for row in offer_terms(doc)
+    )
+    return {
+        "applicant": doc.get("applicant_name") or BLANK,
+        "position": doc.get("designation") or BLANK,
+        "company": field_value(report_brand(doc.get("company"))["name"], "company"),
+        "joining date": date_text(doc.get("date_of_joining")) or BLANK,
+        "monthly salary": field_value(
+            monthly_salary(doc) or BLANK, "ctc salary_structure currency base variable"
+        ),
+        "salary note": "Your salary details are provided at the end of this letter."
+        if components(doc)
+        else "",
+        "probation period": field_value(
+            months(doc.get("probation_period_days") or 90), "probation_period_days"
+        ),
+        "working days": field_value(
+            working_days(doc.get("weekly_off_days")), "weekly_off_days"
+        ),
+        "notice days": field_value(
+            str(cint(doc.get("notice_number_of_days")) or NOTICE_DAYS),
+            "notice_number_of_days",
+        ),
+        "offer terms": in_field(terms, "offer_terms job_offer_term_template"),
+        "terms and conditions": in_field(
+            Markup(clean_terms(doc)), "terms select_terms"
+        ),
+        "valid till": field_value(
+            date_text(doc.get("offer_valid_till")), "offer_valid_till"
+        ),
+    }
+
+
+def in_field(html: Markup, fields: str) -> Markup:
+    if not html:
+        return Markup("")
+    return Markup('<div data-field="{}">{}</div>').format(fields, html)
 
 
 def monthly_salary(doc: dict) -> str:
@@ -171,56 +277,6 @@ def working_days(weekly_off: str | None) -> str:
     return f"All days except {weekly_off.strip()}"
 
 
-def standard_letter(doc: dict) -> str:
-    brand = report_brand(doc.get("company"))
-    company = brand["name"]
-    applicant = doc.get("applicant_name") or _("the applicant")
-    position = doc.get("designation")
-    joining = date_text(doc.get("date_of_joining"))
-    valid_till = date_text(doc.get("offer_valid_till"))
-    ctc = money(doc.get("ctc"), doc.get("currency"))
-    pleased = _(
-        "Thank you for your interest in joining us. We are pleased to offer you the "
-        "position of {0} at {1}."
-    ).format(position or "…", company)
-    opening = [_("Dear {0},").format(applicant), pleased]
-    if joining:
-        opening.append(_("We would like you to join us on {0}.").format(joining))
-    closing = _(
-        "To accept this offer, use the link in our email, or sign below and return a copy to us."
-    )
-    if valid_till:
-        closing += " " + _("The offer is valid till {0}.").format(valid_till)
-    return frappe.render_template(  # the app's own fixed template, not user input - nosemgrep
-        STANDARD_LETTER,
-        {
-            "brand": brand,
-            "company": company,
-            "applicant": applicant,
-            "heading": _("Offer of employment: {0}").format(position)
-            if position
-            else _("Offer of employment"),
-            "opening": opening,
-            "closing": closing,
-            "title": _("Job offer"),
-            "doc": doc,
-            "offer_date": date_text(doc.get("offer_date") or today()),
-            "facts": role_facts(doc),
-            "policies": policy_facts(doc),
-            "ctc": ctc
-            and _("Your total cost to company (CTC) is {0} a year.").format(ctc),
-            "components": components(doc),
-            "leaves": [
-                (row.get("leave_type"), days(row.get("annual_allocation")))
-                for row in doc.get("leave_allocations") or []
-                if row.get("leave_type")
-            ],
-            "offer_terms": offer_terms(doc),
-            "terms": clean_terms(doc),
-        },
-    )
-
-
 def offer_terms(doc: dict) -> list[tuple[str, str]]:
     return [
         (row["offer_term"], row.get("value") or "")
@@ -231,29 +287,6 @@ def offer_terms(doc: dict) -> list[tuple[str, str]]:
 
 def clean_terms(doc: dict) -> str:
     return sanitize_html(doc.get("terms") or "", always_sanitize=True)
-
-
-def role_facts(doc: dict) -> list[tuple[str, str]]:
-    """What the offer says of the role; a value not filled in is left out of the letter."""
-    return filled(
-        (_("Position"), doc.get("designation")),
-        (_("Department"), doc.get("department")),
-        (_("Grade"), doc.get("grade")),
-        (_("Employment type"), doc.get("employment_type")),
-        (_("Location"), doc.get("branch")),
-        (_("Date of joining"), date_text(doc.get("date_of_joining"))),
-    )
-
-
-def policy_facts(doc: dict) -> list[tuple[str, str]]:
-    return filled(
-        (_("Probation period"), days(doc.get("probation_period_days"))),
-        (_("Notice during probation"), days(doc.get("notice_period_during_probation"))),
-        (_("Notice period"), days(doc.get("notice_number_of_days"))),
-        (_("Working hours"), number(doc.get("working_hours"))),
-        (_("Weekly off"), doc.get("weekly_off_days")),
-        (_("Public holidays in the year"), number(doc.get("total_public_holidays"))),
-    )
 
 
 def components(doc: dict) -> list[dict]:
@@ -269,10 +302,6 @@ def components(doc: dict) -> list[dict]:
         for row in doc.get("ctc_breakup") or []
         if row.get("fixed_components")
     ]
-
-
-def filled(*facts: tuple[str, str | None]) -> list[tuple[str, str]]:
-    return [(label, value) for label, value in facts if value]
 
 
 def date_text(value) -> str:

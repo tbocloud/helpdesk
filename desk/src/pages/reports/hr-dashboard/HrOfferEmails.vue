@@ -1,5 +1,6 @@
 <template>
-  <!-- the emails a job offer went in, each with the letter as it was sent -->
+  <!-- the emails a job offer went in, or its appointment letter, each with the letter as it was
+       sent -->
   <section
     v-if="emails.length"
     class="rounded-xl border border-outline-gray-2 bg-surface-base p-4 md:p-5"
@@ -39,8 +40,13 @@
         </div>
         <Button
           size="sm"
-          :label="__('View sent offer')"
-          :link="fileLink(email.file_url, `${name}.pdf`)"
+          :label="appointment ? __('View sent letter') : __('View sent offer')"
+          :link="
+            fileLink(
+              email.file_url,
+              appointment ? `${name}-appointment.pdf` : `${name}.pdf`
+            )
+          "
         >
           <template #prefix>
             <LucideFileText class="size-4" aria-hidden="true" />
@@ -60,9 +66,15 @@ import LucideMailCheck from "~icons/lucide/mail-check";
 import { fileLink } from "./hrRecord";
 import { offerLetter, type OfferEmail } from "./hrOffer";
 
-const props = defineProps<{ name: string }>();
+const props = defineProps<{
+  name: string;
+  /** the appointment letter's emails, shown in place of the offer's */
+  appointment?: OfferEmail[];
+}>();
 
 const headingId = `hr-offer-emails-${useId()}`;
-const kept = offerLetter(props.name);
-const emails = computed<OfferEmail[]>(() => kept.data?.emails ?? []);
+const kept = props.appointment ? null : offerLetter(props.name);
+const emails = computed<OfferEmail[]>(
+  () => props.appointment ?? kept?.data?.emails ?? []
+);
 </script>

@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint
+from frappe.utils import add_days, cint, get_time
 
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import (
@@ -25,6 +25,7 @@ from helpdesk.api.hr_dashboard import ERP_ERRORS, HrSite, erp_error, hhmm
 from helpdesk.api.hr_report import pct_text, people_names, require_access
 from helpdesk.api.project_report import workbook
 from helpdesk.divisions import crm_client
+from helpdesk.recruitment_emails import time_text
 
 OPENING_FIELDS = [
     "name",
@@ -460,8 +461,10 @@ class RecruitmentMonth:
                 "opening": self.opening_title(self.interview_opening(i)),
                 "round": i.get("interview_round"),
                 "date": day(i["scheduled_on"]),
-                "time": "–".join(
-                    t for t in (hhmm(i.get("from_time")), hhmm(i.get("to_time"))) if t
+                "time": " – ".join(
+                    time_text(get_time(t))
+                    for t in (hhmm(i.get("from_time")), hhmm(i.get("to_time")))
+                    if t
                 )
                 or None,
                 "status": i.get("status") or "Pending",

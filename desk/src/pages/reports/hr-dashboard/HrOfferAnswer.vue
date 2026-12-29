@@ -62,7 +62,7 @@
       v-model:open="sendOpen"
       :name="name"
       :draft="kept.data.details_draft"
-      details
+      kind="details"
       @sent="kept.reload()"
     />
   </section>

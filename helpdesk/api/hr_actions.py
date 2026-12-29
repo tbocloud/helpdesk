@@ -123,8 +123,8 @@ def read_hr_doc(
     return with_erp_url(answer)
 
 
-# what the sales offer letter says, where HRMS starts an offer at its own 30
-SALES_NOTICE_DAYS = 90
+# what the offer letters say, where HRMS starts an offer at its own 30
+NOTICE_DAYS = 90
 
 
 def offers_applicant(doctype: str, from_doctype: str | None) -> bool:
@@ -150,22 +150,15 @@ def new_job_offer(job_applicant: str) -> dict:
         "employment_type": opening.get("employment_type"),
         "branch": opening.get("location"),
         "offer_date": today(),
+        "notice_number_of_days": NOTICE_DAYS,
     }
-    if is_sales_role(values):
-        values["notice_number_of_days"] = SALES_NOTICE_DAYS
     offer.update({f: v for f, v in values.items() if v and f in offer})
     return answer
 
 
-def is_sales_role(offer: dict) -> bool:
-    """A sales or business development position, by its designation or department."""
-    role = f"{offer.get('designation') or ''} {offer.get('department') or ''}".lower()
-    return "sales" in role or "business development" in role
-
-
 def check_offer_open(offer: dict):
     """A job offer marked ready to send stays as it is until it is reopened. A mark left by a
-    deleted offer that had this number doesn't count (hr_offer_email.kept_letter)."""
+    deleted offer that had this number doesn't count (hr_hiring.kept_letter)."""
     kept = offer.get("name") and frappe.db.get_value(
         "HD Job Offer Letter", offer["name"], ["ready", "offer_created"], as_dict=True
     )
@@ -176,6 +169,12 @@ def check_offer_open(offer: dict):
                 "This job offer is marked ready to send. Reopen it on its letter page to change it."
             )
         )
+
+
+def check_interviewers(interview: dict):
+    """A new interview names who holds it, which HRMS itself doesn't ask."""
+    if not any(i.get("interviewer") for i in interview.get("interview_details") or []):
+        frappe.throw(_("Add at least one interviewer."))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -191,6 +190,8 @@ def save_hr_doc(
     require_action("hr-steps", "edit" if doc.get("name") else "create")
     if doc.get("doctype") == "Job Offer" and action == "Save":
         check_offer_open(doc)
+    if doc.get("doctype") == "Interview" and not doc.get("name"):
+        check_interviewers(doc)
     if offers_applicant(doc.get("doctype"), from_doctype):
         # already filled as the page opened
         from_doctype = from_name = None
