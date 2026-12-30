@@ -101,6 +101,11 @@ the HR, Finance and Digital Marketing reports (query `?month=custom&from=YYYY-MM
   By recruiter, By source, Applicants, Interviews, Offers and Joined, built with
   `project_report.workbook`. File `recruitment-report-YYYY-MM.xlsx` (or the range's name).
 
+Both open *Choose sections* (`docs/sales-reports.md`): Summary (the figures, stages and sources),
+By vacancy, By recruiter, Applicants, Interviews, Offers and Joined (`hr_recruitment.SECTIONS`),
+which are tabs on the page too. In Excel, By source comes with Summary. The records card shows
+the lists on the page, with its own tabs when there is more than one.
+
 A download that can't read the ERP site, or a site without HRMS, fails with the reason.
 
 ## Errors

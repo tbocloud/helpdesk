@@ -334,6 +334,34 @@ class TestHrDashboard(FrappeTestCase):
         self.assertNotIn("Omid Other", html)
         self.assertIn("30 Jun – 1 Jul · Casual Leave (1 day)", html)
 
+    def test_the_monthly_leave_report_pdf_holds_only_the_picked_sections(self):
+        self.leave_report_erp()
+
+        def deck(sections):
+            with patch.object(hr_leave.slides, "send_deck") as send:
+                run_as_user(
+                    HR,
+                    lambda: hr_leave.export_leave_report("2025-06", sections=sections),
+                )
+            return send.call_args.args[0]
+
+        balances = deck("balances").slides
+        self.assertEqual(balances[0]["hero"], [])
+        self.assertEqual(
+            [c["key"] for c in balances[1]["columns"]],
+            ["name", "left:Casual Leave", "left:Sick Leave", "total_left"],
+        )
+        # Omid has no sick leave allocation: a dash, not a missing value
+        omid = next(r for r in balances[1]["rows"] if r["name"] == "Omid Other")
+        self.assertIsNone(omid["left:Sick Leave"])
+        taken = deck("summary,taken").slides
+        self.assertEqual(len(taken[0]["hero"]), 3)
+        self.assertEqual(
+            [c["key"] for c in taken[1]["columns"]], ["name", "taken", "taken_year"]
+        )
+        # the figures are the cover's
+        self.assertEqual(len(deck("summary").slides), 1)
+
     def test_the_monthly_leave_report_without_the_erp(self):
         self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
         report = run_as_user(HR, lambda: hr_leave.get_leave_report("2025-06"))
