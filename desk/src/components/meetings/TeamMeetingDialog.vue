@@ -79,7 +79,7 @@
           v-model="form.date"
           type="date"
           :label="__('Date')"
-          :min="dayjs().format('YYYY-MM-DD')"
+          :min="dayjs().tz(zone).format('YYYY-MM-DD')"
           required
         />
         <TextInput
@@ -97,6 +97,15 @@
           required
         />
       </div>
+      <!-- whose clock the times above are read off; everyone is told theirs -->
+      <Combobox
+        v-model="form.zone"
+        :label="__('Country time')"
+        :options="countryOptions"
+        :loading="countryTimes.loading"
+        :placeholder="countryName(myZone)"
+        :empty-text="__('No matching country')"
+      />
       <p v-if="timeError" role="alert" class="-mt-2 text-xs text-danger">
         {{ timeError }}
       </p>
@@ -105,6 +114,19 @@
         class="-mt-2 text-xs text-ink-gray-5"
       >
         {{ __("Set the start and end times: both start at now.") }}
+      </p>
+      <p
+        v-else-if="timeIsValid && !sameClock(startsOn, zone, myZone)"
+        class="-mt-2 text-xs tabular-nums text-ink-gray-7"
+        role="status"
+      >
+        {{
+          __(
+            "Your time: {0} ({1})",
+            zoneRange(startsOn, endsOn, myZone, form.date),
+            countryName(myZone)
+          )
+        }}
       </p>
 
       <!-- every team meeting is for a project: its timesheets and the tasks from
@@ -321,6 +343,44 @@
             </li>
           </ul>
         </div>
+        <!-- each is told the time in their own country: their profile's, or the one
+             picked here for this meeting -->
+        <div v-if="pickedPeople.length" class="flex flex-col gap-1.5">
+          <span class="text-xs text-ink-gray-5">
+            {{
+              __("Each person's country and time (used in their notifications)")
+            }}
+          </span>
+          <ul
+            role="list"
+            class="divide-y divide-outline-gray-1 rounded-md border border-outline-gray-2"
+          >
+            <li
+              v-for="person in pickedPeople"
+              :key="person.user"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+            >
+              <span class="min-w-0 flex-1 truncate text-sm text-ink-gray-8">
+                {{ person.full_name }}
+              </span>
+              <span class="shrink-0 text-xs tabular-nums text-ink-gray-7">
+                {{
+                  timeIsValid
+                    ? zoneRange(startsOn, endsOn, zoneOf(person), form.date)
+                    : ""
+                }}
+              </span>
+              <Combobox
+                class="w-full sm:w-52"
+                :model-value="zoneOf(person)"
+                :options="countryOptions"
+                :aria-label="__('Country of {0}', person.full_name)"
+                :empty-text="__('No matching country')"
+                @update:model-value="setZone(person, $event)"
+              />
+            </li>
+          </ul>
+        </div>
       </fieldset>
 
       <div class="flex flex-col gap-1">
@@ -415,7 +475,17 @@ import { computed, nextTick, reactive, ref, useId, watch } from "vue";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucidePlus from "~icons/lucide/plus";
 import LucideShieldCheck from "~icons/lucide/shield-check";
-import { TIME, type MeetingDetail } from "./meetingBoard";
+import {
+  countryName,
+  countryOptions,
+  countryTimes,
+  inZone,
+  myZone,
+  sameClock,
+  toSite,
+  zoneRange,
+} from "./countryTime";
+import { timeRange, type MeetingDetail } from "./meetingBoard";
 import { meetingsEnabled } from "./meetingsBus";
 
 interface BusyWith {
@@ -430,6 +500,8 @@ interface Person {
   full_name: string;
   email: string;
   image: string | null;
+  /** their profile's */
+  time_zone: string;
   busy: BusyWith | null;
 }
 
@@ -459,7 +531,7 @@ let filling = false;
 // true while a new meeting's times are set to now, so the end stays at the start
 let endAtStart = false;
 // the meeting's people, by email, until the list of employees arrives
-let pendingPeople: { email: string; role: string }[] = [];
+let pendingPeople: { email: string; role: string; zone: string }[] = [];
 
 const emit = defineEmits<{ scheduled: [name: string] }>();
 
@@ -477,6 +549,10 @@ const form = reactive({
   date: today,
   start: "",
   end: "",
+  /** the country (its time zone) the times are picked in; empty: mine */
+  zone: "",
+  /** {user: time zone}, for the people whose country isn't their profile's */
+  zones: {} as Record<string, string>,
   agenda: "",
   teamsLink: false,
   /** the link to join, when it isn't a Teams meeting */
@@ -762,17 +838,28 @@ watch(
   }
 );
 
-const startsOn = computed(() => `${form.date} ${form.start}:00`);
-const endsOn = computed(() => `${form.date} ${form.end}:00`);
+const zone = computed(() => form.zone || myZone.value);
+// sent as the site's time, whatever country they are picked in
+const startsOn = computed(() =>
+  form.date && form.start
+    ? toSite(`${form.date} ${form.start}:00`, zone.value)
+    : ""
+);
+const endsOn = computed(() =>
+  form.date && form.end ? toSite(`${form.date} ${form.end}:00`, zone.value) : ""
+);
 
 // as the server's PAST_GRACE: the form opens on the minute, and takes a moment to fill
 const PAST_GRACE = 15;
 
 /** a start already gone; a meeting being changed may keep its own start */
 const inPast = computed(() => {
-  if (!form.date || !form.start) return false;
-  const start = dayjs(startsOn.value);
-  if (props.meeting && start.isSame(dayjs(props.meeting.starts_on), "minute"))
+  if (!startsOn.value) return false;
+  const start = inZone(startsOn.value, zone.value);
+  if (
+    props.meeting &&
+    start.isSame(inZone(props.meeting.starts_on, zone.value), "minute")
+  )
     return false;
   return start.isBefore(dayjs().subtract(PAST_GRACE, "minute"));
 });
@@ -802,11 +889,14 @@ const people = createResource({
   onSuccess(list: Person[]) {
     if (!pendingPeople.length) return;
     const roles = new Map(pendingPeople.map((p) => [p.email, p.role]));
+    const zones = new Map(pendingPeople.map((p) => [p.email, p.zone]));
     const found = list.filter((p) => roles.has((p.email || "").toLowerCase()));
     form.people = found.map((p) => p.user);
     form.requested = found
       .filter((p) => roles.get((p.email || "").toLowerCase()) === "Requested")
       .map((p) => p.user);
+    for (const p of found)
+      setZone(p, zones.get((p.email || "").toLowerCase()) ?? null);
     pendingPeople = [];
   },
   onError() {},
@@ -839,6 +929,18 @@ const busySelected = computed(() =>
   allPeople.value.filter((p) => p.busy && isPicked(p))
 );
 
+const pickedPeople = computed(() => allPeople.value.filter(isPicked));
+
+/** whose time a person is told: the country picked for them, else their profile's */
+function zoneOf(person: Person) {
+  return form.zones[person.user] || person.time_zone;
+}
+
+function setZone(person: Person, picked: string | null) {
+  if (picked && picked !== person.time_zone) form.zones[person.user] = picked;
+  else delete form.zones[person.user];
+}
+
 function isPicked(person: Person) {
   return form.people.includes(person.user);
 }
@@ -861,9 +963,7 @@ function setRequested(person: Person, requested: boolean) {
 }
 
 function busyTime(busy: BusyWith) {
-  return `${dayjs(busy.starts_on).format(TIME)} – ${dayjs(busy.ends_on).format(
-    TIME
-  )}`;
+  return timeRange(busy);
 }
 
 const schedule = createResource({
@@ -926,7 +1026,9 @@ function reset() {
   form.meetingType = "";
   form.branch = "";
   // a new meeting starts and ends now: the organizer sets the times by hand
-  const now = dayjs();
+  form.zone = "";
+  form.zones = {};
+  const now = dayjs().tz(zone.value);
   endAtStart = true;
   form.date = now.format("YYYY-MM-DD");
   length.value = DEFAULT_MINUTES;
@@ -960,6 +1062,7 @@ function reset() {
   clients.fetch();
   parents.fetch();
   projects.fetch();
+  countryTimes.fetch();
   // a type's branches or approver may have changed since the page opened
   meetingTypes.fetch();
 }
@@ -967,8 +1070,9 @@ function reset() {
 /** the form as the meeting has it, to change it */
 function fillFrom(m: MeetingDetail) {
   filling = true;
-  const start = dayjs(m.starts_on);
-  const end = dayjs(m.ends_on);
+  form.zone = m.time_zone;
+  const start = inZone(m.starts_on, m.time_zone);
+  const end = inZone(m.ends_on, m.time_zone);
   form.subject = m.subject;
   form.meetingType = m.meeting_type || "";
   form.branch = m.branch || "";
@@ -998,6 +1102,7 @@ function fillFrom(m: MeetingDetail) {
   pendingPeople = m.attendees.map((a) => ({
     email: a.email.toLowerCase(),
     role: a.role,
+    zone: a.time_zone,
   }));
   // the watchers run before the next tick, while this is still set
   nextTick(() => (filling = false));
@@ -1015,6 +1120,10 @@ function submit() {
     branch: form.branch || null,
     starts_on: startsOn.value,
     ends_on: endsOn.value,
+    time_zone: zone.value,
+    attendee_time_zones: JSON.stringify(
+      Object.fromEntries(form.people.map((u) => [u, form.zones[u] || null]))
+    ),
     attendees: JSON.stringify(
       form.people.filter((u) => !requested.includes(u))
     ),

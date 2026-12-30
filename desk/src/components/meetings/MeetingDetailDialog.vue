@@ -167,6 +167,19 @@
           <dt class="text-xs text-ink-gray-5">{{ __("When") }}</dt>
           <dd class="tabular-nums text-ink-gray-9">
             {{ whenLabel(m) }}
+            <span v-if="acrossCountries" class="block text-ink-gray-5">
+              {{ __("Your time") }}
+              <template v-if="!sameClock(m.starts_on, m.time_zone, myZone)">
+                ·
+                {{
+                  __(
+                    "scheduled for {0} in {1}",
+                    zoneRange(m.starts_on, m.ends_on, m.time_zone, myDay),
+                    m.country
+                  )
+                }}
+              </template>
+            </span>
           </dd>
         </div>
         <div>
@@ -202,10 +215,10 @@
         <div v-if="m.started_at">
           <dt class="text-xs text-ink-gray-5">{{ __("Held") }}</dt>
           <dd class="tabular-nums text-ink-gray-9">
-            {{ dayjs(m.started_at).format(TIME) }} –
+            {{ dayjsLocal(m.started_at).format(TIME) }} –
             {{
               m.completed_at
-                ? dayjs(m.completed_at).format(TIME)
+                ? dayjsLocal(m.completed_at).format(TIME)
                 : __("still running")
             }}
             <span class="text-ink-gray-5">
@@ -222,7 +235,7 @@
               @click="meeting = m.parent.name"
             >
               {{ m.parent.subject }} ·
-              {{ dayjs(m.parent.starts_on).format("D MMM YYYY") }}
+              {{ dayjsLocal(m.parent.starts_on).format("D MMM YYYY") }}
             </button>
           </dd>
         </div>
@@ -277,6 +290,13 @@
               </span>
               <span class="truncate text-p-xs text-ink-gray-5">
                 {{ person.email }}
+              </span>
+              <span
+                v-if="acrossCountries"
+                class="truncate text-p-xs tabular-nums text-ink-gray-7"
+              >
+                {{ zoneRange(m.starts_on, m.ends_on, person.time_zone, myDay) }}
+                · {{ person.country }}
               </span>
               <template v-if="m.can_write_minutes">
                 <span
@@ -350,7 +370,7 @@
               @click="meeting = next.name"
             >
               {{ next.subject }} ·
-              {{ dayjs(next.starts_on).format(`D MMM YYYY, ${TIME}`) }} ·
+              {{ dayjsLocal(next.starts_on).format(`D MMM YYYY, ${TIME}`) }} ·
               {{ statusBadge(next.status).label }}
             </button>
           </li>
@@ -482,7 +502,7 @@ import {
   Dialog,
   Textarea,
   createResource,
-  dayjs,
+  dayjsLocal,
   toast,
 } from "frappe-ui";
 import { computed, ref, useId, watch } from "vue";
@@ -502,6 +522,7 @@ import LucideSquare from "~icons/lucide/square";
 import LucideTrash2 from "~icons/lucide/trash-2";
 import LucideVideo from "~icons/lucide/video";
 import MeetingTimeTaken from "./MeetingTimeTaken.vue";
+import { myZone, sameClock, zoneRange } from "./countryTime";
 import {
   BADGE_CLASSES,
   TIME,
@@ -531,7 +552,7 @@ const APPROVAL_INK = {
 function approvalLabel(meeting: MeetingDetail) {
   const by = meeting.approval_by_name;
   const on = meeting.approval_on
-    ? dayjs(meeting.approval_on).format(`D MMM YYYY, ${TIME}`)
+    ? dayjsLocal(meeting.approval_on).format(`D MMM YYYY, ${TIME}`)
     : "";
   if (meeting.approval_status === "Approved")
     return by ? __("Approved by {0}, {1}", by, on) : __("Approved");
@@ -577,6 +598,19 @@ const detail = createResource({
 });
 const m = computed<MeetingDetail | null>(() =>
   detail.data?.name === meeting.value ? detail.data : null
+);
+
+/** someone in it, or its own country, reads another clock than I do */
+const acrossCountries = computed(
+  () =>
+    !!m.value &&
+    [m.value, ...m.value.attendees].some(
+      (who) => !sameClock(m.value!.starts_on, who.time_zone, myZone.value)
+    )
+);
+/** the day it is on for me: a time on another day says its day */
+const myDay = computed(() =>
+  m.value ? dayjsLocal(m.value.starts_on).format("YYYY-MM-DD") : ""
 );
 
 watch(meeting, (name) => name && detail.fetch(), { immediate: true });

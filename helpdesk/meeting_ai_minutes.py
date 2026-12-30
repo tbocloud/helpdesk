@@ -284,18 +284,13 @@ def _give_up(name: str, note: str):
 
 
 def _tell_organizer(meeting):
-    from helpdesk.work_reminders import notify_users
-
     if not meeting.scheduled_by:
         return
-    notify_users(
+    meeting.notify(
         [meeting.scheduled_by],
-        meeting.doctype,
-        meeting.name,
-        _(
+        lambda zone: _(
             "The AI has drafted the MOM of the meeting on {0}: {1}. Check it, pick each action item's project and save it."
-        ).format(meeting.when_label(), meeting.subject),
-        chat_or_email=False,
+        ).format(meeting.when_label(zone), meeting.subject),
         once=True,
     )
 

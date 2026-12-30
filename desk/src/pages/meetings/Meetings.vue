@@ -296,7 +296,9 @@
                         class="shrink-0 pt-1 font-mono text-sm tabular-nums text-ink-gray-7 md:w-44"
                       >
                         <span class="block text-ink-gray-5">
-                          {{ dayjs(m.starts_on).format("ddd, D MMM YYYY") }}
+                          {{
+                            dayjsLocal(m.starts_on).format("ddd, D MMM YYYY")
+                          }}
                         </span>
                         {{ timeRange(m) }}
                       </p>
@@ -586,7 +588,7 @@ import {
   call,
   createListResource,
   createResource,
-  dayjs,
+  dayjsLocal,
   toast,
 } from "frappe-ui";
 import { computed, reactive, ref, useId, watch } from "vue";
@@ -664,7 +666,7 @@ const baseCards = [
   {
     view: "today" as View,
     label: __("Today"),
-    sub: dayjs().format("dddd D MMM"),
+    sub: dayjsLocal().format("dddd D MMM"),
     icon: LucideCalendarClock,
     tone: "info" as const,
   },
@@ -907,7 +909,7 @@ const sortOptions = [
 const byDay = computed(() => filters.sort.startsWith("date"));
 
 const groups = computed(() => {
-  const today = dayjs().format("YYYY-MM-DD");
+  const today = dayjsLocal().format("YYYY-MM-DD");
   const out: {
     key: string;
     label: string;
@@ -915,7 +917,7 @@ const groups = computed(() => {
     meetings: MeetingRow[];
   }[] = [];
   for (const m of rows.value) {
-    const date = dayjs(m.starts_on).format("YYYY-MM-DD");
+    const date = dayjsLocal(m.starts_on).format("YYYY-MM-DD");
     const key = byDay.value
       ? date
       : (filters.sort === "client" ? m.client : m.meeting_type) || "";
