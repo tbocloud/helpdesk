@@ -1,0 +1,46 @@
+{
+ "actions": [],
+ "creation": "2026-12-30 12:00:00.000000",
+ "description": "HR's signature and the company seal, printed on the experience certificate (docs/hr-dashboard.md, \"HR's signature and the company seal\"). Changed in Settings \u2192 Letter signature.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "signature",
+  "seal"
+ ],
+ "fields": [
+  {
+   "description": "A PNG as a data URI. Kept here rather than as a File, so it has no address to open.",
+   "fieldname": "signature",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Signature",
+   "read_only": 1
+  },
+  {
+   "description": "A PNG as a data URI.",
+   "fieldname": "seal",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Seal",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk",
+ "name": "HD HR Letter Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

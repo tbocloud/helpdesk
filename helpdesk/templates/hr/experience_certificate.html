@@ -41,6 +41,20 @@ own wording: the page's preview and its PDF -#}
         height: 72px;
       }
       {% include "helpdesk/templates/hr/letter_head_page.css" %}
+      /* over the Letter Head's images, which fill the width */
+      .sign .space img {
+        width: auto;
+        max-width: 220px;
+        max-height: 72px;
+        margin-right: 32px;
+        vertical-align: middle;
+      }
+      .sign .space img.seal {
+        max-height: 100px;
+      }
+      .sign .space.sealed {
+        height: 100px;
+      }
     </style>
   </head>
   <body>
@@ -74,7 +88,14 @@ own wording: the page's preview and its PDF -#}
     </p>
     <div class="sign">
       <p><strong>{{ company|e }}</strong></p>
-      <div class="space"></div>
+      <div class="space{% if sign.seal %} sealed{% endif %}">
+        {% if sign.signature %}<img src="{{ sign.signature|e }}" alt="" />{%
+        endif %}{% if sign.seal %}<img
+          class="seal"
+          src="{{ sign.seal|e }}"
+          alt=""
+        />{% endif %}
+      </div>
       <p><strong>HR Department</strong></p>
       <p>{{ company|e }}</p>
     </div>
