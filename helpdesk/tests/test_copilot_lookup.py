@@ -11,7 +11,7 @@ import frappe
 
 from helpdesk.api import copilot_chat
 from helpdesk.copilot import assistant, lookup
-from helpdesk.test_utils import create_agent, make_ticket
+from helpdesk.test_utils import create_agent, make_project, make_ticket
 from helpdesk.tests.test_copilot_assistant import AssistantCase
 
 READ, WRITE = {"readOnlyHint": True}, {"readOnlyHint": False}
@@ -78,6 +78,11 @@ class LookupCase(AssistantCase):
             if values.pop("modified", None) != str(doc.modified):
                 raise FakeToolError("It was changed in the meantime")
             doc.update(values).save()
+            return {"name": doc.name}
+        if name == "create_document":
+            doc = frappe.get_doc(
+                {"doctype": arguments["doctype"], **arguments["values"]}
+            ).insert()
             return {"name": doc.name}
         return {"count": 7, "_content": ["a picture"]}
 
@@ -269,6 +274,83 @@ class TestChanges(LookupCase):
         self.assertNotIn('"change"', self.prompts[0][0])
         with self.assertRaises(frappe.ValidationError):
             lookup.apply(self.dev, {"tool": "update_document", "arguments": {}})
+
+
+class TestNewTask(LookupCase):
+    def setUp(self):
+        super().setUp()
+        self.mate = create_agent("chat.mate@example.com").name
+        self.project = make_project(
+            "Copilot servers",
+            members=[(self.dev, "Developer"), (self.mate, "Developer")],
+        ).name
+
+    def change(self, assign_to=None, **values):
+        values = {
+            "subject": "Remove the old servers",
+            "project": self.project,
+            "exp_end_date": "2027-01-02",
+            **values,
+        }
+        return {
+            "change": {
+                "tool": "create_document",
+                "arguments": {
+                    "doctype": "Task",
+                    "values": {k: v for k, v in values.items() if v},
+                    "assign_to": assign_to or self.mate,
+                },
+            }
+        }
+
+    def refused(self, change, why):
+        before = frappe.db.count("Task")
+        reply = self.ask("make a task", script=[change, {"answer": "Which one?"}])[0]
+        self.assertFalse(reply["actions"], why)
+        self.assertIn(why, self.prompts[-1][1])
+        self.assertEqual(frappe.db.count("Task"), before)
+
+    def press_yes(self, reply):
+        yes = reply["actions"][0]
+        return assistant.press(self.dev, "Web", yes["verb"], yes["data"])
+
+    def test_a_task_with_a_long_text_is_made_and_given(self):
+        text = "Stop <server name> first.\n" + "Check the backup. " * 150 + "The end."
+        reply = self.ask("make a task", script=[self.change(description=text)])[0]
+        self.assertIn(self.mate, reply["lines"][0])
+        self.assertTrue(any(text in line for line in reply["lines"]))
+        self.assertFalse(self.calls)
+
+        self.press_yes(reply)
+
+        # the person isn't a field of the record, so the app's tool never sees it
+        self.assertNotIn("assign_to", self.calls[0][2])
+        task = frappe.get_last_doc("Task", {"project": self.project})
+        self.assertIn(self.mate, task.get("_assign") or "")
+        self.assertIn("The end.", task.description)
+        self.assertIn("&lt;server name&gt;", task.description)
+        self.assertIn("<br>", task.description)
+
+    def test_what_is_missing_goes_back_to_be_asked(self):
+        self.refused(self.change(project=None), "needs its project")
+        self.refused(self.change(exp_end_date=None), "due date or an estimate")
+        self.refused(self.change("nobody@example.com"), "not an active agent")
+        self.refused(self.change(_assign=self.mate), "use assign_to")
+        self.refused(self.change(description="x" * 7000), "too long")
+
+    def test_checked_again_at_yes_before_anything_is_made(self):
+        reply = self.ask("make a task", script=[self.change()])[0]
+        frappe.db.set_value("HD Agent", self.mate, "is_active", 0)
+        before = frappe.db.count("Task")
+        self.press_yes(reply)
+        self.assertFalse(self.calls)
+        self.assertEqual(frappe.db.count("Task"), before)
+
+    def test_a_follow_up_still_has_the_whole_first_message(self):
+        text = "Make this a task: " + "remove the servers " * 100 + "LAST WORDS"
+        self.ask(text, script=[{"answer": "Which project?"}])
+        self.ask("the servers project", script=[{"answer": "ok"}])
+        self.assertIn("LAST WORDS", self.prompts[-1][1])
 
 
 class TestRating(LookupCase):

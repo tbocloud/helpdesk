@@ -81,7 +81,8 @@ def organizer_mailbox(user: str | None = None) -> str:
 def access_token() -> str:
     app_name = get_settings().connected_app
     key = TOKEN_CACHE_KEY.format(app_name)
-    cached = frappe.cache.get_value(key)
+    # expires: a miss isn't remembered for the rest of the request, after the token is kept
+    cached = frappe.cache.get_value(key, expires=True)
     if cached:
         return cached
     app = frappe.get_doc("Connected App", app_name)
@@ -313,7 +314,7 @@ def user_path(mailbox: str) -> str:
     person's Entra object ID: looked up by their email once a day (User.Read.All, which
     offboarding already needs); the email itself when the lookup is refused."""
     key = USER_ID_CACHE_KEY.format(mailbox.casefold())
-    user_id = frappe.cache.get_value(key)
+    user_id = frappe.cache.get_value(key, expires=True)
     if not user_id:
         try:
             user_id = graph(

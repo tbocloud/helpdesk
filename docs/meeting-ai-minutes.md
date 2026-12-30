@@ -41,7 +41,8 @@ Microsoft's calls: the "Malayalam meeting minutes with Azure LLM Speech" doc. Se
         more than once is one text, timed from the first recording;
      5. deletes the files at once, holds the text in the cache (a day at most) until the
         draft is written, so an AI failure doesn't pay for the transcription twice, then
-        forgets it.
+        forgets it. With several recordings each one's text is held as soon as it is
+        heard, so one failing doesn't pay for the others again.
    - **Teams transcript**: reads Teams' own transcript(s) instead (WebVTT, as "Speaker:
      what they said" lines).
    - The text goes, with the meeting's subject, date, client, planned agenda and the names

@@ -12,6 +12,7 @@ Without the app, Copilot answers as before. docs/tbo-copilot.md, "Looking things
 
 import importlib
 import json
+import re
 
 import frappe
 from frappe import _
@@ -32,6 +33,22 @@ MAX_RESULT = 8000
 MAX_WORK = 60000
 MAX_VALUES = 20
 MAX_VALUE = 600
+MAX_LONG_VALUE = 6000  # a description or a note, whole on the card
+LONG_FIELDS = (
+    "Small Text",
+    "Text",
+    "Long Text",
+    "Text Editor",
+    "Markdown Editor",
+    "HTML Editor",
+)
+# an earlier message, whole: "yes, and due Friday" must not lose the text it is about
+MAX_EARLIER = 5000
+MAX_EARLIER_ALL = 12000  # all of them, the newest kept
+# real markup, not a placeholder such as <server name>
+HTML_TAG = re.compile(
+    r"</(p|div|ul|ol|li|b|strong|i|em|h[1-6]|table|a|span|pre|code)>|<br\s*/?>", re.I
+)
 
 PROMPT = """You are TBO Copilot, an assistant for TBO's own staff inside their support system. You answer one
 message from a member of staff by looking at the system's real records with the tools below.
@@ -60,7 +77,10 @@ CHANGE = """
 {"change": {"tool": "create_document" or "update_document", "arguments": {...}}}   only when they asked you to
   make or change a record: they see every value and decide. create_document takes doctype and values;
   update_document takes doctype, name and values (only the fields that change). Read the record, or
-  describe_doctype, first."""
+  describe_doctype, first. Long text they gave goes in whole, in their words, never shortened.
+  To give a new Task to someone, add "assign_to": "<their email>" beside values (find them with find_users);
+  it needs values.project and a due date (exp_end_date): when they named no project or date, ask for them.
+  "_assign" is not a field."""
 
 
 # --- the app with the tools ------------------------------------------------------------------------
@@ -161,9 +181,11 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
     work = [
         f"Today is {getdate()} ({getdate().strftime('%A')}). The person: {get_fullname(user)} ({user}).",
         f"What you know about them:\n{_data(memory, 6000)}" if memory else "",
-        f"Earlier in this chat:\n{_data(earlier, 4000)}" if earlier else "",
+        f"Earlier in this chat:\n{_data(earlier[-MAX_EARLIER_ALL:], MAX_EARLIER_ALL + 100)}"
+        if earlier
+        else "",
         f"The ticket open on their page: {ticket}" if ticket else "",
-        f"Their message:\n<<<\n{_data(text, 4000)}\n>>>",
+        f"Their message:\n<<<\n{_data(text, MAX_LONG_VALUE)}\n>>>",
     ]
     work = ["\n\n".join(part for part in work if part)]
     cost, seen = 0.0, set()
@@ -318,13 +340,32 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
     if len(values) > MAX_VALUES:
         return None, f"at most {MAX_VALUES} fields at a time."
     lines = []
+    assign_to = str(arguments.get("assign_to") or "").strip()
+    if assign_to:
+        if old or doctype != "Task":
+            return None, "assign_to is only for a new Task."
+        problem = _task_problem(values, assign_to)
+        if problem:
+            return None, problem
+        clean["assign_to"] = assign_to
+        lines.append(
+            _("Assign to: {0} ({1})").format(get_fullname(assign_to), assign_to)
+        )
     for field, value in values.items():
         shown = _shown(value)
-        if len(shown) > MAX_VALUE:
-            return None, f"{field} is too long to show on the card."
         df = meta.get_field(field)
+        if field == "_assign":
+            return None, "_assign is not a field; for a new Task use assign_to."
         if not df:
             return None, f"{doctype} has no field {field}."
+        longest = MAX_LONG_VALUE if df.fieldtype in LONG_FIELDS else MAX_VALUE
+        if len(shown) > longest:
+            return (
+                None,
+                f"{field} is too long to show on the card (at most {longest} characters).",
+            )
+        if df.fieldtype == "Text Editor" and isinstance(value, str):
+            clean["values"] = {**clean["values"], field: _as_html(value)}
         label = _(df.label or field)
         before = ""
         if old and df.fieldtype != "Password" and not df.permlevel:
@@ -340,13 +381,40 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
         )
     if old:
         # refused at Yes when someone changed the record in between
-        clean["values"] = {**values, "modified": str(old.modified)}
+        clean["values"] = {**clean["values"], "modified": str(old.modified)}
     return (
         propose(
             chat, title, lines, {"type": "record", "tool": tool, "arguments": clean}
         ),
         "",
     )
+
+
+def _task_problem(values: dict, assign_to: str) -> str:
+    """Why this new task can't be given to them, by the rules of the project's own Add task."""
+    from helpdesk.tasky.api import check_new_task
+
+    project = values.get("project")
+    if not project or not frappe.db.exists("Project", project):
+        return "a task given to someone needs its project (the record's name, like PROJ-0001)."
+    try:
+        check_new_task(
+            project,
+            assign_to,
+            values.get("exp_end_date"),
+            values.get("custom_estimated_hours"),
+        )
+    except (frappe.PermissionError, frappe.ValidationError) as e:
+        frappe.clear_last_message()
+        return str(e)
+    return ""
+
+
+def _as_html(text: str) -> str:
+    """Plain text for a rich text field, with its lines kept; HTML stays as it is."""
+    from helpdesk.api.ticket_ai import text_to_html
+
+    return text if HTML_TAG.search(text) else text_to_html(text)
 
 
 def _shown(value) -> str:
@@ -362,14 +430,30 @@ def apply(user: str, action: dict) -> dict:
     if not ready(user) or not may_change() or action.get("tool") not in CHANGES:
         frappe.throw(_("Copilot can't change records here now."))
     part = _part("tools")
+    arguments = dict(action["arguments"])
+    assign_to = arguments.pop("assign_to", None)
+    if assign_to:
+        # checked again, before anything is made
+        problem = _task_problem(arguments["values"], assign_to)
+        if problem:
+            frappe.throw(problem)
     try:
-        made = part.call_tool(action["tool"], action["arguments"])
+        made = part.call_tool(action["tool"], arguments)
     except part.ToolError as e:
         frappe.throw(str(e))
-    doctype = action["arguments"]["doctype"]
+    doctype = arguments["doctype"]
     if action["tool"] == "update_document":
         # the card itself says it is done
         return {"text": _("Done."), "replies": []}
     name = (made or {}).get("name")
     text = _("{0} {1} is made.").format(kind(doctype), name)
+    if assign_to:
+        from helpdesk.tasky.api import _estimate_if_undated, give_new_task
+
+        task = frappe.get_doc(doctype, name)
+        give_new_task(task, assign_to)
+        _estimate_if_undated(task)
+        text = _("{0} {1} is made and given to {2}.").format(
+            kind(doctype), name, get_fullname(assign_to)
+        )
     return {"text": text, "replies": [_answer_card(text, [[doctype, name]])]}

@@ -634,6 +634,21 @@ class TestAzureDraft(AzureCase):
         self.assertEqual(transcript.count("Speaker 1"), 2)
         self.assertIn("[10:01] Speaker 1", transcript)
 
+    def test_a_failing_second_recording_doesnt_pay_for_the_first_again(self):
+        name = self.held()
+        later = {**RECORDING, "id": "rec-2"}
+        busy = meeting_speech.SpeechError("Busy.", retryable=True, status=429)
+
+        first = self.run_azure(
+            found=(RECORDING, later), speech_error=[PHRASES[:1], busy]
+        )
+        self.assertEqual(first.heard.call_count, 2)
+        self.assertFalse(self.meeting(name).ai_minutes_status)
+
+        second = self.run_azure(found=(RECORDING, later))
+        self.assertEqual(second.heard.call_count, 1)
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
+
     def test_a_lost_job_is_queued_again(self):
         name = self.held()
         frappe.db.set_value("HD Meeting", name, "ai_minutes_status", "Transcribing")
