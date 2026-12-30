@@ -12,6 +12,12 @@
         <Button
           size="sm"
           variant="ghost"
+          :label="__('Full calendar')"
+          :route="{ name: 'HrLeaveCalendar' }"
+        />
+        <Button
+          size="sm"
+          variant="ghost"
           :aria-label="__('Previous month')"
           :disabled="at <= 0"
           @click="at--"

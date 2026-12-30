@@ -123,6 +123,8 @@ class TestHrDashboard(FrappeTestCase):
             hr_dashboard.refresh,
             hr_leave.get_employee_leave,
             hr_leave.get_leave_report,
+            hr_leave.get_leave_calendar,
+            hr_leave.get_leave_balances,
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, call)
@@ -430,6 +432,126 @@ class TestHrDashboard(FrappeTestCase):
         board = self.leave_board()
         self.assertTrue(board["balances"]["types"])
         self.assertTrue(all(t["allocated"] is None for t in board["balances"]["types"]))
+
+    # --- the Leave calendar (helpdesk.api.hr_leave.get_leave_calendar) --------------
+
+    def leave_calendar(self, month=None):
+        return run_as_user(HR, lambda: hr_leave.get_leave_calendar(month))
+
+    def test_the_leave_calendar_has_approved_and_waiting_leave_of_the_month(self):
+        def application(name, first, last, status="Approved", docstatus=1):
+            return {
+                "name": name,
+                "employee": "HR-EMP-TEST",
+                "employee_name": "Wafa Worker",
+                "department": "Delivery",
+                "leave_type": "Casual Leave",
+                "from_date": first,
+                "to_date": last,
+                "total_leave_days": 2,
+                "half_day": 0,
+                "status": status,
+                "docstatus": docstatus,
+                "posting_date": "2027-01-05",
+                "leave_approver": "boss@example.com",
+                "description": "Fever",
+            }
+
+        self.crm.hr_rows["Leave Application"] = [
+            application("ACROSS", "2027-01-29", "2027-02-02"),
+            application("WAITING", "2027-02-10", "2027-02-11", "Open", 0),
+            application("DRAFT", "2027-02-10", "2027-02-11", "Approved", 0),
+            application("REJECTED", "2027-02-10", "2027-02-11", "Rejected", 1),
+            application("CANCELLED", "2027-02-10", "2027-02-11", "Approved", 2),
+            application("LATER", "2027-03-01", "2027-03-02"),
+        ]
+        board = self.leave_calendar("2027-02")
+        self.assertEqual(
+            [(r["name"], r["waiting"]) for r in board["leaves"]],
+            [("ACROSS", False), ("WAITING", True)],
+        )
+        leave = board["leaves"][0]
+        self.assertEqual((leave["days"], leave["applied_on"]), (2, "2027-01-05"))
+        self.assertEqual(leave["approver"], "boss@example.com")
+        self.assertTrue(is_working_day(leave["returns_on"]))
+        self.assertTrue(board["erp"]["available"])
+        self.assertEqual(len(board["days"]), 28)
+        self.assertEqual(board["days"][6]["off"], "weekly")  # Sunday 7 February
+        # reasons stay on the ERP site
+        self.assertNotIn("Fever", frappe.as_json(board))
+
+    def test_a_calendar_leave_says_when_they_return_and_who_else_is_on_leave(self):
+        def leave(name, employee, first, last, waiting=False, half_day_on=None):
+            return {
+                "name": name,
+                "employee": employee,
+                "employee_name": employee,
+                "department": "Sales",
+                "from_date": getdate(first),
+                "to_date": getdate(last),
+                "waiting": waiting,
+                "half_day_on": getdate(half_day_on) if half_day_on else None,
+            }
+
+        # Monday 1 to Friday 5 February 2027; Sunday 7 is off
+        leaves = [
+            leave("A1", "Asha", "2027-02-01", "2027-02-02"),
+            leave("A2", "Asha", "2027-02-03", "2027-02-04"),
+            leave("A3", "Asha", "2027-02-05", "2027-02-05", waiting=True),
+            leave("B1", "Bilal", "2027-02-02", "2027-02-02", True),
+            leave("B2", "Bilal", "2027-02-01", "2027-02-01"),
+            leave("C1", "Chitra", "2027-02-02", "2027-02-02", False, "2027-02-02"),
+            leave("D1", "Dev", "2027-02-07", "2027-02-07"),
+        ]
+        shown = {r["name"]: hr_leave.calendar_leave(r, leaves) for r in leaves}
+        # straight into another approved leave; one only asked for doesn't count
+        self.assertEqual(shown["A1"]["returns_on"], "2027-02-05")
+        # a half day alone: they work the rest of it
+        self.assertIsNone(shown["C1"]["returns_on"])
+        self.assertEqual(
+            shown["A1"]["others"],
+            [
+                {"name": "Bilal", "waiting": False},
+                {"name": "Chitra", "waiting": False},
+            ],
+        )
+        self.assertEqual(
+            [name for name, r in shown.items() if r["on_days_off"]], ["D1"]
+        )
+
+    def test_the_leave_calendar_without_the_erp_shows_the_mirror(self):
+        self.crm.hr_error = CRMError("The ERP site is down")
+        make_hd_leave(WORKER, self.today, self.today)
+        make_hd_leave("Guest", self.today, self.today)
+        board = self.leave_calendar()
+        self.assertEqual(board["month"], str(self.today)[:7])
+        self.assertFalse(board["erp"]["available"])
+        self.assertTrue(board["erp"]["reason"])
+        names = [r["employee_name"] for r in board["leaves"]]
+        self.assertIn("Wafa Worker", names)
+        self.assertNotIn("Guest", names)
+
+    def test_the_leave_calendar_refuses_a_month_that_is_not_one(self):
+        for month in ("2027-13", "soon"):
+            with self.assertRaises(frappe.ValidationError):
+                self.leave_calendar(month)
+
+    def test_leave_balances_for_the_calendar(self):
+        data = self.erp()
+        data["leave_balances"] = {"HR-EMP-TEST": {"Casual Leave": 7}}
+        read = lambda: run_as_user(HR, hr_leave.get_leave_balances)  # noqa: E731
+        self.assertEqual(
+            read(),
+            {"HR-EMP-TEST": {"Casual Leave": {"left": 7, "allocated": None}}},
+        )
+        self.crm.hr_rows["Leave Allocation"] = [
+            {
+                "employee": "HR-EMP-TEST",
+                "leave_type": "Casual Leave",
+                "total_leaves_allocated": 12,
+            }
+        ]
+        self.assertEqual(read()["HR-EMP-TEST"]["Casual Leave"]["allocated"], 12)
 
     def test_a_month_names_who_took_leave_with_only_its_own_days(self):
         def leave(key, first, last, days):

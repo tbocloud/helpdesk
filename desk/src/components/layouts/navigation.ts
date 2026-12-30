@@ -199,7 +199,7 @@ function recruitmentStep(): NavItem {
   return { ...item, also: ["HrLetterTemplate"], children };
 }
 
-/** Leave: its dashboard, its record types' lists, and every employee's balances (HrLeave)
+/** Leave: its dashboard, the calendar (HrLeaveCalendar) first, its record types' lists, and every employee's balances (HrLeave)
  * and the monthly leave report (HrLeaveReport) after the allocations. */
 function leaveStep(): NavItem {
   const item = hrStep("leave", __("Leave"), LucidePlane);
@@ -215,6 +215,11 @@ function leaveStep(): NavItem {
       to: { name: "HrLeaveReport" },
     }
   );
+  children.unshift({
+    id: "HrLeaveCalendar",
+    label: __("Leave calendar"),
+    to: { name: "HrLeaveCalendar" },
+  });
   return { ...item, children };
 }
 

@@ -22,10 +22,13 @@ from frappe.utils import (
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import month_label, month_start, offered_months
 from helpdesk.api.hr_dashboard import (
+    ERP_ERRORS,
     HR_PAGES,
     UPCOMING_DAYS,
     HrSite,
+    erp_error,
     leave_today,
+    next_working_day,
     ranked,
     upcoming_leave,
 )
@@ -43,6 +46,9 @@ from helpdesk.api.performance import visible_employees
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.work_calendar import day_off_reason
 from helpdesk.work_hours import is_working_day
+
+# how far past a month the Leave calendar reads, for what its leave runs into
+CALENDAR_MARGIN = 92
 
 
 @frappe.whitelist()
@@ -524,3 +530,245 @@ def balance_summary(balances: dict, allocated: dict | None) -> dict:
         "types": sorted(rows, key=lambda r: (-r["people"], r["leave_type"])),
         "total": round(sum(totals) / len(totals), 1) if totals else None,
     }
+
+
+# --- the Leave calendar (/hr/leave-calendar) ------------------------------------------
+
+
+@frappe.whitelist()
+def get_leave_calendar(month: str | None = None) -> dict:
+    """One month's leave, past or ahead, approved and waiting for approval
+    (docs/hr-dashboard.md, "Leave calendar"), with the month's days off. No reasons.
+    Without the ERP site, the approved leave the hub mirrors, with a notice."""
+    require_access(*HR_PAGES)
+    first = calendar_month(month)
+    last = getdate(get_last_day(first))
+    # wider than the month: the day someone returns and who else is on leave look past it
+    around = (add_days(first, -CALENDAR_MARGIN), add_days(last, CALENDAR_MARGIN))
+    problem = None
+    try:
+        leaves = leave_applications(*around)
+        if leaves is None:
+            problem = _(
+                "HRMS isn't installed on the ERP site, so it has no leave applications."
+            )
+    except ERP_ERRORS as e:
+        leaves, problem = None, erp_error(e)
+    if leaves is None:
+        leaves = mirrored_leaves(*around)
+    return {
+        "month": str(first)[:7],
+        "today": nowdate(),
+        "erp": {"available": problem is None, "reason": problem},
+        "days": [
+            {k: day[k] for k in ("date", "off", "holiday")}
+            for day in calendar_days([], [], first, last)
+        ],
+        "leaves": [
+            calendar_leave(leave, leaves)
+            for leave in sorted(
+                leaves, key=lambda r: (r["from_date"], r["employee_name"].lower())
+            )
+            if leave["from_date"] <= last and leave["to_date"] >= first
+        ],
+    }
+
+
+@frappe.whitelist()
+def get_leave_balances() -> dict:
+    """Today's balances for the calendar's details, apart from the month so it needn't
+    wait for them: {employee: {leave type: {left, allocated}}}, allocated None when the
+    ERP site can't say."""
+    require_access(*HR_PAGES)
+    today = getdate(nowdate())
+    balances = usable(erp_data(today, today, [])).get("leave_balances") or {}
+    allocated = allocations(today) if balances else None
+    return {
+        employee: {
+            leave_type: {
+                "left": tidy(flt(left)),
+                "allocated": tidy(flt(allocated.get(employee, {}).get(leave_type)))
+                if allocated is not None
+                else None,
+            }
+            for leave_type, left in types.items()
+        }
+        for employee, types in balances.items()
+    }
+
+
+def calendar_month(month: str | None) -> date:
+    """The first day of `month` ("2026-12"), this month's without one. Unlike a report's
+    month it may be ahead: leave is planned."""
+    if not month:
+        return getdate(nowdate()).replace(day=1)
+    try:
+        return date.fromisoformat(f"{month}-01")
+    except ValueError:
+        frappe.throw(_("Pick a month like 2026-12."))
+
+
+def leave_applications(first, last) -> list[dict] | None:
+    """The Leave Applications touching first..last that are approved or waiting for
+    approval, as the signed-in person may read them; None without HRMS."""
+    rows = HrSite().rows(
+        "Leave Application",
+        [
+            "name",
+            "employee",
+            "employee_name",
+            "department",
+            "leave_type",
+            "from_date",
+            "to_date",
+            "total_leave_days",
+            "half_day",
+            "half_day_date",
+            "status",
+            "docstatus",
+            "posting_date",
+            "leave_approver",
+            "leave_approver_name",
+        ],
+        [
+            ["from_date", "<=", str(last)],
+            ["to_date", ">=", str(first)],
+            ["status", "in", ["Open", "Approved"]],
+            ["docstatus", "<", 2],
+        ],
+    )
+    if rows is None:
+        return None
+    return [
+        {
+            **leave_basics(r),
+            "days": tidy(flt(r["total_leave_days"])),
+            "waiting": r["status"] == "Open",
+            "applied_on": str(r["posting_date"]) if r["posting_date"] else None,
+            "approver": r["leave_approver_name"] or r["leave_approver"],
+        }
+        for r in rows
+        # HrSite leaves a filter to us when the site ignored it. An approved leave counts
+        # once submitted, as everywhere else
+        if (r["status"], cint(r["docstatus"])) in (("Open", 0), ("Approved", 1))
+        and getdate(r["from_date"]) <= last
+        and getdate(r["to_date"]) >= first
+    ]
+
+
+def mirrored_leaves(first, last) -> list[dict]:
+    """The approved leave of first..last in HD Leave, of the listed people."""
+    staff = staff_rows(visible_employees(features=HR_PAGES), None)
+    rows = frappe.get_all(
+        "HD Leave",
+        filters={"from_date": ("<=", last), "to_date": (">=", first)},
+        fields=[
+            "leave_application as name",
+            "user",
+            "leave_type",
+            "from_date",
+            "to_date",
+            "half_day",
+            "half_day_date",
+        ],
+    )
+    return [
+        {
+            **leave_basics(
+                {
+                    **r,
+                    "employee": staff[r.user]["employee"] or r.user,
+                    "employee_name": staff[r.user]["name"],
+                    "department": staff[r.user]["team"],
+                }
+            ),
+            "days": tidy(mirror_days(r, getdate(r.from_date), getdate(r.to_date))),
+            "waiting": False,
+            "applied_on": None,
+            "approver": None,
+        }
+        for r in rows
+        if r.user in staff
+    ]
+
+
+def leave_basics(row: dict) -> dict:
+    """What a Leave Application and its mirror share, with dates as dates and the one day
+    that is a half (`half_day_on`)."""
+    first, last = getdate(row["from_date"]), getdate(row["to_date"])
+    half_day_on = None
+    if cint(row["half_day"]):
+        half_day_on = row["half_day_date"] or (first if first == last else None)
+    return {
+        "name": row["name"],
+        "employee": row["employee"],
+        "employee_name": row["employee_name"] or row["employee"],
+        "department": row["department"],
+        "leave_type": row["leave_type"],
+        "from_date": first,
+        "to_date": last,
+        "half_day_on": getdate(half_day_on) if half_day_on else None,
+    }
+
+
+def calendar_leave(leave: dict, leaves: list[dict]) -> dict:
+    """A leave as the page shows it, given all the leave around it."""
+    first, last = leave["from_date"], leave["to_date"]
+    half_day_on = leave["half_day_on"]
+    return {
+        **leave,
+        "from_date": str(first),
+        "to_date": str(last),
+        "half_day_on": str(half_day_on) if half_day_on else None,
+        "returns_on": returns_on(leave, leaves),
+        # the hub's calendar has no working day in it (another holiday list applies): it
+        # still shows, on those days off
+        "on_days_off": not any(
+            is_working_day(add_days(first, i))
+            for i in range(date_diff(last, first) + 1)
+        ),
+        "others": others_on_leave(leave, leaves),
+    }
+
+
+def returns_on(leave: dict, leaves: list[dict]) -> str | None:
+    """The first working day after the leave that no other approved leave of theirs
+    covers; None for a half day alone, as they work the rest of it."""
+    if leave["half_day_on"] and leave["from_date"] == leave["to_date"]:
+        return None
+    day = next_working_day(leave["to_date"])
+    following = sorted(
+        (
+            other
+            for other in leaves
+            if other["employee"] == leave["employee"]
+            and other["name"] != leave["name"]
+            and not other["waiting"]
+            and other["half_day_on"] != other["from_date"]
+        ),
+        key=lambda other: other["from_date"],
+    )
+    for other in following:
+        if other["from_date"] <= day <= other["to_date"]:
+            day = next_working_day(other["to_date"])
+    return str(day)
+
+
+def others_on_leave(leave: dict, leaves: list[dict]) -> list[dict]:
+    """The rest of the department on leave on any of the same dates, each once: approved
+    when any of their leave is."""
+    others = {}
+    for other in leaves:
+        if (
+            other["employee"] != leave["employee"]
+            and leave["department"]
+            and other["department"] == leave["department"]
+            and other["from_date"] <= leave["to_date"]
+            and other["to_date"] >= leave["from_date"]
+        ):
+            waiting = others.get(other["employee"], other)["waiting"]
+            others[other["employee"]] = {
+                "name": other["employee_name"],
+                "waiting": waiting and other["waiting"],
+            }
+    return sorted(others.values(), key=lambda other: other["name"].lower())
