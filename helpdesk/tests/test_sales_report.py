@@ -295,6 +295,35 @@ class TestSalesReport(FrappeTestCase):
         texts = [n["text"] for n in report["observations"]]
         self.assertTrue(any("Omar Other" in t for t in texts))
 
+    def test_the_head_report_narrows_to_a_picked_salesperson(self):
+        frappe.set_user(HEAD)
+        with patch.object(api, "targets_for", return_value={}) as targets_for:
+            report = api.get_head_report(employee=SALES, fresh=1)
+            self.assertEqual(
+                (report["employee"], report["employee_name"], report["errors"]),
+                (SALES, "Sia Sales", {}),
+            )
+            self.assertEqual({p["user"] for p in report["people"]}, {SALES, OTHER})
+            for name in ("get_overview", "list_leads"):
+                self.assertEqual({p.get("owner") for p in self.calls_of(name)}, {SALES})
+            self.assertIn(
+                SALES, {p.get("owner") for p in self.calls_of("get_proposal_money")}
+            )
+            self.assertEqual(targets_for.call_args.args[1], [SALES])
+            self.assertEqual([r["user"] for r in report["team"]], [SALES])
+            self.assertIsNone(report["overdue_owners"])
+            # nobody to rank one person against
+            texts = " ".join(n["text"] for n in report["observations"])
+            self.assertNotIn("Top seller", texts)
+            deck = api.deck(report, "Sales Head report")
+            self.assertEqual(deck["who"], "Sia Sales")
+            self.assertNotIn("Top seller", frappe.as_json(deck))
+            # the team's report is kept apart from theirs
+            with patch.object(api, "team_targets", return_value=[]):
+                whole = api.get_head_report()
+        self.assertIsNone(whole["employee"])
+        self.assertEqual([r["user"] for r in whole["team"]], [SALES, OTHER])
+
     def test_the_money_cards_carry_the_rows_behind_them(self):
         frappe.set_user(HEAD)
         with patch.object(api, "team_targets", return_value=[]):
@@ -462,7 +491,8 @@ class TestSalesReport(FrappeTestCase):
             for report in (
                 api.build_employee(first, SALES, 1),
                 api.build_employee(first, None, 1),
-                api.build_head(first, 1),
+                api.build_head(first, None, 1),
+                api.build_head(first, SALES, 1),
             ):
                 deck = api.deck(report, "Sales report")
                 # a stage's bar is coloured by what it says about the lead, not by the
@@ -549,7 +579,7 @@ class TestSalesReport(FrappeTestCase):
             ],
         }
         with patch.object(api, "team_targets", return_value=[person]):
-            deck = api.deck(api.build_head(get_first_day(nowdate()), 1), "Sales")
+            deck = api.deck(api.build_head(get_first_day(nowdate()), None, 1), "Sales")
         first, rest = deck["targets"]["pages"]
         # more targets than fit one slide go on in a second, which says so
         self.assertEqual(len(first["rows"]), api.TARGET_ROWS)

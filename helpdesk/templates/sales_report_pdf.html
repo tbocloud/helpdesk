@@ -790,7 +790,7 @@
         <table class="fixed"><tr>
           <td style="width: 104px">{{ ibox("medal", "good", 86, 40) }}</td>
           <td style="vertical-align: middle">
-            <span class="chip good-soft">{{ _("Top seller")|e }}</span>
+            <span class="chip good-soft">{{ sv.seller_title|e }}</span>
             <div class="clip" style="font-size: 24px; font-weight: 800; margin-top: 6px">{{ sv.seller.name|e }}</div>
             <div class="muted" style="font-size: 14px; line-height: 20px; max-height: 40px; overflow: hidden; margin-top: 2px">{{ sv.seller.note|e }}</div>
           </td>
@@ -798,7 +798,7 @@
         <div class="fig good-fig" style="font-size: 40px; margin-top: 12px">{{ sv.seller.value|e }}</div>
         <div class="muted" style="font-size: 13px; margin-top: 4px">{{ _("invoiced this month")|e }}</div>
         {% else %}
-        <div class="caps">{{ _("Top seller")|e }}</div>
+        <div class="caps">{{ sv.seller_title|e }}</div>
         <div class="empty">{{ _("Nothing was invoiced this month.")|e }}</div>
         {% endif %}
       </div>
@@ -873,7 +873,7 @@
 <!-- targets against what was reached -->
 {% set tg = deck.targets %}
 {% for page in (tg.pages or [None]) %}
-{% call slide(_("Sales targets, head to head") if deck.head else _("Sales targets"), tg.lede) %}
+{% call slide(_("Sales targets, head to head") if deck.head and deck.everyone else _("Sales targets"), tg.lede) %}
 {% if page %}
 {% set pair = page.people|length == 2 %}
 <div class="box" style="height: 494px; padding: 22px 26px">

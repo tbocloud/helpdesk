@@ -6,10 +6,14 @@
       </h2>
       <p class="text-p-sm text-ink-gray-6">
         {{
-          note ??
-          __(
-            "Each person's targets for the month against what they reached. Red is behind the month's pace."
-          )
+          personName
+            ? __(
+                "Targets set for {0} this month, against what they reached. Red is behind the month's pace.",
+                personName
+              )
+            : __(
+                "Each person's targets for the month against what they reached. Red is behind the month's pace."
+              )
         }}
       </p>
     </div>
@@ -23,7 +27,11 @@
       v-else-if="!people?.length"
       class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-14 text-center text-p-sm text-ink-gray-6"
     >
-      {{ empty ?? __("Nobody has targets for this month.") }}
+      {{
+        personName
+          ? __("No targets were set for {0} this month.", personName)
+          : __("Nobody has targets for this month.")
+      }}
     </p>
     <div v-else class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       <div
@@ -88,9 +96,8 @@ const props = defineProps<{
   people: PersonTargets[] | null;
   currency: string;
   error?: string;
-  /** the line under the heading, and the words when nobody has targets */
-  note?: string;
-  empty?: string;
+  /** the one salesperson the report is about, by name */
+  personName?: string;
 }>();
 const headingId = useId();
 

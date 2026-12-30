@@ -152,16 +152,19 @@ def get_employee_report(
 
 @frappe.whitelist()
 def get_head_report(
-    month: str | None = None, fresh: int | str = 0, brief: int | str = 0
+    month: str | None = None,
+    employee: str | None = None,
+    fresh: int | str = 0,
+    brief: int | str = 0,
 ) -> dict:
-    """The sales team's month for a Sales Head or Sales Manager. `brief`: see
-    `kept_report`."""
+    """The sales team's month for a Sales Head or Sales Manager, or only `employee`'s part
+    of it. `brief`: see `kept_report`."""
     require_leads()
     require_head()
-    first = month_start(month)
+    first, person = month_start(month), report_person(employee or EVERYONE)
     return kept_report(
-        {"kind": "head", "month": str(first)},
-        lambda brief: build_head(first, fresh, brief),
+        {"kind": "head", "month": str(first), "employee": person},
+        lambda brief: build_head(first, person, fresh, brief),
         fresh,
         cint(brief),
     )
@@ -179,9 +182,13 @@ def export_employee_pdf(month: str, employee: str | None = None):
 
 
 @frappe.whitelist()
-def export_head_pdf(month: str):
-    report = get_head_report(month)
-    send_pdf(report, _("Sales Head report"), f"sales-head-report-{report['month']}")
+def export_head_pdf(month: str, employee: str | None = None):
+    report = get_head_report(month, employee)
+    title, filename = _("Sales Head report"), "sales-head-report"
+    if report["employee"]:
+        title = _("Sales Head report: {0}").format(report["employee_name"])
+        filename += f"-{report['employee']}"
+    send_pdf(report, title, f"{filename}-{report['month']}")
 
 
 # ---------------------------------------------------------------------- the reports --
@@ -244,6 +251,20 @@ def stages_read_on(bounds: dict, overview: dict) -> str | None:
     return str(said)[:10] if bounds["stages_asked"] and said else None
 
 
+def person_fields(overview: dict, employee: str | None) -> dict:
+    """Whose report it is (None: everyone's), and whom its reader may pick instead: the
+    active company's sales team, for a manager."""
+    people = []
+    if can_see_head_report():
+        people, _empty = only_sales_team(overview.get("people") or [], keep=(employee,))
+        people = company_people(people, keep=(employee,))
+    return {
+        "employee": employee,
+        "employee_name": get_fullname(employee) if employee else _("Everyone"),
+        "people": people,
+    }
+
+
 def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
     """One salesperson's report, or everyone's when `employee` is None."""
     bounds = month_bounds(first)
@@ -254,9 +275,7 @@ def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
         "brief": bool(brief),
         "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
-        "employee": employee,
-        "employee_name": get_fullname(employee) if employee else _("Everyone"),
-        "people": [],
+        **person_fields(overview, employee),
         "currency": overview.get("currency"),
         "summary": summary(overview),
         "pipeline": stage_rows(overview.get("pipeline") or []),
@@ -265,9 +284,6 @@ def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
         "targets": None,
         "tracker": None,
     }
-    if can_see_head_report():
-        people, _empty = only_sales_team(overview.get("people") or [], keep=(employee,))
-        report["people"] = company_people(people, keep=(employee,))
     parts = [
         ("previous", lambda: previous_totals(bounds, employee, fresh)),
         (
@@ -276,16 +292,7 @@ def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
                 ("custom", bounds["first"], bounds["to_date"]), fresh, employee
             ),
         ),
-        (
-            "targets",
-            lambda: people_targets(
-                first,
-                [{"user": employee, "full_name": report["employee_name"]}],
-                fresh,
-            )
-            if employee
-            else team_targets(first, fresh),
-        ),
+        ("targets", lambda: report_targets(first, report, fresh)),
         ("tracker", lambda: tracker(bounds, employee)),
     ]
     report["errors"] = read_parts(report, parts[:BRIEF_PARTS] if brief else parts)
@@ -293,16 +300,22 @@ def build_employee(first, employee: str | None, fresh, brief=False) -> dict:
     return report
 
 
-def build_head(first, fresh, brief=False) -> dict:
+def build_head(first, employee: str | None, fresh, brief=False) -> dict:
+    """The team's report, or only `employee`'s part of it."""
     bounds = month_bounds(first)
-    overview = read_overview(bounds, None, fresh)
-    by_owner, _empty = only_sales_team(overview.get("by_owner") or [])
+    overview = read_overview(bounds, employee, fresh)
+    by_owner = overview.get("by_owner") or []
+    if employee:
+        by_owner = [row for row in by_owner if row["user"] == employee]
+    else:
+        by_owner, _empty = only_sales_team(by_owner)
     report = {
         **bounds,
         "kind": "head",
         "brief": bool(brief),
         "stages_on": stages_read_on(bounds, overview),
         "months": offered_months(),
+        **person_fields(overview, employee),
         "currency": overview.get("currency"),
         "summary": summary(overview),
         "pipeline": stage_rows(overview.get("pipeline") or []),
@@ -315,8 +328,8 @@ def build_head(first, fresh, brief=False) -> dict:
     }
     when = ("custom", bounds["first"], bounds["to_date"])
     parts = [
-        ("previous", lambda: previous_totals(bounds, None, fresh)),
-        ("money", lambda: sales_money(when, fresh)),
+        ("previous", lambda: previous_totals(bounds, employee, fresh)),
+        ("money", lambda: sales_money(when, fresh, employee)),
         (
             "revenue",
             lambda: invoiced_by_person(
@@ -325,10 +338,11 @@ def build_head(first, fresh, brief=False) -> dict:
         ),
         (
             "overdue_owners",
-            lambda: overdue_by_owner(overview, bounds, fresh),
+            # one person's are the number card's
+            lambda: None if employee else overdue_by_owner(overview, bounds, fresh),
         ),
-        ("targets", lambda: team_targets(first, fresh)),
-        ("tracker", lambda: tracker(bounds, None)),
+        ("targets", lambda: report_targets(first, report, fresh)),
+        ("tracker", lambda: tracker(bounds, employee)),
     ]
     report["errors"] = read_parts(report, parts[:BRIEF_PARTS] if brief else parts)
     report["team"] = team_rows(by_owner, report["revenue"], report["targets"])
@@ -574,6 +588,14 @@ def sales_money(when: tuple, fresh, owner: str | None = None) -> dict | None:
     }
 
 
+def report_targets(first, report: dict, fresh) -> list[dict]:
+    """The targets of the report's one salesperson, or the whole team's."""
+    if for_everyone(report):
+        return team_targets(first, fresh)
+    person = {"user": report["employee"], "full_name": report["employee_name"]}
+    return people_targets(first, [person], fresh)
+
+
 def team_targets(first, fresh) -> list[dict]:
     """Everyone the signed-in person gives targets to, with their targets this month."""
     return people_targets(first, target_people(), fresh)
@@ -815,7 +837,8 @@ def employee_observations(report: dict, overview: dict) -> list[dict]:
 
 def head_observations(report: dict, overview: dict) -> list[dict]:
     notes = [won_observation(report)]
-    team = report["team"]
+    # one person isn't ranked, and `meeting_observation` says it when they met nobody
+    team = report["team"] if for_everyone(report) else []
     sellers = [row for row in team if row["invoiced"]]
     if sellers:
         notes.append(
@@ -894,7 +917,7 @@ def send_pdf(report: dict, title: str, filename: str):
 
 
 def for_everyone(report: dict) -> bool:
-    """The Sales Head report, or the Sales report with everyone picked."""
+    """Either report with nobody picked: the whole team's."""
     return not report.get("employee")
 
 
@@ -905,6 +928,7 @@ def deck(report: dict, title: str) -> dict:
     head = report["kind"] == "head"
     result = {
         "head": head,
+        "everyone": for_everyone(report),
         "eyebrow": f"{title} · {month}",
         "who": _("Sales team") if for_everyone(report) else report["employee_name"],
         "errors": report["errors"],
@@ -1272,6 +1296,9 @@ def sales_slide(report: dict) -> dict:
         }
         if seller
         else None,
+        "seller_title": _("Top seller")
+        if for_everyone(report)
+        else _("Invoiced on their leads"),
         "activity": [
             {
                 "name": r["full_name"],
@@ -1288,7 +1315,8 @@ def sales_slide(report: dict) -> dict:
 
 def team_cards(report: dict) -> list[dict]:
     """A card per salesperson, most invoiced first, each with what stands out about their
-    month: top seller, most meetings, behind on a target or no meeting."""
+    month: top seller, most meetings (among the team, not for one person picked), behind
+    on a target or no meeting."""
     team = report["team"]
     currency = report["currency"]
     behind = {
@@ -1296,8 +1324,9 @@ def team_cards(report: dict) -> list[dict]:
         for person in report["targets"] or []
         if any(c["behind"] for c in person["criteria"])
     }
-    seller = next((row["user"] for row in team if row["invoiced"]), None)
-    busiest = max(team, key=lambda r: r["meetings"], default=None)
+    ranked = team if for_everyone(report) else []
+    seller = next((row["user"] for row in ranked if row["invoiced"]), None)
+    busiest = max(ranked, key=lambda r: r["meetings"], default=None)
     busiest = busiest["user"] if busiest and busiest["meetings"] else None
     cards = []
     for row in team:

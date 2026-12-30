@@ -96,22 +96,7 @@
             :people="data.targets"
             :currency="data.currency"
             :error="data.errors.targets"
-            :note="
-              data.employee
-                ? __(
-                    'Targets set for {0} this month, against what they reached. Red is behind the month\'s pace.',
-                    data.employee_name
-                  )
-                : undefined
-            "
-            :empty="
-              data.employee
-                ? __(
-                    'No targets were set for {0} this month.',
-                    data.employee_name
-                  )
-                : undefined
-            "
+            :person-name="data.employee ? data.employee_name : undefined"
           />
           <SalesStagesSection
             :report="data"
