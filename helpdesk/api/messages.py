@@ -123,10 +123,12 @@ def get_conversations(
     search: str | None = None,
     cursor: int | str | None = None,
     limit: int | str = PAGE,
+    channel: str | None = None,
 ) -> dict:
-    """The Messages list: newest message first; "answer" (To answer) the least time left to reply
-    first and the chats whose reply time is over last (`_least_time_first`). Every view but All
-    and Spam leaves closed chats out; every view but Spam leaves spam out."""
+    """The Messages list, of one `channel` (Chatwoot's channel type) or all: newest message
+    first; "answer" (To answer) the least time left to reply first and the chats whose reply time
+    is over last (`_least_time_first`). Every view but All and Spam leaves closed chats out;
+    every view but Spam leaves spam out."""
     _require_use()
     if view not in VIEWS:
         frappe.throw(_("Unknown view: {0}").format(view))
@@ -190,6 +192,8 @@ def get_conversations(
         query = query.where(chat.spam == 0)
     if view not in ("all", "spam"):
         query = query.where(chat.status != "Resolved")
+    if channel:
+        query = query.where(chat.channel == channel)
     user = frappe.session.user
     if view == "mine":
         query = query.where(
