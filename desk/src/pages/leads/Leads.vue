@@ -502,6 +502,15 @@
                 {{ __("Send mail") }}
               </button>
               <button
+                v-if="canAssign"
+                type="button"
+                :class="BULK_BUTTON"
+                @click="assign([...selected])"
+              >
+                <LucideUserPlus class="size-4" aria-hidden="true" />
+                {{ __("Assign to") }}
+              </button>
+              <button
                 type="button"
                 :class="BULK_BUTTON"
                 @click="showBulkEdit = true"
@@ -632,6 +641,13 @@
                       <th scope="col" class="hidden px-3 md:table-cell">
                         {{ __("Owner") }}
                       </th>
+                      <th
+                        v-if="showAssigned"
+                        scope="col"
+                        class="hidden px-3 lg:table-cell"
+                      >
+                        {{ __("Assigned to") }}
+                      </th>
                       <th scope="col" class="hidden px-3 lg:table-cell">
                         {{ __("Product") }}
                       </th>
@@ -757,6 +773,13 @@
                           <span class="text-xs text-ink-gray-6">{{
                             ownerOf(row)
                           }}</span>
+                          <span
+                            v-if="row.assigned_to?.length"
+                            class="text-xs text-ink-gray-6"
+                            >{{
+                              __("Assigned to {0}", row.assigned_to.join(", "))
+                            }}</span
+                          >
                         </div>
                         <div
                           v-if="
@@ -869,6 +892,14 @@
                             >{{ ownerOf(row) }}</span
                           >
                         </span>
+                      </td>
+                      <td
+                        v-if="showAssigned"
+                        class="hidden max-w-44 truncate px-3 py-3 align-middle lg:table-cell"
+                        :class="!row.assigned_to?.length && 'text-ink-gray-6'"
+                        :title="row.assigned_to?.join(', ') || undefined"
+                      >
+                        {{ row.assigned_to?.join(", ") || __("Not assigned") }}
                       </td>
                       <td
                         class="hidden max-w-40 truncate px-3 py-3 align-middle lg:table-cell"
@@ -1086,6 +1117,11 @@
       :leads="[...selected]"
       @saved="bulkEdited"
     />
+    <LeadAssignDialog
+      v-model:open="showAssign"
+      :leads="assigning"
+      @saved="assigned"
+    />
   </div>
 </template>
 
@@ -1142,6 +1178,7 @@ import LucideX from "~icons/lucide/x";
 import LeadCategoryFilters from "./LeadCategoryFilters.vue";
 import LeadEmailDialog from "./LeadEmailDialog.vue";
 import LeadFormDialog from "./LeadFormDialog.vue";
+import LeadAssignDialog from "./LeadAssignDialog.vue";
 import LeadBulkEditDialog from "./LeadBulkEditDialog.vue";
 import MergeLeadsDialog from "./MergeLeadsDialog.vue";
 import FollowUpCards from "./FollowUpCards.vue";
@@ -1457,6 +1494,9 @@ const canCategorise = computed(
     (authStore.isManager || authStore.isActiveDivisionAdmin) &&
     !!options.value?.org_sizes
 );
+const canAssign = computed(
+  () => canCategorise.value && !!options.value?.can_assign_leads
+);
 // the rows themselves are kept, not only their names: Send mail needs each lead's email,
 // and a lead picked on another page isn't in `data` any more
 const pickedRows = ref(new Map<string, LeadRow>());
@@ -1533,6 +1573,18 @@ function emailAdded(name: string, email: string) {
   }
   leads.reload();
 }
+// Assign to: the leads picked, or one from its row's menu
+const showAssign = ref(false);
+const assigning = ref<string[]>([]);
+function assign(names: string[]) {
+  assigning.value = names;
+  showAssign.value = true;
+}
+function assigned() {
+  leads.reload();
+  clearSelection();
+}
+
 function bulkEdited() {
   leads.reload();
   reloadCategories();
@@ -2081,6 +2133,10 @@ const data = computed(
 const showSource = computed(
   () => !!data.value?.rows.some((row) => "source" in row)
 );
+// likewise for who each lead is assigned to
+const showAssigned = computed(
+  () => !!data.value?.rows.some((row) => "assigned_to" in row)
+);
 // idle days by lead name; empty while the ERP site's TBO Smart is older than this
 const quiet = computed(
   () =>
@@ -2355,6 +2411,15 @@ function rowActions(row: LeadRow) {
       icon: LucideExternalLink,
       onClick: () => window.open(to.href, "_blank", "noopener"),
     },
+    ...(canAssign.value
+      ? [
+          {
+            label: __("Assign to"),
+            icon: LucideUserPlus,
+            onClick: () => assign([row.name]),
+          },
+        ]
+      : []),
   ];
 }
 

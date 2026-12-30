@@ -199,6 +199,13 @@ class TestLeadCategories(FrappeTestCase):
         self.assertEqual(params["leads"], ["L-1", "L-2"])
         self.assertEqual(params["values"], values)
 
+    def test_assign_to_goes_with_bulk_update_leads(self):
+        self.crm.lead_answers["bulk_update_leads"] = {"updated": 1, "skipped": []}
+        leads_api.bulk_update_leads(["L-1"], {"assign_to": BDE})
+        self.assertEqual(
+            self.last_params("bulk_update_leads")["values"], {"assign_to": BDE}
+        )
+
     def test_bulk_edit_of_categories_alone_works_on_an_older_erp_site(self):
         self.crm.lead_answers["bulk_set_lead_category"] = {"updated": 1, "skipped": []}
         leads_api.bulk_update_leads(["L-1"], {"state": "Kerala"})
