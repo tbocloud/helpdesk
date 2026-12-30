@@ -2,7 +2,15 @@
   <!-- a person's initials on their own colour; the same name always gets the same colour -->
   <span
     class="inline-flex shrink-0 items-center justify-center rounded-full font-semibold"
-    :class="[SIZES[size], neutral ? 'bg-surface-gray-2 text-ink-gray-7' : tone]"
+    :class="[
+      SIZES[size],
+      fill
+        ? 'text-ink-base'
+        : neutral
+        ? 'bg-surface-gray-2 text-ink-gray-7'
+        : tone,
+    ]"
+    :style="fill ? { background: fill } : undefined"
     aria-hidden="true"
     >{{ initials }}</span
   >
@@ -17,6 +25,8 @@ const props = withDefaults(
     size?: "xs" | "sm" | "md" | "lg" | "xl";
     /** gray, for things rather than people (a lead, a company) */
     neutral?: boolean;
+    /** a colour that means something in place of the person's own (their leave type) */
+    fill?: string;
   }>(),
   { size: "sm" }
 );

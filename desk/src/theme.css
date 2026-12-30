@@ -110,6 +110,22 @@
   --hero-fill: #5fd0b3;
   --hero-pace: #f2d24b;
   /*
+   * leave: the Leave calendar's colour per leave type (the owner's choice, 2026-12-30),
+   * soft behind a name, the deep one for initials and figures; always with the type's name.
+   */
+  --leave-1: #28638f;
+  --leave-1-soft: #dcebf7;
+  --leave-2: #a04050;
+  --leave-2-soft: #fae3e6;
+  --leave-3: #2f6b51;
+  --leave-3-soft: #dcefe5;
+  --leave-4: #775a22;
+  --leave-4-soft: #f6ecd3;
+  --leave-5: #5f4b8b;
+  --leave-5-soft: #e9e4f5;
+  --leave-6: #1f666e;
+  --leave-6-soft: #d9eef0;
+  /*
    * cc: the command center palette (from the owner's photos of a neon dashboard,
    * docs/ui-guidelines.md §8). One colour per card, as its top edge, icon and figures;
    * deep enough for text on white here (4.5:1 or more), neon on the dark canvas.
@@ -240,6 +256,18 @@
   --champion-border: #4f3f1c;
   --hero: #12303b;
   --hero-track: #24495a;
+  --leave-1: #9cc6e6;
+  --leave-1-soft: #17304a;
+  --leave-2: #f0a8b2;
+  --leave-2-soft: #3d1f27;
+  --leave-3: #93d1b3;
+  --leave-3-soft: #17352a;
+  --leave-4: #e0c283;
+  --leave-4-soft: #352b14;
+  --leave-5: #c3b2ec;
+  --leave-5-soft: #2a2342;
+  --leave-6: #8fd0d6;
+  --leave-6-soft: #143438;
   --cc-blue: #4f8dff;
   --cc-violet: #a78bfa;
   --cc-pink: #f472b6;
@@ -637,4 +665,11 @@ a.cc-card:hover,
     0 0 6px
       color-mix(in srgb, var(--accent, var(--ink-gray-6)) 70%, transparent)
   );
+}
+
+/* the Leave calendar's light hero panel; the dark theme keeps the usual one */
+:root:not([data-theme="dark"]) .hero-soft {
+  --hero: #dcecf1;
+  --hero-ink: #12303b;
+  --hero-muted: #3f5963;
 }

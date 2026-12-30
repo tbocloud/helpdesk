@@ -708,6 +708,14 @@ const portalRoutes = [
     props: true,
     beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
   },
+  // who is on leave each day of a month (docs/hr-dashboard.md)
+  {
+    path: "/hr/leave-calendar",
+    name: "HrLeaveCalendar",
+    component: () =>
+      import("@/pages/reports/hr-dashboard/HrLeaveCalendarPage.vue"),
+    beforeEnter: () => useAuthStore().canSeeHrReport || { name: "Home" },
+  },
   // every employee's leave balances and leave (docs/hr-dashboard.md)
   {
     path: "/reports/hr-leave",

@@ -213,6 +213,9 @@ follow it. What that allows, on HR → HR dashboard and the HR step pages only:
   journey, each step card's top edge, icon square, step label and chart bars. The phase or
   step is always named beside the colour. Filled pills and numbers use `--cc-card` for their
   text: white on the deep light colours, navy on the neon dark ones.
+- **The Leave calendar** (2026-12-30, a design the owner approved): a light hero panel
+  (`hero-soft`) and a soft colour per leave type (`--leave-1…6`, each with `-soft`), on the
+  leave's bar, filter and details, always beside the type's or person's name.
 - Unchanged: brand teal for links (**Open**) and the current menu item, status colours only
   with their meaning (present green, on leave blue, half day amber), the highlight orange
   for focus.

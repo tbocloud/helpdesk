@@ -16,8 +16,8 @@ Separation, Payroll), then the HR report and the Recruitment report
 [Stage lists](#stage-lists)); a step opens itself when you are on it or one of its stages, and
 otherwise stays folded until you open it (`NavItem.children`, `sidebarStore.isFoldOpen`). In the
 folded sidebar the step's icon stays lit on its stages. Leave's step page is the
-[Leave dashboard](#leave-dashboard), and **Leave balances** ([Employee leave](#employee-leave))
-sits among its stages, after Leave Allocation. The area moved from Reports on 2026-12-17; the old addresses
+[Leave dashboard](#leave-dashboard); the [Leave calendar](#leave-calendar) comes first among
+its stages, and **Leave balances** ([Employee leave](#employee-leave)) after Leave Allocation. The area moved from Reports on 2026-12-17; the old addresses
 still open. Only the people below see the area.
 
 **The backend is the ERP site.** Everything HR does (recruitment, onboarding, attendance,
@@ -618,7 +618,8 @@ removed on 2026-12-23 at the owner's request; their sections stay. `?show=<secti
   months shared out by its calendar days) and **Leave by type** this year (a ring and its
   figures).
 - **A calendar** of people on leave each working day, darker the more, holidays marked H,
-  weekly offs faint, today ringed; it steps through the year and the next 30 days.
+  weekly offs faint, today ringed; it steps through the year and the next 30 days. **Full
+  calendar** opens the [Leave calendar](#leave-calendar).
 - **Leave by department** this month (days and people) and **Average balance left** per leave
   type: days left per employee against the average allocated, from the Leave Allocations in
   force today (TBO Smart's `get_hr_rows`; without them only the days left), and all types
@@ -631,6 +632,37 @@ Each leave type keeps one `--cc-*` colour across the page, in the order of the y
 taken. The year's leave is `get_hr_data` from 1 January to today (the hub's mirror, of the listed
 employees only, without the ERP site, with a notice); the leave ahead is HD Leave. Reasons are never passed on. **New**
 creates Leave Application, Leave Allocation, Compensatory Leave Request or Leave Encashment.
+
+## Leave calendar
+
+HR → Leave → Leave calendar (`/hr/leave-calendar`, route `HrLeaveCalendar`,
+`hr-dashboard/HrLeaveCalendarPage.vue`; `hr_leave.get_leave_calendar`), asked for on
+2026-12-30 with a design the owner approved (soft colours). A month at a time, past or ahead:
+
+- **The month** (`HrLeaveMonth.vue`): a bar per leave across its working days, with the
+  person's initials and name, in its type's colour; dashed while it waits for approval, ½ for
+  a half day. A bar breaks at days off, which a leave doesn't count; a leave with
+  no working day on the hub's calendar (another holiday list applies) shows on its days off. Three lines a week, then
+  **+N more**. Holidays are gray and named, today is ringed, Sundays are narrow.
+- **Details** (`HrLeaveDetails.vue`), beside the month (under it below 1280 px): clicking a
+  name shows the dates, duration, the day they return, applied on, approver, today's balance of
+  that type, and who else of the department is on leave on those dates, with
+  Approve and Reject while it waits, and a link to the application. Clicking a day or
+  **+N more** lists everyone away. Never the reason: it stays on the application. They return on
+  the first working day no other approved leave of theirs covers (a half day alone: the same
+  day); for this and the department, leave is read 92 days either side of the month
+  (`CALENDAR_MARGIN`).
+- **Hero**: who is on approved leave today, and the requests waiting (the `leave_requests`
+  part), which opens the Leave dashboard's approvals. Light here (`hero-soft`).
+- **Filters**: an employee search, the department, and the month's leave types with counts.
+- **A phone** lists the days with someone away instead of the grid.
+- **Source**: Leave Applications, Approved and submitted or Open drafts, read live with
+  `get_hr_rows` as the signed-in person, so the ERP site decides whose leave they see.
+  Balances come apart (`get_leave_balances`), so the month doesn't wait for them. Without the
+  ERP site: a notice, and the approved leave in HD Leave of the listed employees; an empty
+  month then says the hub has none saved, not that no one is on leave.
+- **Colours**: `--leave-1…6` in `theme.css`. Casual, sick, privilege (earned, annual) and
+  unpaid leave keep theirs (`leaveTones`); other types take the rest in turn.
 
 ## Employee leave
 
