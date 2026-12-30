@@ -8156,9 +8156,7 @@ def render_project_deck(report: dict, sections: set[str] | None = None) -> str:
     return frappe.render_template(
         project_report_deck.TEMPLATE,
         {
-            **project_report_deck.deck_context(
-                report, report_title(report), sections
-            ),
+            **project_report_deck.deck_context(report, report_title(report), sections),
             "brand": {"letter_head": None},
             "generated_by": "Ada",
             "generated_on": "today",
