@@ -12,7 +12,15 @@
 		"default_duration",
 		"reminder_minutes",
 		"ai_section",
-		"ai_minutes"
+		"ai_minutes",
+		"ai_minutes_only_for",
+		"speech_section",
+		"speech_service",
+		"speech_language",
+		"speech_phrases",
+		"column_break_speech",
+		"azure_speech_endpoint",
+		"azure_speech_key"
 	],
 	"fields": [
 		{
@@ -74,12 +82,69 @@
 			"fieldtype": "Check",
 			"label": "Record Teams meetings and draft the MOM with AI",
 			"default": "0",
-			"description": "Each Teams meeting made here records and transcribes automatically; after it ends, the AI reads the transcript (mostly Malayalam), writes a draft MOM in English for the organizer to check and save, and the transcript is not kept. Needs the Microsoft permissions in docs/meeting-ai-minutes.md, and an AI model (AI models: Meeting minutes)."
+			"description": "Each Teams meeting made here records on its own; after it ends, the recording is turned into text (Azure Speech below, which understands Malayalam), the AI writes a draft MOM in English for the organizer to check, edit and save, and only the saved MOM is kept. Needs the Microsoft permissions in docs/meeting-ai-minutes.md."
+		},
+		{
+			"fieldname": "ai_minutes_only_for",
+			"fieldtype": "Small Text",
+			"label": "Only For These Organizers",
+			"depends_on": "ai_minutes",
+			"description": "While trying it out: the email of each person whose meetings are recorded, one a line (they must be in the Teams access policy's group). Empty: every Teams meeting made here."
+		},
+		{
+			"fieldname": "speech_section",
+			"fieldtype": "Section Break",
+			"label": "Speech to text",
+			"depends_on": "ai_minutes"
+		},
+		{
+			"fieldname": "speech_service",
+			"fieldtype": "Select",
+			"label": "Turn The Talk Into Text With",
+			"options": "Azure Speech\nTeams transcript",
+			"default": "Azure Speech",
+			"description": "Azure Speech downloads the recording and transcribes it (Malayalam and English, about ₹33 an hour of talk). Teams transcript reads Teams' own, which has no Malayalam."
+		},
+		{
+			"fieldname": "speech_language",
+			"fieldtype": "Select",
+			"label": "Spoken Language",
+			"options": "Detect (Malayalam and English)\nMalayalam (ml-IN)",
+			"default": "Detect (Malayalam and English)",
+			"depends_on": "eval:doc.speech_service=='Azure Speech'",
+			"description": "Detect suits meetings that mix Malayalam and English; pick Malayalam if the test showed it does better."
+		},
+		{
+			"fieldname": "speech_phrases",
+			"fieldtype": "Small Text",
+			"label": "Words To Recognise",
+			"depends_on": "eval:doc.speech_service=='Azure Speech'",
+			"description": "Names and terms Azure should get right, one a line (e.g. Team Back Office, ERPNext). The meeting's people and client are added on their own."
+		},
+		{
+			"fieldname": "column_break_speech",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "azure_speech_endpoint",
+			"fieldtype": "Data",
+			"label": "Azure Speech Endpoint",
+			"depends_on": "eval:doc.speech_service=='Azure Speech'",
+			"mandatory_depends_on": "eval:doc.ai_minutes && doc.speech_service=='Azure Speech'",
+			"description": "From IT, e.g. https://centralindia.api.cognitive.microsoft.com"
+		},
+		{
+			"fieldname": "azure_speech_key",
+			"fieldtype": "Password",
+			"label": "Azure Speech Key",
+			"depends_on": "eval:doc.speech_service=='Azure Speech'",
+			"mandatory_depends_on": "eval:doc.ai_minutes && doc.speech_service=='Azure Speech'",
+			"description": "From IT. Kept encrypted on the server and never shown in the browser."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-22 12:00:00.000000",
+	"modified": "2026-12-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

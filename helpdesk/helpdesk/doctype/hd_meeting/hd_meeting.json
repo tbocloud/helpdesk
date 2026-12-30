@@ -281,9 +281,9 @@
 			"fieldname": "ai_minutes_status",
 			"fieldtype": "Select",
 			"label": "AI MOM",
-			"options": "\nReady\nFailed",
+			"options": "\nTranscribing\nReady\nFailed",
 			"read_only": 1,
-			"description": "Empty while it waits for the transcript; Ready once the AI draft is there; Failed when it gave up (the note says why)."
+			"description": "Empty while it waits for the recording; Transcribing while the recording is turned into text and drafted; Ready once the AI draft is there; Failed when it gave up (the note says why)."
 		},
 		{
 			"fieldname": "ai_minutes_note",
@@ -356,7 +356,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-30 10:00:00.000000",
+	"modified": "2026-12-30 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

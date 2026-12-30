@@ -446,7 +446,7 @@
                         :icon-left="LucideNotebookPen"
                         @click="writeMinutes(m)"
                       />
-                      <!-- the AI's MOM from the Teams transcript waits for its writer -->
+                      <!-- the AI's MOM from the meeting's recording waits for its writer -->
                       <Button
                         v-else-if="m.ai_minutes_ready && m.can_write_minutes"
                         size="sm"
