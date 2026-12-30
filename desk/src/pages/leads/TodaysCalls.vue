@@ -602,43 +602,7 @@
       >
         {{ __("No calls made yet today.") }}
       </p>
-      <ul v-else role="list" class="divide-y divide-outline-gray-1">
-        <li
-          v-for="item in shown.called"
-          :key="item.item"
-          class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3"
-        >
-          <span class="min-w-0 flex-1">
-            <span
-              class="block truncate text-base font-semibold text-ink-gray-9"
-            >
-              {{ item.summary.lead_name || item.summary.name || item.lead }}
-            </span>
-            <span class="block truncate text-p-sm text-ink-gray-6">
-              {{
-                [item.summary.company_name, item.summary.phone]
-                  .filter(Boolean)
-                  .join(" · ")
-              }}
-            </span>
-            <span
-              v-if="item.note"
-              class="block line-clamp-2 text-p-sm text-ink-gray-7"
-              >{{ item.note }}</span
-            >
-          </span>
-          <TaskyBadge
-            :tone="OUTCOME_LOOK[item.outcome]?.tone"
-            :icon="OUTCOME_LOOK[item.outcome]?.icon"
-            :label="outcomeLabel(item.outcome)"
-          />
-          <span
-            v-if="item.called_at"
-            class="w-16 text-right font-mono text-sm tabular-nums text-ink-gray-6"
-            >{{ dayjs(item.called_at).format("h:mm A") }}</span
-          >
-        </li>
-      </ul>
+      <CalledList v-else :calls="shown.called" />
     </section>
   </div>
 </template>
@@ -673,16 +637,14 @@ import LucidePhoneOff from "~icons/lucide/phone-off";
 import LucideSun from "~icons/lucide/sun";
 import LucideSunrise from "~icons/lucide/sunrise";
 import LucideSunset from "~icons/lucide/sunset";
+import CalledList from "./CalledList.vue";
 import CallingFor from "./CallingFor.vue";
 import {
-  OUTCOME_LOOK,
-  OUTCOMES,
   timeLeftText,
   useMemberCalls,
   useMyCalls,
   useNextBatch,
   type CallCounts,
-  type CallOutcome,
   type MyCalls,
   type QueueCall,
   type SlotTotals,
@@ -707,8 +669,6 @@ const readOnly = computed(() => !!props.member);
 const whose = computed(
   () => shown.value?.member?.full_name || props.member || ""
 );
-const outcomeLabel = (value: CallOutcome) =>
-  OUTCOMES.find((o) => o.value === value)?.label ?? value;
 // under this many seconds left the clock turns to a warning
 const HURRY_SECONDS = 15 * 60;
 // a watcher wants it live; the caller's own results update it through queueChanged

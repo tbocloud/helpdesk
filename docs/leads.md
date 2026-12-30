@@ -702,11 +702,12 @@ the plan, then today's calls and the leads on one line, with pick-everyone in th
 
 **The action panel.** With nobody picked it says *Pick someone to start*. Otherwise its header
 names who (*Fidha V P*, with *Owns 452 leads · 100 calls a day*; or *3 people* and their names),
-then three tabs of equal width (`?tab=give|plan|back` in the URL) with a one-line hint and
-one main button each, pinned to the panel's bottom on a wide screen:
+then four tabs of equal width (`?tab=give|plan|back|history` in the URL) with a one-line hint and,
+on the first three, one main button pinned to the panel's bottom on a wide screen:
 - **Give now** (`AssignGiveNow.vue`): leads now, without changing the daily plan (below).
 - **Daily plan** (`AssignDailyPlan.vue`): the calls of each slot, from which districts.
 - **Take back** (`AssignTakeBack.vue`): their leads back to the pool.
+- **History** (`AssignHistory.vue`): what they were given on past days and how many they called.
 
 A department's campaign product is the only product (the picker is locked and says why), and its
 campaign district the only district.
@@ -835,6 +836,19 @@ counted. If a call fails it stops, says how many went back, and counts again, so
 takes the rest. (The mockup's note that today's calls stay on their list is not what happens:
 `unassign_leads` takes the calls not made yet off the person's list, so the page says that.)
 
+**History.** For the one person picked (several: it asks to pick one), the leads they were given
+on past days and how many they called (`AssignHistory.vue`). **Period**: *Yesterday*, *Last 7
+days* (the default), *Last 30 days*, or **Custom dates** with a **From** and a **To** date, at most
+92 days; only custom dates can take today in. It shows *Leads given*, *Called* and *Contacted* for
+the period, then each day that had leads, newest first (*32 of 40 called · 9 contacted*). Clicking
+a day lists its leads (`CalledList.vue`, shared with a person's *Called today*): name, company,
+phone, note, how the call went and when, or *Not called*. A lead called again that day is there
+once per call but counts once; a call made on a later day shows its date. Days are the day the lead
+was handed out. A lead taken back or moved to someone else before it was called is not there: the
+ERP site deletes that call. `get_member_call_history` in `helpdesk/api/call_batches.py` reads TBO
+Smart's (hub leads API v1.59) and is never cached; with an older one the tab says it needs the
+latest TBO Smart. Viewers have no panel, so no History tab.
+
 **Made hard to get wrong.** Every action says what it will do, with names and numbers, and the
 two that take something away (Remove plan, Take back) ask in place first, with keeping things as
 the safe choice. Every action ends in a toast (*Gave 25 leads to Fidha V P*, *Saved the daily plan
@@ -872,7 +886,7 @@ top-up fills each district's shortfall, then Mixed. Calls already handed out sta
 Code: `helpdesk/api/call_batches.py` (`get_call_plans`, `save_call_plan` with `slot_districts`;
 a 403 becomes `LeadsForbiddenError` with the ERP site's reason), `desk/src/pages/leads/callPlans.ts`
 (types, `leadsReady`, `planKind`, `memberShares`, `nextSlotText`), `AssignLeads.vue` with
-`AssignGiveNow.vue`, `AssignDailyPlan.vue` and `AssignTakeBack.vue`; the nav item `assign-leads`
+`AssignGiveNow.vue`, `AssignDailyPlan.vue`, `AssignTakeBack.vue` and `AssignHistory.vue`; the nav item `assign-leads`
 (`callPlannerOnly` in `useNavigation.ts`).
 
 ### How to use (managers and heads)
@@ -890,7 +904,9 @@ a 403 becomes `LeadsForbiddenError` with the ERP site's reason), `desk/src/pages
    **Remove plan** again to confirm. Give them leads with **Give now**.
 6. **Take back**: choose all their districts or some, press **Send N leads back to the pool** and
    confirm. Keep the page open until it says they are in the pool.
-7. To see or move single leads, press the number under **Leads**: tick leads to **Move
+7. **History**: click one person, then choose a period or **Custom dates** to see the leads they
+   were given and how many they called. Click a day for each lead and how its call went.
+8. To see or move single leads, press the number under **Leads**: tick leads to **Move
    to** someone else, **Unassign** or **Set product**; under **Unassigned**, assign them or give the
    next N.
 
