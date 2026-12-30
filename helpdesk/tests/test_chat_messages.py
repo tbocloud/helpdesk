@@ -862,6 +862,51 @@ class TestMessagesScreen(TicketsCase):
         self.assertEqual(frappe.db.get_value(MESSAGE, sent["message"], "kind"), "Note")
         self.assertEqual(self.row().status, "Pending")
 
+    def test_marked_unread_until_someone_opens_it(self):
+        from helpdesk.api import messages
+
+        messages.get_conversation(self.chat)
+        messages.mark_unread(self.chat)
+        self.assertEqual(self.row().unread, 1)
+        messages.get_conversation(self.chat)
+        self.assertEqual(self.row().unread, 0)
+
+    def test_a_message_forwarded_to_a_teammate_is_a_note_and_a_notice(self):
+        from helpdesk.api import messages
+
+        member = make_agent(f"front-{self.cid}@example.com")
+        make_team(self.team, members=[member])
+        outsider = make_agent(f"outsider-{self.cid}@example.com")
+        people = [p["user"] for p in messages.forward_people(self.chat)]
+        self.assertIn(member, people)
+        self.assertNotIn(outsider, people)
+        message = frappe.get_all(MESSAGE, {"conversation": self.chat}, pluck="name")[0]
+        posted = list(self.api.posted())
+
+        kept_as = messages.forward_message(self.chat, message, member, "Please call")
+
+        note = frappe.get_doc(MESSAGE, kept_as["message"])
+        self.assertEqual(note.kind, "Note")
+        self.assertIn("Hi, do you do ERPNext?", note.content)
+        self.assertIn("Please call", note.content)
+        # the AI keeps the chat, and nothing went to the customer as a reply
+        self.assertEqual(self.row().status, "Pending")
+        self.assertEqual(
+            [t for t in self.api.posted() if t not in posted and "Forwarded" not in t],
+            [],
+        )
+        told = frappe.get_last_doc(
+            "HD Notification",
+            {"user_to": member, "reference_name": self.chat},
+        )
+        self.assertIn(f"c={self.chat}", told.link)
+        # what the customer wrote stays in the chat
+        self.assertNotIn("ERPNext", told.message)
+        with self.assertRaises(frappe.ValidationError):
+            messages.forward_message(self.chat, message, outsider)
+        with self.assertRaises(frappe.DoesNotExistError):
+            messages.forward_message(self.chat, "none", member)
+
     def test_a_closed_window_takes_no_free_reply_but_a_note(self):
         from helpdesk.api import messages
 

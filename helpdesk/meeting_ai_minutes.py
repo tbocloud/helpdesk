@@ -50,6 +50,8 @@ GIVE_UP_AFTER_HOURS = 24
 JOB_TIMEOUT_SECONDS = 3600
 # Azure's text, held until the draft is written, so a failed AI call doesn't pay for it twice
 TRANSCRIPT_CACHE_KEY = "helpdesk:ai_mom_transcript:{0}"
+# what was said in one recording, of a meeting held more than once
+RECORDING_CACHE_KEY = "helpdesk:ai_mom_recording:{0}:{1}"
 # less said than this: nobody really spoke, and there is nothing to draft from
 MIN_TRANSCRIPT_CHARS = 40
 # meetings drafted per run, so one run stays short
@@ -325,10 +327,13 @@ def draft_from_recording(name: str):
         _try_later(name, _("Teams has no recording of this meeting any more."))
         return
     key = TRANSCRIPT_CACHE_KEY.format(name)
-    text = frappe.cache.get_value(key)
+    # expires: read from Redis, not from what this request remembers of the key
+    text = frappe.cache.get_value(key, expires=True)
     if text is None:
         text = transcribe_recordings(meeting, found)
         frappe.cache.set_value(key, text, expires_in_sec=GIVE_UP_AFTER_HOURS * 3600)
+        for recording in found:
+            frappe.cache.delete_value(RECORDING_CACHE_KEY.format(name, recording["id"]))
     if len(text.strip()) < MIN_TRANSCRIPT_CHARS:
         frappe.cache.delete_value(key)
         _give_up(
@@ -347,7 +352,8 @@ def draft_from_recording(name: str):
 def transcribe_recordings(meeting, found: list[dict]) -> str:
     """Each recording downloaded, its sound taken out and sent to Azure Speech, one at a
     time; the files are deleted as soon as they are used. A meeting held more than once is
-    one text, its times counted from the first recording's start."""
+    one text, its times counted from the first recording's start. Each recording's words are
+    kept until all are done: one failing doesn't pay for the others again."""
     settings = teams_meetings.get_settings()
     people = meeting_people(meeting)
     phrases = (settings.get("speech_phrases") or "").splitlines() + people
@@ -357,15 +363,21 @@ def transcribe_recordings(meeting, found: list[dict]) -> str:
     parts = []
     with tempfile.TemporaryDirectory(prefix="ai-mom-") as folder:
         for i, recording in enumerate(found):
-            video = os.path.join(folder, f"{i}.mp4")
-            audio = os.path.join(folder, f"{i}.flac")
-            teams_meetings.download_recording(meeting, recording["id"], video)
-            meeting_speech.to_flac(video, audio)
-            os.remove(video)
-            phrases_said = meeting_speech.transcribe(
-                audio, settings, speakers=len(people), phrases=phrases
-            )
-            os.remove(audio)
+            kept = RECORDING_CACHE_KEY.format(meeting.name, recording["id"])
+            phrases_said = frappe.cache.get_value(kept, expires=True)
+            if phrases_said is None:
+                video = os.path.join(folder, f"{i}.mp4")
+                audio = os.path.join(folder, f"{i}.flac")
+                teams_meetings.download_recording(meeting, recording["id"], video)
+                meeting_speech.to_flac(video, audio)
+                os.remove(video)
+                phrases_said = meeting_speech.transcribe(
+                    audio, settings, speakers=len(people), phrases=phrases
+                )
+                os.remove(audio)
+                frappe.cache.set_value(
+                    kept, phrases_said, expires_in_sec=GIVE_UP_AFTER_HOURS * 3600
+                )
             start = _teams_time(recording.get("createdDateTime"))
             offset = (
                 int((start - first).total_seconds() * 1000) if start and first else 0

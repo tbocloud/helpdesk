@@ -62,7 +62,7 @@ const LOOKS: Record<LookName, Omit<Look, "label">> = {
     dayChip: false,
     send: "word",
   },
-  // the inbox: one quiet look for every channel; the row and the header name the channel
+  // mail in the inbox: a quiet look; the row and the header name the channel
   calm: {
     name: "calm",
     timeInside: false,
@@ -94,9 +94,14 @@ const LABELS: Record<string, string> = {
 
 export function lookOf(
   channelKey: string | null | undefined,
-  calm = false
+  inbox = false
 ): Look {
-  const name = calm ? "calm" : BY_CHANNEL[channelKey || ""] || "plain";
+  const name = !inbox
+    ? BY_CHANNEL[channelKey || ""] || "plain"
+    : // the inbox: every chat as in WhatsApp, which everyone knows; a mail stays quiet
+    channelKey === "Channel::Email"
+    ? "calm"
+    : "whatsapp";
   return { ...LOOKS[name], label: channelLabel(channelKey) };
 }
 

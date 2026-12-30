@@ -1568,6 +1568,8 @@ approved the look on 7 Dec 2026 (the design repo's `phases/phase-39.md`).
 - **"Ticket #N starts here"** marks where each ticket of the chat begins.
 - Like the apps, not copies: no logos and no copied images.
 
+**The inbox (30 Dec 2026).** In Messages and Customer chats every chat but mail shows in the WhatsApp look (`lookOf(…, inbox)`), with our own line drawings behind it: one tick sent, two delivered, two blue read. A message's menu (`actions`): Copy, **Ask Copilot** (its words go into the Copilot panel's box) and **Forward to a teammate** (`messages.forward_message`: a team note on the chat with the message, and a notice to a teammate who can open the chat; the notice never says what the customer wrote; nothing goes to the customer). **Mark as unread** (`messages.mark_unread`) is in the chat's menu and closes the chat; it is unread for the whole team until someone opens it.
+
 ### The ticket page shows the chat
 - **`helpdesk.api.messages.get_ticket_chat(ticket)`**: the chat a ticket came from, found by the conversation's
   ticket, or else by the ticket its messages came in on (an earlier ticket of a chat that has moved on).

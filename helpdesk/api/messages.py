@@ -32,6 +32,7 @@ from helpdesk import (
     chat_messages,
     inbox_media,
     inbox_purposes,
+    messages_notices,
 )
 from helpdesk.channels import email as mail_channel
 from helpdesk.company_roles import require_record
@@ -41,10 +42,13 @@ from helpdesk.utils import (
     assigned_names_query,
     get_agents_team,
 )
+from helpdesk.work_reminders import new_notification
 
 VIEWS = ("answer", "mine", "team", "unassigned", "waiting", "ai", "spam", "all")
 MAX_TEXT = 4096
 MAX_FILES = 10
+# a forwarded message, and the words with it, on the team note
+FORWARD_SHOWN = 1500
 PAGE = 30
 # "To answer": what runs out soon comes first, what ran out comes last
 SOON, WAITING, OVER = "soon", "waiting", "over"
@@ -1127,6 +1131,77 @@ def _receptionist_answers(chat, lock: bool = False) -> bool:
         and purpose.routing != inbox_purposes.SPAM
         and purpose.hand_over_when != HANDS_OVER_AT_ONCE
     )
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def mark_unread(name: str) -> dict:
+    """Unread again for the team, to come back to; opening the chat marks it read."""
+    _require_use()
+    _chat(name).set_values({"unread": 1})
+    return {"unread": True}
+
+
+@frappe.whitelist()
+@agent_only
+def forward_people(name: str) -> list[dict]:
+    """The teammates a message of this chat may be forwarded to: those who can open the chat."""
+    _require_use()
+    row = _chat(name).row
+    people = frappe.get_all(
+        "HD Agent",
+        filters={"is_active": 1, "user": ["!=", frappe.session.user]},
+        fields=["user", "agent_name"],
+        order_by="agent_name asc",
+    )
+    return [
+        {"user": p.user, "name": p.agent_name or get_fullname(p.user)}
+        for p in people
+        if chat_messages.can_use(p.user) and inbox_purposes.may_see_chat(row, p.user)
+    ]
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def forward_message(name: str, message: str, user: str, note: str = "") -> dict:
+    """A message shown to a teammate, inside TBO Support only: a team note on the chat with the
+    message and the person's words, and a notice to the teammate that opens the chat. The notice
+    never carries what the customer wrote (messages_notices)."""
+    _require_use()
+    chat = _chat(name, "edit")
+    if user not in [p["user"] for p in forward_people(name)]:
+        frappe.throw(_("This person can't open this chat."))
+    found = frappe.get_all(
+        chat_messages.MESSAGE,
+        filters={**inbox_purposes.message_filters(name), "name": message},
+        fields=["name", "content"],
+    )
+    if not found:
+        frappe.throw(_("This message was not found."), frappe.DoesNotExistError)
+    words = (found[0].content or "").strip()
+    if not words:
+        files = _files_of([message]).get(message, [])
+        words = ", ".join(f["name"] or _(f["type"]) for f in files) or _("a message")
+    if len(words) > FORWARD_SHOWN:
+        words = words[:FORWARD_SHOWN] + "…"
+    note = (note or "").strip()[:FORWARD_SHOWN]
+    text = _("Forwarded to {0}").format(get_fullname(user))
+    text = "\n".join(part for part in (text, f"“{words}”", note) if part)
+    kept = send_message(name, text, private=1)
+    who = messages_notices.shown_name(chat.row) or _("a customer")
+    subject = _("{0} forwarded you a message from {1}.").format(
+        get_fullname(frappe.session.user), who
+    )
+    new_notification(
+        user,
+        chat_messages.CONVERSATION,
+        name,
+        messages_notices.sentences(subject, note),
+        messages_notices.link_to(chat.row),
+        notification_type=messages_notices.NOTICE,
+        user_from=frappe.session.user,
+    )
+    return kept
 
 
 @frappe.whitelist(methods=["POST"])

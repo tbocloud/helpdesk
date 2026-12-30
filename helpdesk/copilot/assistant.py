@@ -643,7 +643,7 @@ def decision_cards(user: str, chat, intent: dict) -> list[dict] | None:
     return cards
 
 
-def _earlier_line(m) -> str:
+def _earlier_line(m, longest: int = 400) -> str:
     """One earlier message for the reading: the words, or a card's title and first line."""
     who = "Engineer" if m.direction == "In" else "Copilot"
     words = m.text or ""
@@ -653,11 +653,12 @@ def _earlier_line(m) -> str:
         words = " · ".join(
             part for part in (card_.get("title") or words, first) if part
         )
-    return f"{who}: {words[:400]}" if words else ""
+    return f"{who}: {words[:longest]}" if words else ""
 
 
-def earlier_lines(chat) -> str:
-    """The chat's last messages, before the one being read (it is already recorded)."""
+def earlier_lines(chat, longest: int = 400) -> str:
+    """The chat's last messages, before the one being read (it is already recorded), each cut
+    at `longest`."""
     last = frappe.get_all(
         MESSAGE,
         filters={"chat": chat.name},
@@ -667,7 +668,7 @@ def earlier_lines(chat) -> str:
         start=1,
     )
     return "\n".join(
-        line for line in (_earlier_line(m) for m in reversed(last)) if line
+        line for line in (_earlier_line(m, longest) for m in reversed(last)) if line
     )
 
 
@@ -747,7 +748,13 @@ def look_up(
     if not lookup.ready(user):
         return None
     reply, intent["lookup_cost"] = lookup.answer(
-        user, channel, chat, text, memory, earlier_lines(chat), ticket
+        user,
+        channel,
+        chat,
+        text,
+        memory,
+        earlier_lines(chat, lookup.MAX_EARLIER),
+        ticket,
     )
     # the reply is written already: colleague.personalize leaves it as it is
     intent["intent"] = "lookup"

@@ -911,6 +911,35 @@ def _assign_user(
         add_assignment(args, ignore_permissions=ignore_permissions)
 
 
+def check_new_task(project: str, assigned_to: str, due_date, estimated_hours) -> None:
+    """What a person's new task needs: they may add tasks to the project, it has a due date or
+    an estimate, and whoever gets it is an agent on the team, or one they may bring in."""
+    if not can_add_tasks(project):
+        frappe.throw(
+            _("Only people on this project can add tasks to it."),
+            frappe.PermissionError,
+        )
+    require_due_or_estimate(due_date, estimated_hours)
+    if not assigned_to:
+        return
+    if not _is_assignable(assigned_to):
+        frappe.throw(_("{0} is not an active agent.").format(assigned_to))
+    if not _is_project_member(project, assigned_to):
+        _check_can_bring_in(project, assigned_to)
+
+
+def give_new_task(task_doc, assigned_to: str) -> None:
+    """Gives a task just made to someone, after `check_new_task`; they join the project's team
+    when they aren't on it."""
+    project = task_doc.project
+    if not _is_project_member(project, assigned_to):
+        _add_member_for_assignment(project, assigned_to)
+    # a member may add work for a teammate; the rules above already allowed it
+    _assign_user(
+        task_doc, assigned_to, ignore_permissions=not can_manage_project(project)
+    )
+
+
 @frappe.whitelist()
 def add_task(
     project: str,
@@ -932,21 +961,10 @@ def add_task(
     `ai_description`: the description is an unedited "Write with AI" draft.
     """
     project = _resolve_project(str(project))
-    if not can_add_tasks(project):
-        frappe.throw(
-            _("Only people on this project can add tasks to it."),
-            frappe.PermissionError,
-        )
     if not str(task_name or "").strip():
         frappe.throw(_("Task name is required"))
-    require_due_or_estimate(due_date, estimated_hours)
     assigned_to = str(assigned_to or "").strip()
-    manages = can_manage_project(project)
-    if assigned_to and not _is_assignable(assigned_to):
-        frappe.throw(_("{0} is not an active agent.").format(assigned_to))
-    if assigned_to and not _is_project_member(project, assigned_to):
-        _check_can_bring_in(project, assigned_to)
-        _add_member_for_assignment(project, assigned_to)
+    check_new_task(project, assigned_to, due_date, estimated_hours)
     doc = frappe.get_doc(
         {
             "doctype": "Task",
@@ -968,8 +986,8 @@ def add_task(
         }
     )
     doc.insert()
-    # a member may add work for a teammate; the rules above already allowed it
-    _assign_user(doc, assigned_to, ignore_permissions=not manages)
+    if assigned_to:
+        give_new_task(doc, assigned_to)
     _estimate_if_undated(doc)
     doc.reload()
     return _format_task(_task_dict(doc))

@@ -187,6 +187,13 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     return call("helpdesk.api.copilot_chat.show_decision", decision);
   }
 
+  /** words put in the message box from elsewhere (a chat's message); the panel takes them */
+  const composed = ref("");
+  function compose(text: string) {
+    composed.value = text;
+    visible.value = true;
+  }
+
   function toggle() {
     visible.value = !visible.value;
   }
@@ -210,6 +217,8 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     busy,
     pending,
     steps,
+    composed,
+    compose,
     toggle,
     send,
     retry,
