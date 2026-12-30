@@ -277,6 +277,15 @@
               :lead="lead"
               @merged="merged"
             />
+            <LeadCustomer
+              v-if="
+                lead?.customer || (lead?.can_create_customer && !data.from_copy)
+              "
+              :lead-id="leadId"
+              :client="lead.company_name || lead.lead_name || leadId"
+              :customer="lead.customer"
+              @changed="detail.reload()"
+            />
             <section
               class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
               :aria-label="__('Next step')"
@@ -764,6 +773,7 @@ import LeadBilling from "./LeadBilling.vue";
 import LeadNotes from "./LeadNotes.vue";
 import LeadNumbers from "./LeadNumbers.vue";
 import LeadContacts from "./LeadContacts.vue";
+import LeadCustomer from "./LeadCustomer.vue";
 import LeadCallEntry from "./LeadCallEntry.vue";
 import LeadCopyNotice from "./LeadCopyNotice.vue";
 import LucideScrollText from "~icons/lucide/scroll-text";

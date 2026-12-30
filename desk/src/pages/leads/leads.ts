@@ -511,6 +511,22 @@ export function isUsable(n: LeadNumber) {
   return n.status === "Active" || n.status === "Not reachable";
 }
 
+/** The lead's ERPNext Customer (TBO Smart hub-leads-api.md §2.41). */
+export interface LeadCustomer {
+  name: string;
+  customer_name: string;
+  customer_type?: string | null;
+  customer_group?: string | null;
+  territory?: string | null;
+  email_id?: string | null;
+  mobile_no?: string | null;
+  creation?: string;
+  /** its desk form on the ERP site */
+  url?: string;
+  /** the hub's customer of that name, when it has one */
+  hub_customer?: string | null;
+}
+
 export interface LeadDetail {
   lead: LeadRow &
     Partial<LeadForm> &
@@ -532,6 +548,10 @@ export interface LeadDetail {
       won_amount?: number | null;
       /** why it can't be moved to Closed – Won yet (its proposal not sent); absent from an older TBO Smart */
       won_refused?: string | null;
+      /** its customer on the ERP site; absent from an older TBO Smart */
+      customer?: LeadCustomer | null;
+      /** Proposal Sent with its proposal, no customer yet, and theirs to change */
+      can_create_customer?: boolean;
     };
   timeline: LeadTimelineEntry[];
   /** the people added with Add as contact (notes the hub takes off the timeline), newest first */
