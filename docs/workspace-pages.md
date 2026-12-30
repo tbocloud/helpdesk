@@ -1037,8 +1037,8 @@ dialog and the reports (`helpdesk/work_hours.py`):
   shows what is wrong with the days or the notes (the problems show only once it is pressed),
   and nothing is sent until they are fixed. It used to be disabled while anything was invalid,
   so a too-old day left a greyed-out button and no message.
-- **Today's bar on My board** (owner's request, 2026-12-27): `DayProgress.vue`, one card between the
-  title and the columns (not on a project's board), shows the person's own day from
+- **Today's bar on My board** (owner's request, 2026-12-27): `DayProgress.vue`, one slim line between the
+  title and the columns, beside the search box (not on a project's board), shows the person's own day from
   `tasky.api.get_my_day` (`time_sessions.day_progress`). The target is the **day's
   real work hours**, `max_hours(day)`: 10:00 to 18:00 with an hour's lunch is 7, and 8 while no
   lunch is set in HD Work Settings. (Changed 2026-12-28; it was 6, Development Hours per Day, which
