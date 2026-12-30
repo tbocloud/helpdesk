@@ -1,160 +1,73 @@
 <template>
-  <div ref="chatRoot" class="flex h-full min-h-0">
+  <div ref="chatRoot" class="relative flex h-full min-h-0">
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- header -->
       <div
-        class="flex flex-wrap items-center gap-2 border-b border-outline-gray-2 px-4 py-2.5"
+        class="flex items-center gap-2 border-b border-outline-gray-2 py-2.5 pl-3 pr-3 md:pl-5"
       >
         <Button
           class="md:hidden"
           variant="ghost"
-          :label="__('Back')"
-          icon-left="lucide-arrow-left"
+          icon="lucide-arrow-left"
+          :aria-label="__('Back')"
           @click="emit('back')"
         />
         <div v-if="chat" class="min-w-0 flex-1">
-          <div class="truncate text-lg font-semibold text-ink-gray-9">
+          <h2
+            class="truncate text-lg font-semibold leading-snug text-ink-gray-9"
+          >
             {{ chat.contact_name }}
-          </div>
+          </h2>
           <!-- a mail thread's subject (phase 44) -->
           <div
             v-if="chat.mail && chat.subject"
-            class="truncate text-base text-ink-gray-7"
+            class="truncate text-p-sm text-ink-gray-8"
             :title="chat.subject"
           >
             {{ chat.subject }}
           </div>
-          <div class="flex flex-wrap items-center gap-1">
-            <Badge :label="chat.channel" theme="gray" size="sm" />
-            <Badge
-              :label="stateLabel(chat.state)"
-              :theme="chat.state === 'AI talking' ? 'blue' : 'gray'"
-              size="sm"
-            />
-            <Badge
-              v-if="chat.window"
-              :label="windowText"
-              :theme="
-                chat.window.open
-                  ? 'green'
-                  : chat.window.people
-                  ? 'orange'
-                  : 'red'
-              "
-              size="sm"
-            />
-          </div>
+          <div class="truncate text-p-sm text-ink-gray-6">{{ whoHasIt }}</div>
         </div>
-        <div v-if="chat" class="flex flex-wrap gap-2">
+        <div v-if="chat" class="ml-auto flex shrink-0 items-center gap-1.5">
           <Button
             v-if="chat.state === 'AI talking'"
+            variant="outline"
             :label="__('I\'ll answer')"
             :loading="busy === 'take'"
             @click="takeOver"
           />
-          <!-- a chat with a person, given back to the AI: with its ticket or without -->
           <Button
-            v-if="data?.can_give_back"
-            :label="__('Back to the AI')"
-            :loading="busy === 'back'"
-            @click="giveBack"
-          />
-          <Button
-            v-if="data?.can_close"
-            :label="__('Close chat')"
-            :loading="busy === 'close'"
-            @click="closeChat"
-          />
-          <Button
-            v-if="data?.can_move_to_support"
-            :label="__('Move to Support')"
-            :loading="busy === 'move'"
-            @click="confirmMove = true"
-          />
-          <Button
-            v-if="!data?.spam"
-            :label="__('Mark as spam')"
-            :loading="busy === 'spam'"
-            @click="confirmSpam = true"
-          />
-          <Button
-            v-else
+            v-if="data?.spam"
+            variant="outline"
             :label="__('Not spam')"
             :loading="busy === 'spam'"
             @click="clearSpam"
           />
           <Button
-            :label="__('Summarise')"
-            :loading="busy === 'summary'"
-            @click="summarise"
+            v-if="data?.can_close"
+            variant="outline"
+            :label="__('Close chat')"
+            :loading="busy === 'close'"
+            @click="closeChat"
           />
-          <!-- the side column, with the lead, shows on wide screens only -->
+          <Dropdown :options="moreActions" placement="right">
+            <Button
+              variant="ghost"
+              icon="lucide-more-horizontal"
+              :aria-label="__('More actions')"
+              :loading="['summary', 'move', 'back', 'read'].includes(busy)"
+            />
+          </Dropdown>
           <Button
-            v-if="purpose?.can_create_lead && !purpose?.lead"
-            :class="!noInfo && 'lg:hidden'"
-            :label="__('Create lead')"
-            :loading="busy === 'lead'"
-            @click="createLead"
-          />
-          <Button
-            v-if="chat.ticket"
             variant="ghost"
-            :label="__('Ticket #{0}', chat.ticket)"
-            @click="openTicket"
+            icon="lucide-panel-right"
+            :aria-label="__('Details')"
+            :aria-pressed="infoOpen"
+            @click="toggleInfo"
           />
         </div>
       </div>
 
-      <!-- phase 34: the chat's purpose, as the AI read it or a person chose; a person may change it -->
-      <div
-        v-if="purpose"
-        class="flex flex-wrap items-center gap-2 border-b border-outline-gray-1 px-4 py-2 text-p-sm"
-      >
-        <span class="text-ink-gray-5">{{ __("Purpose") }}</span>
-        <Badge
-          v-if="purpose.unsure"
-          :label="__('AI unsure')"
-          theme="orange"
-          size="sm"
-        />
-        <select
-          v-model="chosenPurpose"
-          class="rounded border border-outline-gray-2 px-2 py-1 text-p-sm"
-          :aria-label="__('Change the purpose')"
-          :disabled="busy === 'purpose'"
-          @change="changePurpose"
-        >
-          <option value="" :disabled="!!purpose.purpose">
-            {{ __("Not set") }}
-          </option>
-          <option v-for="c in purpose.choices" :key="c.name" :value="c.name">
-            {{ c.label }}
-          </option>
-        </select>
-        <span v-if="purpose.purpose && !purpose.set_by" class="text-ink-gray-5">
-          {{ __("AI, {0}% sure", String(purpose.sure)) }}
-        </span>
-        <span v-else-if="purpose.set_by" class="text-ink-gray-5">
-          {{ __("set by {0}", purpose.set_by) }}
-        </span>
-        <span v-if="purpose.mode" class="text-ink-gray-5">
-          · {{ __("AI: {0}", modeLabel(purpose.mode)) }}
-        </span>
-        <span
-          v-if="purpose.lead"
-          class="text-ink-gray-5"
-          :class="!noInfo && 'lg:hidden'"
-        >
-          · {{ __("ERP lead {0}", purpose.lead) }}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          :label="__('Read again')"
-          :loading="busy === 'read'"
-          @click="readAgain"
-        />
-      </div>
       <div
         v-if="purpose?.suggestion"
         class="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-blue-1 px-3 py-2 text-p-sm text-ink-gray-8"
@@ -194,8 +107,8 @@
         class="mx-4 mt-2 rounded-lg px-3 py-2 text-p-sm"
         :class="
           notice.ok
-            ? 'bg-surface-green-1 text-ink-green-4'
-            : 'bg-surface-red-1 text-ink-red-4'
+            ? 'bg-surface-green-1 inbox-ok'
+            : 'bg-surface-red-1 inbox-alert'
         "
       >
         {{ notice.text }}
@@ -207,6 +120,7 @@
         :messages="messages"
         :channel-key="chat?.channel_key || ''"
         :contact-name="chat?.contact_name || ''"
+        calm
         @open-mail="openMail"
       >
         <template #top>
@@ -216,13 +130,19 @@
         </template>
       </ChannelChat>
 
-      <!-- reply box, in the channel's look -->
-      <ChatComposer
+      <!-- reply box -->
+      <InboxComposer
         v-model="draft"
         v-model:note="asNote"
-        :channel-key="chat?.channel_key || ''"
         :sending="sending"
         :locked="windowClosed"
+        :placeholder="
+          windowClosed
+            ? __('The reply window is closed')
+            : __('Reply to {0}', chat?.contact_name || __('the customer'))
+        "
+        :hint="timeLeft.text"
+        :hint-class="timeLeft.tone"
         :can-send="
           (!!draft.trim() || attachments.length > 0) &&
           !(windowClosed && !asNote)
@@ -274,7 +194,7 @@
           </div>
           <div
             v-if="fromAI && draft.trim() && !asNote"
-            class="mb-1 text-xs text-ink-blue-3"
+            class="mb-1 text-xs text-ink-gray-6"
           >
             {{ __("The AI's draft: edit it or send it as it is.") }}
           </div>
@@ -328,7 +248,6 @@
             <template #default="{ openFileSelector, uploading }">
               <Button
                 variant="ghost"
-                class="!h-11 !w-11"
                 :aria-label="uploading ? __('Uploading…') : __('Attach a file')"
                 :disabled="uploading || sending || (windowClosed && !asNote)"
                 @click="openFileSelector()"
@@ -340,141 +259,171 @@
               </Button>
             </template>
           </FileUploader>
+          <!-- ready replies are filled in from the chat's ticket -->
+          <Button
+            v-if="chat?.ticket && !windowClosed"
+            variant="ghost"
+            :label="__('Ready replies')"
+            :disabled="sending"
+            @click="readyReplies = true"
+          />
+          <Button
+            v-if="!asNote && !windowClosed"
+            variant="ghost"
+            icon-left="lucide-sparkles"
+            :label="__('AI draft')"
+            :loading="busy === 'draft'"
+            :disabled="sending"
+            @click="aiDraft"
+          />
         </template>
         <template #below>
-          <div class="mt-2 flex flex-wrap items-center gap-3">
-            <Button
-              size="sm"
-              variant="subtle"
-              icon-left="lucide-sparkles"
-              :label="__('AI draft')"
-              :loading="busy === 'draft'"
-              :disabled="sending || asNote || windowClosed"
-              @click="aiDraft"
-            />
-            <span
-              v-if="!asNote && chat?.state === 'AI talking'"
-              class="text-p-sm text-ink-gray-6"
-            >
-              {{ __("Sending takes the chat over from the AI.") }}
-            </span>
-          </div>
+          <p
+            v-if="!asNote && chat?.state === 'AI talking'"
+            class="mt-1.5 text-p-sm text-ink-gray-6"
+          >
+            {{ __("Sending takes the chat over from the AI.") }}
+          </p>
         </template>
-      </ChatComposer>
+      </InboxComposer>
     </div>
 
     <!-- context -->
     <aside
-      v-if="data"
-      class="hidden w-72 shrink-0 overflow-y-auto border-l border-outline-gray-2 px-4 py-3"
-      :class="!noInfo && 'lg:block'"
+      v-if="data && infoOpen"
+      class="inbox-side overflow-y-auto border-l border-outline-gray-2 px-4 pb-4"
+      :class="infoPlace"
       :aria-label="__('About this chat')"
     >
-      <div class="mb-4">
-        <div class="mb-1 text-xs uppercase text-ink-gray-5">
-          {{ __("Contact") }}
-        </div>
-        <div class="text-base text-ink-gray-9">
-          {{ data.contact.name || "—" }}
-        </div>
-        <div v-if="data.contact.phone" class="text-p-sm text-ink-gray-7">
-          {{ data.contact.phone }}
-        </div>
-        <div v-if="data.contact.email" class="text-p-sm text-ink-gray-7">
-          {{ data.contact.email }}
-        </div>
-        <div v-if="data.contact.customer" class="text-p-sm text-ink-gray-7">
-          {{ __("Customer") }}: {{ data.contact.customer }}
-        </div>
-        <div
-          v-if="!data.contact.verified"
-          class="mt-1 text-xs italic text-ink-gray-6"
-        >
-          {{ __("The email or phone was typed in the chat; not verified.") }}
-        </div>
-      </div>
-      <div v-if="data.ticket" class="mb-4">
-        <div class="mb-1 text-xs uppercase text-ink-gray-5">
-          {{ __("Ticket") }}
-        </div>
-        <button
-          type="button"
-          class="text-left text-base text-ink-blue-3 underline"
-          @click="openTicket"
-        >
-          #{{ data.ticket.name }} {{ data.ticket.subject }}
-        </button>
-        <div class="text-p-sm text-ink-gray-7">
-          {{ data.ticket.status }} · {{ data.ticket.priority }}
-        </div>
-        <div v-if="data.ticket.team" class="text-p-sm text-ink-gray-7">
-          {{ __("Team") }}: {{ data.ticket.team }}
-        </div>
-        <div class="text-p-sm text-ink-gray-7">
-          {{ __("With") }}:
-          {{
-            data.ticket.assignees.map((a) => a.name).join(", ") ||
-            __("nobody yet")
-          }}
-        </div>
-      </div>
-      <div v-if="fromTheChat" class="mb-4">
-        <div class="mb-1 text-xs uppercase text-ink-gray-5">
-          {{ __("From the chat") }}
-        </div>
-        <div v-if="purpose.name" class="text-p-sm text-ink-gray-7">
-          {{ __("Name") }}: {{ purpose.name }}
-        </div>
-        <div v-if="purpose.company" class="text-p-sm text-ink-gray-7">
-          {{ __("Company") }}: {{ purpose.company }}
-        </div>
-        <div v-if="purpose.language" class="text-p-sm text-ink-gray-7">
-          {{ __("Language") }}: {{ purpose.language }}
-        </div>
-        <div
-          v-for="(value, key) in purpose.details"
-          :key="key"
-          class="text-p-sm text-ink-gray-7"
-        >
-          {{ key }}: {{ value }}
-        </div>
-      </div>
-      <div
-        v-if="purpose && (purpose.lead || purpose.can_create_lead)"
-        class="mb-4"
-      >
-        <div class="mb-1 text-xs uppercase text-ink-gray-5">
-          {{ __("ERP lead") }}
-        </div>
-        <div v-if="purpose.lead" class="text-p-sm text-ink-gray-8">
-          {{ purpose.lead }}
-          <span v-if="purpose.lead_owner" class="text-ink-gray-5">
-            · {{ purpose.lead_owner }}
-          </span>
-        </div>
+      <div v-if="noInfo" class="flex justify-end pt-2">
         <Button
-          v-else
-          size="sm"
+          variant="ghost"
+          icon="lucide-x"
+          :aria-label="__('Close details')"
+          @click="toggleInfo"
+        />
+      </div>
+      <section v-if="purpose?.can_create_lead && !purpose?.lead">
+        <h3>{{ __("Sales enquiry") }}</h3>
+        <p class="mb-2.5 text-p-sm text-ink-gray-7">
+          {{
+            __("Save the name, number and what they asked as a lead in ERP.")
+          }}
+        </p>
+        <Button
+          variant="solid"
           :label="__('Create lead')"
           :loading="busy === 'lead'"
           @click="createLead"
         />
-      </div>
-      <div v-if="data.earlier.length">
-        <div class="mb-1 text-xs uppercase text-ink-gray-5">
-          {{ __("Earlier tickets") }}
-        </div>
+      </section>
+      <section>
+        <h3>{{ __("Contact") }}</h3>
+        <dl>
+          <dt>{{ __("Name") }}</dt>
+          <dd>{{ purpose?.name || data.contact.name || "—" }}</dd>
+          <template v-if="purpose?.company">
+            <dt>{{ __("Company") }}</dt>
+            <dd>{{ purpose.company }}</dd>
+          </template>
+          <template v-if="data.contact.phone">
+            <dt>{{ __("Phone") }}</dt>
+            <dd>{{ data.contact.phone }}</dd>
+          </template>
+          <template v-if="data.contact.email">
+            <dt>{{ __("Email") }}</dt>
+            <dd>{{ data.contact.email }}</dd>
+          </template>
+          <template v-if="data.contact.customer">
+            <dt>{{ __("Customer") }}</dt>
+            <dd>{{ data.contact.customer }}</dd>
+          </template>
+          <template v-if="purpose?.language">
+            <dt>{{ __("Language") }}</dt>
+            <dd>{{ purpose.language }}</dd>
+          </template>
+          <template v-for="(value, key) in purpose?.details" :key="key">
+            <dt>{{ key }}</dt>
+            <dd>{{ value }}</dd>
+          </template>
+        </dl>
+        <p v-if="!data.contact.verified" class="mt-2 text-xs text-ink-gray-6">
+          {{ __("The email or phone was typed in the chat; not verified.") }}
+        </p>
+      </section>
+      <!-- phase 34: the chat's purpose, as the AI read it or a person chose; a person may change it -->
+      <section v-if="purpose">
+        <h3>{{ __("What it is about") }}</h3>
+        <select
+          v-model="chosenPurpose"
+          class="w-full rounded-lg border border-outline-gray-3 bg-surface-base px-2 py-1.5 text-p-sm text-ink-gray-9"
+          :aria-label="__('Change the purpose')"
+          :disabled="busy === 'purpose'"
+          @change="changePurpose"
+        >
+          <option value="" :disabled="!!purpose.purpose">
+            {{ __("Not set") }}
+          </option>
+          <option v-for="c in purpose.choices" :key="c.name" :value="c.name">
+            {{ c.label }}
+          </option>
+        </select>
+        <p v-if="purposeNote" class="mt-1.5 text-xs text-ink-gray-6">
+          {{ purposeNote }}
+        </p>
+        <p v-if="purpose.lead" class="mt-1.5 text-p-sm text-ink-gray-8">
+          {{ __("ERP lead {0}", purpose.lead)
+          }}{{ purpose.lead_owner ? ` · ${purpose.lead_owner}` : "" }}
+        </p>
+      </section>
+      <section>
+        <h3>{{ __("Ticket") }}</h3>
+        <template v-if="data.ticket">
+          <button type="button" class="inbox-link" @click="openTicket">
+            #{{ data.ticket.name }} {{ data.ticket.subject }}
+          </button>
+          <p class="mt-1 text-p-sm text-ink-gray-7">
+            {{ data.ticket.status }} · {{ data.ticket.priority }}
+          </p>
+          <dl class="mt-2">
+            <template v-if="data.ticket.team">
+              <dt>{{ __("Team") }}</dt>
+              <dd>{{ data.ticket.team }}</dd>
+            </template>
+            <dt>{{ __("With") }}</dt>
+            <dd>
+              {{
+                data.ticket.assignees.map((a) => a.name).join(", ") ||
+                __("Nobody yet")
+              }}
+            </dd>
+          </dl>
+        </template>
+        <p v-else class="text-p-sm text-ink-gray-6">
+          {{ __("No ticket yet.") }}
+        </p>
+      </section>
+      <section v-if="data.earlier.length">
+        <h3>{{ __("Earlier tickets") }}</h3>
         <button
           v-for="t in data.earlier"
           :key="t.name"
           type="button"
-          class="block text-left text-p-sm text-ink-blue-3 underline"
+          class="inbox-link mb-1 block"
           @click="openTicket(t.name)"
         >
           #{{ t.name }} {{ t.subject }} ({{ t.status }})
         </button>
-      </div>
+      </section>
     </aside>
+
+    <SavedRepliesSelectorModal
+      v-if="chat?.ticket"
+      v-model="readyReplies"
+      doctype="HD Ticket"
+      :ticket-id="chat.ticket"
+      @apply="useReadyReply"
+    />
 
     <Dialog v-model="templatesOpen" :options="{ title: __('Send a template') }">
       <template #body-content>
@@ -580,15 +529,17 @@
 <script setup lang="ts">
 import { useChatInfo } from "@/composables/chatInfo";
 import ChannelChat from "@/components/channel-chat/ChannelChat.vue";
-import ChatComposer from "@/components/channel-chat/ChatComposer.vue";
+import InboxComposer from "@/components/inbox/InboxComposer.vue";
+import { leftLabel, minutesLeft, urgencyOf } from "@/components/inbox/inbox";
+import { SavedRepliesSelectorModal } from "@/components";
 import type { ChatMessage } from "@/components/channel-chat/types";
 import { __ } from "@/translation";
-import { errorText } from "@/utils";
+import { errorText, htmlToText } from "@/utils";
 import { globalStore } from "@/stores/globalStore";
 import {
-  Badge,
   Button,
   Dialog,
+  Dropdown,
   FileUploader,
   LoadingIndicator,
   call,
@@ -604,7 +555,7 @@ import {
 } from "vue";
 import { useRouter } from "vue-router";
 import LucidePaperclip from "~icons/lucide/paperclip";
-import { peopleLeft, type ReplyWindow } from "./replyWindow";
+import type { ReplyWindow } from "./replyWindow";
 
 const API = "helpdesk.api.messages";
 // live updates do the work; this only covers a lost socket
@@ -669,7 +620,7 @@ type Purpose = {
   choices: { name: string; label: string }[];
 };
 
-const { chatRoot, noInfo } = useChatInfo();
+const { chatRoot, noInfo, infoOpen, infoPlace, toggleInfo } = useChatInfo();
 const props = defineProps<{ name: string }>();
 const emit = defineEmits<{ (e: "back"): void; (e: "changed"): void }>();
 const router = useRouter();
@@ -689,6 +640,8 @@ const busy = ref<
   | "draft"
   | "lead"
   | "summary"
+  | "back"
+  | "close"
 >("");
 // phase 34: the purpose shown in the picker, and whether the box holds the AI's draft
 const chosenPurpose = ref("");
@@ -708,6 +661,7 @@ const draft = ref("");
 const asNote = ref(false);
 const confirmMove = ref(false);
 const confirmSpam = ref(false);
+const readyReplies = ref(false);
 const view = ref<InstanceType<typeof ChannelChat> | null>(null);
 // "Show the whole mail" (phase 44)
 const mailOpen = ref(false);
@@ -716,14 +670,6 @@ const mailHtml = ref("");
 
 const chat = computed(() => data.value?.conversation || null);
 const purpose = computed(() => data.value?.purpose || null);
-// what the customer gave in the chat: name, company, language and the purpose's details
-const fromTheChat = computed(() => {
-  const p = purpose.value;
-  return (
-    !!p &&
-    !!(p.name || p.company || p.language || Object.keys(p.details || {}).length)
-  );
-});
 const messages = computed(() => data.value?.messages || []);
 const windowClosed = computed(
   () =>
@@ -748,13 +694,73 @@ const peopleUntil = computed(() =>
     ? dayjs(chat.value.window.people_until).format("D MMM, HH:mm")
     : ""
 );
-const windowText = computed(() => {
-  const w = chat.value?.window;
-  if (!w) return "";
-  if (w.people) return peopleLeft(w.people_until || null);
-  if (!w.open) return __("Window closed");
-  const hours = Math.max(dayjs(w.closes_at).diff(dayjs(), "hour"), 0);
-  return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));
+// the channel, and who answers it now
+const whoHasIt = computed(() => {
+  if (!chat.value) return "";
+  const people = (data.value?.ticket?.assignees || []).map((a) => a.name);
+  const who =
+    chat.value.state === "AI talking"
+      ? __("the AI is answering")
+      : chat.value.state === "Closed"
+      ? __("closed")
+      : people.length
+      ? __("with {0}", people.join(", "))
+      : __("nobody has it yet");
+  return `${chat.value.channel} · ${who}`;
+});
+const timeLeft = computed(() => {
+  const w = chat.value?.window || null;
+  const minutes = minutesLeft(w);
+  if (minutes === null)
+    return { text: w ? __("Reply time is over") : "", tone: "" };
+  const urgency = urgencyOf(minutes);
+  return {
+    text: leftLabel(minutes),
+    tone: urgency === "fine" ? "" : `inbox-time-${urgency}`,
+  };
+});
+const purposeNote = computed(() => {
+  const p = purpose.value;
+  if (!p) return "";
+  const read = p.unsure
+    ? __("The AI is not sure; please choose.")
+    : p.set_by
+    ? __("Set by {0}", p.set_by)
+    : p.purpose
+    ? __("The AI chose this, {0}% sure", String(p.sure))
+    : "";
+  return [read, p.mode && __("AI: {0}", modeLabel(p.mode))]
+    .filter(Boolean)
+    .join(" · ");
+});
+// what is needed less often, behind one button
+const moreActions = computed(() => {
+  const d = data.value;
+  const action = (label: string, onClick: () => void, show = true) =>
+    show ? [{ label, onClick }] : [];
+  return [
+    ...action(
+      __("Open ticket #{0}", chat.value?.ticket || ""),
+      () => openTicket(),
+      !!chat.value?.ticket
+    ),
+    ...action(__("Summarise"), summarise),
+    // the side column, with the lead, shows on wide screens only
+    ...action(
+      __("Create lead"),
+      createLead,
+      !!purpose.value?.can_create_lead && !purpose.value?.lead
+    ),
+    ...action(__("Read the purpose again"), readAgain, !!purpose.value),
+    // a chat with a person, given back to the AI: with its ticket or without
+    ...action(__("Back to the AI"), giveBack, !!d?.can_give_back),
+    ...action(
+      __("Move to Support"),
+      () => (confirmMove.value = true),
+      !!d?.can_move_to_support
+    ),
+    ...action(__("Mark as spam"), () => (confirmSpam.value = true), !d?.spam),
+  ];
 });
 
 async function load(scroll = false) {
@@ -870,6 +876,12 @@ async function aiDraft() {
   } finally {
     busy.value = "";
   }
+}
+
+function useReadyReply(html: string) {
+  const text = htmlToText(html).trim();
+  // under what the person already wrote, never over it
+  draft.value = draft.value.trim() ? `${draft.value.trimEnd()}\n${text}` : text;
 }
 
 function useLaterDraft() {
@@ -1131,16 +1143,6 @@ function openTicket(name?: string | Event) {
   const ticket = typeof name === "string" ? name : chat.value?.ticket;
   if (ticket)
     router.push({ name: "TicketAgent", params: { ticketId: ticket } });
-}
-
-function stateLabel(state: string) {
-  return (
-    {
-      "AI talking": __("AI talking"),
-      "With a person": __("With a person"),
-      Closed: __("Closed"),
-    }[state] || state
-  );
 }
 
 // a new message in this chat (or a delivery tick) reloads it at once

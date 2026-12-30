@@ -1,13 +1,6 @@
 <template>
   <div class="flex h-full flex-col">
-    <LayoutHeader
-      :title="__('Messages')"
-      :subtitle="
-        __(
-          'WhatsApp, Instagram, Facebook and the website chat: the AI answers first, then you.'
-        )
-      "
-    >
+    <LayoutHeader :title="__('Messages')" :subtitle="subtitle">
       <template #right-header>
         <Button
           v-if="auth.isAdmin || auth.isManager"
@@ -30,7 +23,7 @@
     <div class="flex min-h-0 flex-1">
       <!-- the conversations -->
       <section
-        class="flex w-full flex-col border-r border-outline-gray-2 md:w-80 md:shrink-0"
+        class="flex w-full flex-col border-r border-outline-gray-2 bg-surface-base md:w-[22.5rem] md:shrink-0"
         :class="{ 'hidden md:flex': selected }"
         :aria-label="__('Conversations')"
       >
@@ -39,7 +32,7 @@
           v-if="failedEvents"
           href="/app/hd-chatwoot-event?status=Failed"
           target="_blank"
-          class="mx-3 mt-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm text-ink-red-4 hover:underline"
+          class="mx-4 mt-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm inbox-alert hover:underline"
         >
           {{
             __(
@@ -49,153 +42,93 @@
             )
           }}
         </a>
-        <div class="flex flex-wrap gap-1 px-3 pt-3">
-          <Button
-            v-for="v in views"
+        <div
+          class="flex items-stretch gap-5 border-b border-outline-gray-2 px-4"
+        >
+          <button
+            v-for="v in tabs"
             :key="v.value"
-            size="sm"
-            :variant="view === v.value ? 'solid' : 'subtle'"
-            :label="v.label"
+            type="button"
+            class="inbox-tab"
+            :aria-pressed="view === v.value"
             @click="setView(v.value)"
-          />
+          >
+            {{ v.label }}
+          </button>
+          <Dropdown :options="moreViews" placement="right">
+            <button
+              type="button"
+              class="inbox-tab inline-flex items-center gap-1"
+              :aria-pressed="!!moreLabel"
+            >
+              {{ moreLabel || __("More") }}
+              <LucideChevronDown class="size-3.5" aria-hidden="true" />
+            </button>
+          </Dropdown>
         </div>
-        <div class="px-3 py-2">
+        <div class="flex gap-2 px-4 py-3">
           <TextInput
             v-model="search"
+            class="min-w-0 flex-1"
             type="search"
-            :placeholder="__('Search name, phone, text or ticket')"
+            :placeholder="__('Name, phone, text or ticket')"
+            :aria-label="__('Search')"
             :debounce="400"
           />
+          <select
+            v-model="channel"
+            class="h-8 w-32 shrink-0 rounded border-0 bg-surface-gray-2 py-0 pl-2 pr-7 text-p-sm text-ink-gray-8"
+            :aria-label="__('Channel')"
+          >
+            <option value="">{{ __("All channels") }}</option>
+            <option v-for="c in channels" :key="c.value" :value="c.value">
+              {{ c.label }}
+            </option>
+          </select>
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto">
+        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           <div
             v-if="loading && !rows.length"
-            class="p-4 text-p-sm text-ink-gray-5"
+            class="px-2 py-4 text-p-sm text-ink-gray-6"
           >
             {{ __("Loading…") }}
           </div>
           <div
-            v-else-if="loadError"
-            class="m-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm text-ink-red-4"
+            v-if="loadError"
+            class="m-2 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm inbox-alert"
+            role="alert"
           >
             {{ loadError }}
           </div>
-          <div v-else-if="!rows.length" class="p-4 text-p-sm text-ink-gray-5">
-            {{ __("No conversations here.") }}
+          <div
+            v-else-if="!loading && !rows.length"
+            class="px-2 py-4 text-p-sm text-ink-gray-6"
+          >
+            {{
+              view === "answer" && !search && !channel
+                ? __("Nobody is waiting for a reply.")
+                : __("No conversations here.")
+            }}
           </div>
-          <template v-for="(r, i) in rows" :key="r.name">
+          <template v-for="(r, i) in rows" :key="r.key">
             <h2
               v-if="r.group && r.group !== rows[i - 1]?.group"
-              class="sticky top-0 z-[1] border-b border-outline-gray-1 bg-surface-gray-1 px-3 py-1.5 text-xs font-semibold"
-              :class="r.group === 'soon' ? 'text-ink-red-4' : 'text-ink-gray-6'"
+              class="px-2 pb-1.5 pt-3 text-xs font-semibold text-ink-gray-6"
             >
               {{ groupLabel(r.group) }}
             </h2>
-            <button
-              type="button"
-              class="flex w-full gap-3 border-b border-outline-gray-1 px-3 py-2.5 text-left hover:bg-surface-gray-2"
-              :class="{ 'bg-surface-gray-2': selected === r.name }"
-              @click="open(r.name)"
-            >
-              <Avatar :label="r.contact_name" size="lg" shape="circle" />
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2">
-                  <span
-                    class="truncate text-base text-ink-gray-9"
-                    :class="{ 'font-semibold': r.unread }"
-                    >{{ r.contact_name }}</span
-                  >
-                  <span
-                    v-if="r.unread"
-                    class="size-2 shrink-0 rounded-full bg-surface-blue-3"
-                    :aria-label="__('Unread')"
-                  />
-                  <span class="ml-auto shrink-0 text-xs text-ink-gray-5">{{
-                    r.last_message_at ? timeAgo(r.last_message_at) : ""
-                  }}</span>
-                </div>
-                <!-- a mail thread's subject (phase 44) -->
-                <div
-                  v-if="r.mail && r.subject"
-                  class="truncate text-p-sm font-medium text-ink-gray-8"
-                >
-                  {{ r.subject }}
-                </div>
-                <div class="truncate text-p-sm text-ink-gray-6">
-                  {{ r.last_message || "—" }}
-                </div>
-                <div class="mt-1 flex flex-wrap items-center gap-1">
-                  <Badge :label="r.channel" theme="gray" size="sm">
-                    <template v-if="r.mail" #prefix>
-                      <LucideMail class="size-3" aria-hidden="true" />
-                    </template>
-                  </Badge>
-                  <Badge
-                    v-if="r.state === 'AI talking'"
-                    :label="__('AI talking')"
-                    theme="blue"
-                    size="sm"
-                  />
-                  <Badge
-                    v-if="r.window"
-                    :label="windowLabel(r.window)"
-                    :theme="
-                      r.window.open
-                        ? 'green'
-                        : r.window.people
-                        ? 'orange'
-                        : 'red'
-                    "
-                    size="sm"
-                  />
-                  <!-- waiting for a person's reply longer than the response target -->
-                  <Badge
-                    v-if="r.overdue"
-                    :label="__('Waiting {0}', waitedLabel(r.waiting_minutes))"
-                    theme="red"
-                    size="sm"
-                  />
-                  <Badge
-                    v-if="r.spam"
-                    :label="__('Spam')"
-                    theme="orange"
-                    size="sm"
-                  />
-                  <!-- phase 34: what the chat is about, as the AI read it or a person chose -->
-                  <Badge
-                    v-if="r.purpose"
-                    :label="r.purpose"
-                    theme="green"
-                    size="sm"
-                  />
-                  <Badge
-                    v-else-if="r.purpose_unsure"
-                    :label="__('AI unsure')"
-                    theme="orange"
-                    size="sm"
-                  />
-                  <Badge
-                    v-if="r.ai_draft"
-                    :label="__('AI draft')"
-                    theme="blue"
-                    size="sm"
-                  />
-                  <Badge
-                    v-if="r.ai_suggestion"
-                    :label="__('AI suggests: {0}', r.ai_suggestion)"
-                    theme="blue"
-                    size="sm"
-                  />
-                </div>
-              </div>
-            </button>
+            <InboxListRow
+              :row="r"
+              :open="selected === r.key"
+              @click="open(r.key)"
+            />
           </template>
-          <div v-if="nextCursor" class="p-3">
+          <div v-if="hasMore" class="p-2">
             <Button
               :label="__('More')"
               class="w-full"
               :loading="loading"
-              @click="loadMore"
+              @click="load(true)"
             />
           </div>
         </div>
@@ -203,13 +136,21 @@
 
       <!-- the chat -->
       <section
-        class="min-w-0 flex-1"
+        class="min-w-0 flex-1 bg-surface-base"
         :class="{ 'hidden md:flex': !selected, flex: selected }"
         :aria-label="__('Chat')"
       >
-        <ChatThread
-          v-if="selected"
+        <CustomerChatThread
+          v-if="selected.startsWith(ERP_KEY)"
           :key="selected"
+          :name="selected.slice(ERP_KEY.length)"
+          class="min-w-0 flex-1"
+          @back="close"
+          @changed="refreshList"
+        />
+        <ChatThread
+          v-else-if="selected"
+          :key="`m-${selected}`"
           :name="selected"
           class="min-w-0 flex-1"
           @back="close"
@@ -217,7 +158,7 @@
         />
         <div
           v-else
-          class="flex flex-1 items-center justify-center p-8 text-p-base text-ink-gray-5"
+          class="flex flex-1 items-center justify-center p-8 text-p-base text-ink-gray-6"
         >
           {{ __("Pick a conversation.") }}
         </div>
@@ -232,23 +173,22 @@ import { useAuthStore } from "@/stores/auth";
 import { globalStore } from "@/stores/globalStore";
 import { useDebounceFn } from "@vueuse/core";
 import { __ } from "@/translation";
-import { errorText, timeAgo } from "@/utils";
-import {
-  Avatar,
-  Badge,
-  Button,
-  TextInput,
-  call,
-  dayjs,
-  usePageMeta,
-} from "frappe-ui";
+import { errorText } from "@/utils";
+import InboxListRow from "@/components/inbox/InboxListRow.vue";
+import { sortRows, type InboxRow } from "@/components/inbox/inbox";
+import CustomerChatThread from "@/pages/customer-chats/CustomerChatThread.vue";
+import { Button, Dropdown, TextInput, call, usePageMeta } from "frappe-ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import LucideMail from "~icons/lucide/mail";
+import LucideChevronDown from "~icons/lucide/chevron-down";
 import ChatThread from "./ChatThread.vue";
-import { peopleLeft, type ReplyWindow } from "./replyWindow";
+import type { ReplyWindow } from "./replyWindow";
 
 const API = "helpdesk.api.messages";
+const ERP_API = "helpdesk.api.customer_chats";
+// an ERP chat's place in the address and the list: its name after this
+const ERP_KEY = "erp:";
+const ERP = "erp";
 // live updates do the work; this only covers a lost socket
 const REFRESH_MS = 60000;
 const NOTIFY_KEY = "hd-messages-notify";
@@ -257,6 +197,8 @@ type Row = {
   name: string;
   contact_name: string;
   channel: string;
+  channel_key: string;
+  assignees: { user: string; name: string }[];
   last_message: string;
   last_message_at: string | null;
   unread: boolean;
@@ -275,22 +217,65 @@ type Row = {
   mail: boolean;
   subject: string;
 };
+type ErpRow = {
+  name: string;
+  customer: string;
+  user: string;
+  title: string;
+  state: string;
+  asked_for_person: boolean;
+  assignees: { user: string; name: string }[];
+  last_message: string;
+  last_message_at: string | null;
+};
+type Page<T> = { data: T[]; next_cursor: number | null };
 
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 
-const views = computed(() => {
+const tabs = [
+  { value: "answer", label: __("To answer") },
+  { value: "mine", label: __("Mine") },
+  { value: "ai", label: __("With the AI") },
+];
+const otherViews = computed(() => {
   const all = [
-    { value: "answer", label: __("To answer") },
-    { value: "mine", label: __("Mine") },
     { value: "team", label: __("My teams") },
     { value: "unassigned", label: __("Unassigned") },
-    { value: "ai", label: __("AI talking") },
     { value: "spam", label: __("Spam") },
   ];
   if (auth.isAdmin || auth.isManager)
     all.push({ value: "all", label: __("All") });
+  return all;
+});
+const moreViews = computed(() =>
+  otherViews.value.map((v) => ({
+    label: v.label,
+    onClick: () => setView(v.value),
+  }))
+);
+const moreLabel = computed(
+  () => otherViews.value.find((v) => v.value === view.value)?.label || ""
+);
+
+// the customers' ERP chats beside the channels, for those who may see them
+const ERP_VIEWS: Record<string, string> = {
+  answer: "waiting",
+  mine: "mine",
+  ai: "ai",
+  all: "all",
+};
+const channels = computed(() => {
+  const all = [
+    { value: "Channel::Whatsapp", label: __("WhatsApp") },
+    { value: "Channel::Instagram", label: __("Instagram") },
+    { value: "Channel::FacebookPage", label: __("Facebook") },
+    { value: "Channel::WebWidget", label: __("Website") },
+    { value: "Channel::Email", label: __("Email") },
+  ];
+  if (auth.canUseCustomerChats)
+    all.push({ value: ERP, label: __("ERP support") });
   return all;
 });
 
@@ -300,36 +285,144 @@ const asView = (value: unknown) =>
 const view = ref<string>(asView(route.query.view));
 const search = ref("");
 const selected = ref<string>((route.query.c as string) || "");
-const rows = ref<Row[]>([]);
-const nextCursor = ref<number | null>(null);
+const channel = ref("");
+const messageRows = ref<InboxRow[]>([]);
+const erpRows = ref<InboxRow[]>([]);
+const messagesNext = ref<number | null>(null);
+const erpNext = ref<number | null>(null);
+const hasMore = computed(
+  () => messagesNext.value != null || erpNext.value != null
+);
+const rows = computed(() =>
+  sortRows([...messageRows.value, ...erpRows.value], view.value === "answer")
+);
+const subtitle = computed(() => {
+  const soon = rows.value.filter((r) => r.group === "soon").length;
+  if (view.value !== "answer" || !soon)
+    return auth.canUseCustomerChats
+      ? __(
+          "WhatsApp, Instagram, Facebook, website and ERP support in one place."
+        )
+      : __("WhatsApp, Instagram, Facebook and the website chat in one place.");
+  return soon === 1
+    ? __("1 chat needs a reply within 4 hours.")
+    : __("{0} chats need a reply within 4 hours.", String(soon));
+});
 
 const loading = ref(false);
 const loadError = ref("");
 // a slower, older answer never overwrites a newer one (a view switched while it loaded)
 let asked = 0;
 
-async function load(cursor = 0) {
+const names = (people: { name: string }[]) =>
+  (people || []).map((p) => p.name).join(", ");
+
+function messageRow(r: Row): InboxRow {
+  return {
+    key: r.name,
+    source: "messages",
+    name: r.name,
+    title: r.contact_name,
+    channelKey: r.channel_key,
+    channel: r.channel,
+    subject: r.mail ? r.subject : "",
+    preview: r.last_message,
+    at: r.last_message_at,
+    unread: r.unread,
+    window: r.window,
+    group: r.group,
+    about: r.purpose,
+    people:
+      r.state === "AI talking"
+        ? __("The AI")
+        : names(r.assignees) || __("Nobody yet"),
+    flag: flagOf(r),
+  };
+}
+
+function flagOf(r: Row) {
+  if (r.spam) return __("Spam");
+  if (r.overdue) return __("Late");
+  if (r.ai_suggestion) return __("AI suggestion");
+  if (r.ai_draft) return __("AI draft");
+  return r.purpose_unsure ? __("Check purpose") : "";
+}
+
+function erpRow(r: ErpRow): InboxRow {
+  return {
+    key: ERP_KEY + r.name,
+    source: "erp",
+    name: r.name,
+    title: r.customer || r.user,
+    channelKey: ERP,
+    channel: __("ERP support"),
+    subject: r.title,
+    preview: r.last_message,
+    at: r.last_message_at,
+    unread: false,
+    window: null,
+    group: view.value === "answer" ? "waiting" : "",
+    about: __("ERP support"),
+    people: names(r.assignees) || r.user,
+    flag: r.asked_for_person ? __("Asked for a person") : "",
+  };
+}
+
+/** The first page of both lists, or with `more` the next of each. One list failing leaves the
+ * other's chats shown, with the reason above them. */
+async function load(more = false) {
   const ask = ++asked;
   loading.value = true;
-  try {
-    const data = (await call(`${API}.get_conversations`, {
-      view: view.value,
-      search: search.value,
-      cursor,
-    })) as { data: Row[]; next_cursor: number | null };
-    if (ask !== asked) return;
-    rows.value = cursor ? [...rows.value, ...data.data] : data.data;
-    nextCursor.value = data.next_cursor;
-    loadError.value = "";
-  } catch (err) {
-    if (ask === asked) loadError.value = errorText(err, __("Not loaded"));
-  } finally {
-    if (ask === asked) loading.value = false;
+  const erpView = auth.canUseCustomerChats ? ERP_VIEWS[view.value] : undefined;
+  const wantMessages =
+    channel.value !== ERP && (!more || messagesNext.value != null);
+  const wantErp =
+    !!erpView &&
+    (!channel.value || channel.value === ERP) &&
+    (!more || erpNext.value != null);
+  const [messages, erp] = await Promise.allSettled([
+    wantMessages
+      ? (call(`${API}.get_conversations`, {
+          view: view.value,
+          search: search.value,
+          channel: channel.value,
+          cursor: more ? messagesNext.value : 0,
+        }) as Promise<Page<Row>>)
+      : null,
+    wantErp
+      ? (call(`${ERP_API}.get_customer_chats`, {
+          view: erpView,
+          search: search.value,
+          cursor: more ? erpNext.value : 0,
+        }) as Promise<Page<ErpRow>>)
+      : null,
+  ]);
+  if (ask !== asked) return;
+  const failed = [messages, erp].find((r) => r.status === "rejected");
+  loadError.value = failed
+    ? errorText((failed as PromiseRejectedResult).reason, __("Not loaded"))
+    : "";
+  if (messages.status === "fulfilled" && (messages.value || !more)) {
+    const page = (messages.value?.data || []).map(messageRow);
+    messageRows.value = more ? joined(messageRows.value, page) : page;
+    messagesNext.value = messages.value?.next_cursor ?? null;
   }
+  if (erp.status === "fulfilled" && (erp.value || !more)) {
+    const page = (erp.value?.data || []).map(erpRow);
+    erpRows.value = more ? joined(erpRows.value, page) : page;
+    erpNext.value = erp.value?.next_cursor ?? null;
+  }
+  loading.value = false;
+}
+
+// a chat that moved between two pages meanwhile shows once
+function joined(before: InboxRow[], page: InboxRow[]) {
+  const fresh = new Set(page.map((r) => r.key));
+  return [...before.filter((r) => !fresh.has(r.key)), ...page];
 }
 
 function refreshList() {
-  load(0);
+  load();
 }
 
 // phase 36.1: deliveries from TBO Chat that were not processed (admins may read the event log)
@@ -350,10 +443,6 @@ async function loadFailedEvents() {
   }
 }
 
-function loadMore() {
-  if (nextCursor.value != null) load(nextCursor.value);
-}
-
 function setView(value: string) {
   view.value = value;
 }
@@ -366,22 +455,10 @@ function close() {
   selected.value = "";
 }
 
-function windowLabel(window: ReplyWindow) {
-  if (window.people) return peopleLeft(window.people_until || null);
-  if (!window.open) return __("Window closed");
-  const hours = Math.max(dayjs(window.closes_at).diff(dayjs(), "hour"), 0);
-  return hours < 1 ? __("Closes soon") : __("Closes in {0} h", String(hours));
-}
-
-function groupLabel(group: Row["group"]) {
-  if (group === "soon") return __("Reply before time runs out");
+function groupLabel(group: InboxRow["group"]) {
+  if (group === "soon") return __("Reply soon");
   if (group === "over") return __("Reply time is over");
-  return __("Waiting for a reply");
-}
-
-function waitedLabel(minutes: number) {
-  if (minutes < 60) return __("{0} min", String(minutes));
-  return __("{0} h", String(Math.floor(minutes / 60)));
+  return __("Waiting");
 }
 
 // the view and the open chat stay in the address, so a link or a reload keeps them
@@ -390,7 +467,13 @@ watch([view, selected], () => {
     query: { ...route.query, view: view.value, c: selected.value || undefined },
   });
 });
-watch([view, search], refreshList);
+watch([view, search, channel], () => {
+  // the last view's rows never stand under the new view's name
+  messageRows.value = [];
+  erpRows.value = [];
+  messagesNext.value = erpNext.value = null;
+  refreshList();
+});
 // a link to a view or a chat, while this page is open (Copilot's Today card)
 watch(
   () => route.query,
@@ -463,13 +546,20 @@ onMounted(() => {
   // the server checks this person may read conversations before letting them in
   $socket?.emit("doctype_subscribe", "HD Chat Conversation");
   $socket?.on("helpdesk:chat-message", onLive);
+  // sent to each person who may see the ERP chats (their own room)
+  $socket?.on("helpdesk:customer-chat", refreshSoon);
   timer = window.setInterval(refreshList, REFRESH_MS);
 });
 onBeforeUnmount(() => {
   $socket?.off("helpdesk:chat-message", onLive);
+  $socket?.off("helpdesk:customer-chat", refreshSoon);
   $socket?.emit("doctype_unsubscribe", "HD Chat Conversation");
   window.clearInterval(timer);
 });
 
 usePageMeta(() => ({ title: __("Messages") }));
 </script>
+
+<style>
+@import "@/components/inbox/tabs.css";
+</style>

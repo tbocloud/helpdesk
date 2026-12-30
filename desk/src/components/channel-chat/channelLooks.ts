@@ -6,7 +6,12 @@ import { __ } from "@/translation";
  * images. The colours themselves are in ChannelChat.vue's styles (light and dark), each pair
  * checked for contrast (text 4.5:1, ticks and icons 3:1).
  */
-export type LookName = "whatsapp" | "instagram" | "messenger" | "plain";
+export type LookName =
+  | "whatsapp"
+  | "instagram"
+  | "messenger"
+  | "plain"
+  | "calm";
 
 export type Look = {
   name: LookName;
@@ -57,6 +62,15 @@ const LOOKS: Record<LookName, Omit<Look, "label">> = {
     dayChip: false,
     send: "word",
   },
+  // the inbox: one quiet look for every channel; the row and the header name the channel
+  calm: {
+    name: "calm",
+    timeInside: false,
+    avatars: false,
+    seen: "word",
+    dayChip: true,
+    send: "word",
+  },
 };
 
 // Chatwoot's channel types (helpdesk.chatwoot_bridge.CHANNEL_LABELS)
@@ -78,8 +92,11 @@ const LABELS: Record<string, string> = {
   "Channel::Email": "Email",
 };
 
-export function lookOf(channelKey: string | null | undefined): Look {
-  const name = BY_CHANNEL[channelKey || ""] || "plain";
+export function lookOf(
+  channelKey: string | null | undefined,
+  calm = false
+): Look {
+  const name = calm ? "calm" : BY_CHANNEL[channelKey || ""] || "plain";
   return { ...LOOKS[name], label: channelLabel(channelKey) };
 }
 
