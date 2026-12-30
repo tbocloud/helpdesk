@@ -114,6 +114,50 @@
                 )
           }}
         </p>
+        <div
+          v-else
+          class="mx-4 mt-5 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 md:mx-8"
+        >
+          <TextInput
+            v-model="search"
+            type="search"
+            size="md"
+            class="w-full md:w-80"
+            :placeholder="
+              projectId
+                ? __('Search tasks or people')
+                : __('Search tasks or projects')
+            "
+            :aria-label="__('Search the board')"
+          >
+            <template #prefix>
+              <LucideSearch
+                class="size-[18px] text-ink-gray-6"
+                aria-hidden="true"
+              />
+            </template>
+          </TextInput>
+          <p class="text-p-sm text-ink-gray-6" role="status">
+            <template v-if="searchWords.length">
+              {{
+                shownCount
+                  ? __(
+                      "{0} of {1} tasks",
+                      String(shownCount),
+                      String(totalTasks)
+                    )
+                  : __("No matching tasks")
+              }}
+            </template>
+          </p>
+          <Button
+            v-if="searchWords.length"
+            variant="ghost"
+            :label="__('Clear')"
+            :aria-label="__('Clear the search')"
+            @click="search = ''"
+          />
+        </div>
 
         <div
           ref="board"
@@ -178,10 +222,10 @@
               <span
                 class="min-w-[24px] rounded-full bg-surface-base px-[7px] py-0.5 text-center text-xs font-semibold tabular-nums text-ink-gray-9 shadow-[0_1px_2px_rgb(15_23_42/0.06)]"
                 :aria-label="
-                  __('{0} tasks', String(columnTasks[col.key]?.length ?? 0))
+                  __('{0} tasks', String(shownTasks[col.key]?.length ?? 0))
                 "
               >
-                {{ columnTasks[col.key]?.length ?? 0 }}
+                {{ shownTasks[col.key]?.length ?? 0 }}
               </span>
             </header>
 
@@ -190,7 +234,7 @@
               role="list"
             >
               <div
-                v-if="!columnTasks[col.key]?.length"
+                v-if="!shownTasks[col.key]?.length"
                 class="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-outline-gray-3 bg-surface-gray-1 px-6 py-6 text-center text-[13px] text-ink-gray-6"
               >
                 <component
@@ -200,7 +244,9 @@
                   aria-hidden="true"
                 />
                 {{
-                  col.key === "Completed"
+                  columnTasks[col.key]?.length
+                    ? __("No matching tasks")
+                    : col.key === "Completed"
                     ? __("Drop a task here to complete it")
                     : col.key === ON_HOLD
                     ? __("Drop a task here to put it on hold")
@@ -209,7 +255,7 @@
               </div>
 
               <article
-                v-for="task in columnTasks[col.key]"
+                v-for="task in shownTasks[col.key]"
                 :key="task.name"
                 role="listitem"
                 :draggable="col.key !== 'Completed'"
@@ -585,7 +631,14 @@ import { errorText } from "@/utils";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { useLocalStorage } from "@vueuse/core";
-import { Button, Dropdown, call, createResource, toast } from "frappe-ui";
+import {
+  Button,
+  Dropdown,
+  TextInput,
+  call,
+  createResource,
+  toast,
+} from "frappe-ui";
 import { computed, onUnmounted, ref, watch } from "vue";
 import LucideAlarmClock from "~icons/lucide/alarm-clock";
 import LucideArrowRight from "~icons/lucide/arrow-right";
@@ -610,6 +663,7 @@ import LucidePlay from "~icons/lucide/play";
 import LucidePlus from "~icons/lucide/plus";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideRepeat from "~icons/lucide/repeat";
+import LucideSearch from "~icons/lucide/search";
 import LucideStar from "~icons/lucide/star";
 import LucideUndo2 from "~icons/lucide/undo-2";
 import LucideUserPlus from "~icons/lucide/user-plus";
@@ -903,6 +957,42 @@ const totalTasks = computed(() =>
   )
 );
 
+const search = ref("");
+const searchWords = computed(() =>
+  search.value.toLowerCase().split(/\s+/).filter(Boolean)
+);
+
+// every word has to match something, so "priya urgent" narrows to both; the card names only
+// the first assignee, so the others are found by their email's name
+function matchesSearch(task: Task) {
+  const text = [
+    task.name,
+    task.subject,
+    task.project_name || task.project,
+    task.assigned_to_name,
+    ...(task.assignees ?? []).map((user) => user.split("@")[0]),
+    task.category,
+    task.phase,
+    task.priority,
+  ]
+    .join(" ")
+    .toLowerCase();
+  return searchWords.value.every((word) => text.includes(word));
+}
+
+// what the columns show; moves still work on columnTasks, the whole board
+const shownTasks = computed<Record<string, Task[]>>(() =>
+  Object.fromEntries(
+    Object.entries(columnTasks.value).map(([key, list]) => [
+      key,
+      list.filter(matchesSearch),
+    ])
+  )
+);
+const shownCount = computed(
+  () => Object.values(shownTasks.value).flat().length
+);
+
 const phaseNames = computed(() => phasesOf(props.projectId));
 
 // phases already used in a project, offered when editing one of its tasks
@@ -952,7 +1042,10 @@ onUnmounted(() => {
 
 watch(
   () => props.projectId,
-  () => kanban.reload(),
+  () => {
+    search.value = "";
+    kanban.reload();
+  },
   { immediate: true }
 );
 
