@@ -128,8 +128,13 @@ export function careersUrl({ doctype, doc }: RecordAnswer): string | null {
     : null;
 }
 
+/** A file's own name, from its address on the ERP site. */
+export function fileNameOf(url: string) {
+  return decodeURIComponent(url.split("/").pop() ?? "");
+}
+
 /** A record's file, from the ERP site, for those who may read it there. */
-export function fileLink(url: string, filename: string) {
+export function fileLink(url: string, filename = fileNameOf(url)) {
   return `/api/method/helpdesk.api.hr_actions.hr_file?${new URLSearchParams({
     file_url: url,
     filename,
@@ -251,6 +256,14 @@ export function isShown(field: RecordField, doc: Doc, parent?: Doc) {
   )
     return false;
   return holds(field.depends_on, doc, parent);
+}
+
+/** Whether a section is only the hub's own drawing (an employee's profile), in its own cards. */
+export function drawsOwnCards(section: RecordSection, doc: Doc) {
+  const shown = section.columns.flat().filter((f) => isShown(f, doc));
+  return (
+    shown.length > 0 && shown.every((f) => f.fieldtype === "Vue Component")
+  );
 }
 
 /** Whether a field must have a value: required, or its mandatory condition holds. */

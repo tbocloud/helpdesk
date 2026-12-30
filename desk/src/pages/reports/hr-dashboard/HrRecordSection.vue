@@ -1,7 +1,11 @@
 <template>
   <!-- a section of an HR record's form: its heading (folding where the desk folds it) and its
        columns of fields; a table spans the section -->
-  <section class="flex flex-col gap-4 p-4 md:p-5" :aria-labelledby="headingId">
+  <section
+    class="flex flex-col gap-4"
+    :class="drawsOwnCards(section, doc) ? '' : 'p-4 md:p-5'"
+    :aria-labelledby="section.label ? headingId : undefined"
+  >
     <component
       :is="nested ? 'h3' : 'h2'"
       v-if="section.label"
@@ -49,7 +53,7 @@
               :answer="answer"
               :doc="doc"
               :locked="locked"
-              @set="(into, f, value) => emit('set', into, f, value)"
+              @show="emit('show', $event)"
             />
             <HrRecordTable
               v-else-if="isTable(field)"
@@ -117,6 +121,7 @@ import HrRecordField from "./HrRecordField.vue";
 import HrRecordTable from "./HrRecordTable.vue";
 import HrCareersLink from "./HrCareersLink.vue";
 import {
+  drawsOwnCards,
   isLocked,
   isRequired,
   isShown,
@@ -156,6 +161,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "set", into: Doc, field: RecordField, value: unknown): void;
   (e: "create", field: RecordField, into: Doc): void;
+  /** the profile asks for a field, to fill it in where the form has it */
+  (e: "show", fieldname: string): void;
 }>();
 
 const headingId = `hr-section-${useId()}`;

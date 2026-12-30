@@ -315,15 +315,21 @@ table's record ID opens it (the small icon beside it still opens the record on t
   defaults, and rows can be removed. A Link field to a small setup record keeps **New
   <doctype>** (`HrRecordDialog.vue`, the same form in a dialog, then picked). A doctype named by
   hand asks its name first.
-- **An Employee's photo and profile** (asked for on 2026-12-27). HRMS draws its Profile tab with
-  a Vue component of the desk (`hrms.employee_profile`), which the hub showed as an empty text
-  box. The hub draws its own there (`HrEmployeeProfile.vue`): the photo, job details (with the
-  manager's name) and contact details, only those the person may read; they are changed on the
-  other tabs. Any other `Vue Component` field, and a section or tab left with nothing to show (a
-  new employee's Profile), is left out. The **photo** can be attached there and among the
-  Details, then saved with the record: a JPG, PNG or WebP (`HrAttachField.vue` shows an Attach
-  Image field's picture). It needs TBO Smart's API v1.59: the desk hides the field, and an older
-  one neither sends nor saves it, so the photo doesn't show.
+- **An Employee's photo and profile** (asked for on 2026-12-27, redesigned on 2026-12-30). A
+  saved employee's page opens with the dark `bg-hero` panel (`HrEmployeeHero.vue`), over every
+  tab: the photo, name, status, designation, **Send email** (company email, else personal),
+  employee ID, department, branch and time with us (to the relieving date once Left). The page
+  header then holds only the way back and the actions. HRMS draws its Profile tab with a Vue
+  component of the desk (`hrms.employee_profile`); the hub draws its own there
+  (`HrEmployeeProfile.vue`): cards for the job details, the manager (a link to their page) and
+  contact, only what the person may read. A field still empty that they may change shows
+  **Add**, which opens its tab with the cursor in it. Any other `Vue Component` field, and a
+  section or tab left with nothing to show (a new employee's Profile), is left out. The
+  **photo** is changed or removed with the camera button on it, or among the Details, then saved
+  with the record: a JPG, PNG or WebP (`useHrFile.ts` sends it, for the panel and
+  `HrAttachField.vue`, which shows an Attach Image field's picture). It needs TBO Smart's API
+  v1.59: the desk hides the field, and an older one neither sends nor saves it, so the photo
+  doesn't show. Going to another record with unsaved changes asks first, as leaving does.
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft

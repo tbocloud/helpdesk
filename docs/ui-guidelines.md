@@ -201,13 +201,16 @@ for the pages to match. What that allows, on those pages only:
 ### The owner's exception: the HR dashboard (2026-12-18)
 
 The owner sent a mockup of the HR dashboard (`Main.dc.html`) and asked for the HR module to
-follow it. What that allows, on HR → HR dashboard and the HR step pages only:
+follow it. What that allows, on HR → HR dashboard, the HR step pages and an employee's page only:
 
 - **The hero panel**: the dark `bg-hero` panel of the targets pages at the top of the HR
   dashboard, with `text-hero-muted` secondary lines, a white button for the monthly report
   and white-on-glass chips. A chip that waits on HR (leave to approve) is `warning-soft`
   with an icon. Three faint rings (12% white, behind the text, hidden on phones) are the
   mockup's decoration and the only decoration allowed.
+- **An employee's page** (2026-12-30): the same `bg-hero` panel, without the rings, at the top of
+  a saved Employee's record page, holding their photo, name and status, with a white **Send
+  email** button and a white camera button on the photo.
 - **A colour per phase** of the employee journey, from the `--cc-*` palette: Hire violet,
   Work cyan, Grow blue, Pay & exit green. It marks the phase pill, the step's number in the
   journey, each step card's top edge, icon square, step label and chart bars. The phase or
