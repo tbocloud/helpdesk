@@ -13,9 +13,12 @@
           <Button
             size="md"
             :label="__('Excel')"
-            :tooltip="__('Download this report as an Excel workbook')"
+            :tooltip="
+              __('Choose the sections and download them as an Excel workbook')
+            "
             :disabled="!data"
-            @click="download('export_excel')"
+            aria-haspopup="dialog"
+            @click="choose('excel')"
           >
             <template #prefix
               ><LucideSheet class="size-[18px]" aria-hidden="true"
@@ -24,9 +27,10 @@
           <Button
             size="md"
             :label="__('Download PDF')"
-            :tooltip="__('Download this report as a PDF')"
+            :tooltip="__('Choose the sections and download them as a PDF')"
             :disabled="!data"
-            @click="download('export_pdf')"
+            aria-haspopup="dialog"
+            @click="choose('pdf')"
           >
             <template #prefix
               ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -69,6 +73,13 @@
               {{ __("Pick a start date and an end date on or after it.") }}
             </p>
           </template>
+          <div class="max-w-full overflow-x-auto">
+            <ViewTabs
+              v-model="section"
+              :aria-label="__('Sections')"
+              :options="sectionOptions"
+            />
+          </div>
           <p v-if="data" class="text-sm text-ink-gray-6">
             {{
               data.custom
@@ -117,11 +128,17 @@
           :class="report.loading ? 'opacity-60' : ''"
           :aria-busy="report.loading"
         >
-          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div
+            v-if="shows('summary')"
+            class="grid grid-cols-2 gap-3 lg:grid-cols-4"
+          >
             <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
           </div>
 
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div
+            v-if="shows('summary')"
+            class="grid grid-cols-1 gap-4 lg:grid-cols-2"
+          >
             <section
               class="flex flex-col gap-4 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
               aria-labelledby="rec-stages"
@@ -240,6 +257,7 @@
           </section>
 
           <section
+            v-if="recordTabs.length"
             class="flex flex-col rounded-xl border border-outline-gray-2 bg-surface-base"
             aria-labelledby="rec-records"
           >
@@ -249,17 +267,26 @@
                   id="rec-records"
                   class="text-base font-semibold text-ink-gray-9"
                 >
-                  {{ __("This period's records") }}
+                  {{
+                    recordTabs.length > 1
+                      ? __("This period's records")
+                      : recordTabs[0].label
+                  }}
                 </h2>
                 <p class="text-p-sm text-ink-gray-6">
                   {{
-                    __(
-                      "Every applicant, interview, offer and joiner of the period. Open one to see it in full."
-                    )
+                    recordTabs.length > 1
+                      ? __(
+                          "Every applicant, interview, offer and joiner of the period. Open one to see it in full."
+                        )
+                      : __("Open one to see it in full.")
                   }}
                 </p>
               </div>
-              <div class="max-w-full overflow-x-auto">
+              <div
+                v-if="recordTabs.length > 1"
+                class="max-w-full overflow-x-auto"
+              >
                 <ViewTabs
                   v-model="records"
                   :aria-label="__('Records')"
@@ -277,6 +304,15 @@
         </div>
       </div>
     </div>
+
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      :kind="kind"
+      :sections="SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="download"
+    />
   </div>
 </template>
 
@@ -299,6 +335,7 @@ import LucidePercent from "~icons/lucide/percent";
 import LucideSheet from "~icons/lucide/sheet";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideUsers from "~icons/lucide/users";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import { recordRoute } from "./hr-dashboard/hrRecord";
 import {
   change,
@@ -310,6 +347,11 @@ import {
 import RecruitmentTable, {
   type RecruitmentColumn,
 } from "./hr/RecruitmentTable.vue";
+import {
+  sectionParams,
+  useReportSections,
+  type ReportSection,
+} from "./reportSections";
 
 type Row = Record<string, unknown>;
 type Figure =
@@ -350,6 +392,42 @@ interface RecruitmentReport {
 const RECORDS = ["applicants", "interviews", "offers", "joined"] as const;
 type Records = typeof RECORDS[number];
 
+type SectionKey = "summary" | "vacancies" | "recruiters" | Records;
+/** The sections, as helpdesk.api.hr_recruitment.SECTIONS. */
+const SECTIONS: ReportSection<SectionKey>[] = [
+  {
+    key: "summary",
+    label: __("Summary"),
+    about: __("Key numbers, stages and sources"),
+  },
+  {
+    key: "vacancies",
+    label: __("By vacancy"),
+    about: __("What came of each open vacancy"),
+  },
+  {
+    key: "recruiters",
+    label: __("By recruiter"),
+    about: __("Who recorded what in HR"),
+  },
+  {
+    key: "applicants",
+    label: __("Applicants"),
+    about: __("Everyone who applied"),
+  },
+  {
+    key: "interviews",
+    label: __("Interviews"),
+    about: __("Each interview and its result"),
+  },
+  {
+    key: "offers",
+    label: __("Offers"),
+    about: __("Each offer and its answer"),
+  },
+  { key: "joined", label: __("Joined"), about: __("New employees") },
+];
+
 const route = useRoute();
 const router = useRouter();
 
@@ -378,11 +456,20 @@ const rangeReady = computed(
     isDate(customTo.value) &&
     customFrom.value <= customTo.value
 );
-const records = ref<Records>(
+const pickedRecords = ref<Records>(
   RECORDS.includes(route.query.records as Records)
     ? (route.query.records as Records)
     : "applicants"
 );
+
+/** The list open in the records card: the one picked there, else the first on the page. */
+const records = computed<Records>({
+  get: () =>
+    shows(pickedRecords.value)
+      ? pickedRecords.value
+      : RECORDS.find(shows) ?? pickedRecords.value,
+  set: (value) => (pickedRecords.value = value),
+});
 
 /** The period the page and the downloads share, so they match the screen. */
 function periodParams(): Record<string, string> {
@@ -400,13 +487,28 @@ const data = computed(() => {
   const d = report.data;
   return d && !d.error && !d.missing ? (d as RecruitmentReport) : undefined;
 });
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS, {
+  counts: () => ({
+    applicants: data.value?.applicants.length,
+    interviews: data.value?.interviews.length,
+    offers: data.value?.offers.length,
+    joined: data.value?.joined.length,
+  }),
+});
 const failure = computed(() =>
   report.error
     ? errorText(report.error, __("Couldn't load the report."))
     : report.data?.error ?? null
 );
 
-watch([month, customFrom, customTo, records], () => {
+watch([month, customFrom, customTo, records, sectionQuery], () => {
   router.replace({
     query: {
       month: month.value,
@@ -414,6 +516,7 @@ watch([month, customFrom, customTo, records], () => {
         ? { from: customFrom.value, to: customTo.value }
         : {}),
       records: records.value,
+      ...sectionQuery.value,
     },
   });
 });
@@ -538,8 +641,9 @@ const summaryTables = computed(() => {
   const d = data.value!;
   const counts = (keys: [string, string][]): RecruitmentColumn[] =>
     keys.map(([key, label]) => ({ key, label, num: true }));
-  return [
+  const tables = [
     {
+      section: "vacancies" as const,
       id: "rec-by-vacancy",
       title: __("By vacancy"),
       note: __("Each vacancy open in this period and what came of it."),
@@ -567,6 +671,7 @@ const summaryTables = computed(() => {
       ],
     },
     {
+      section: "recruiters" as const,
       id: "rec-by-recruiter",
       title: __("By recruiter"),
       note: __(
@@ -588,22 +693,16 @@ const summaryTables = computed(() => {
       ],
     },
   ];
+  return tables.filter((table) => shows(table.section));
 });
 
-const recordTabs = computed(() => [
-  {
-    value: "applicants",
-    label: __("Applicants"),
-    count: data.value?.applicants.length,
-  },
-  {
-    value: "interviews",
-    label: __("Interviews"),
-    count: data.value?.interviews.length,
-  },
-  { value: "offers", label: __("Offers"), count: data.value?.offers.length },
-  { value: "joined", label: __("Joined"), count: data.value?.joined.length },
-]);
+const recordTabs = computed(() =>
+  sectionOptions.value.filter(
+    (tab) =>
+      (RECORDS as readonly string[]).includes(tab.value) &&
+      shows(tab.value as Records)
+  )
+);
 
 const recordTable = computed(() => {
   const d = data.value!;
@@ -680,10 +779,19 @@ const recordTable = computed(() => {
   return { ...tables[records.value], rows: d[records.value] };
 });
 
-function download(method: "export_pdf" | "export_excel") {
-  const params = new URLSearchParams(periodParams());
+const choosing = ref(false);
+const kind = ref<"pdf" | "excel">("pdf");
+function choose(what: "pdf" | "excel") {
+  kind.value = what;
+  choosing.value = true;
+}
+function download(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    ...periodParams(),
+    ...sectionParams(keys, SECTIONS),
+  });
   window.open(
-    `/api/method/helpdesk.api.hr_recruitment.${method}?${params}`,
+    `/api/method/helpdesk.api.hr_recruitment.export_${kind.value}?${params}`,
     "_blank"
   );
 }

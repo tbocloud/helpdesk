@@ -154,6 +154,30 @@ class TestHrRecruitment(FrappeTestCase):
         for text in ("At a glance", "By vacancy", "By recruiter", "Asha", "Chen"):
             self.assertIn(text, html)
 
+    def test_the_downloads_hold_only_the_picked_sections(self):
+        with patch.object(hr_recruitment.slides, "send_deck") as send:
+            run_as_user(
+                HR,
+                lambda: hr_recruitment.export_pdf(
+                    self.month, sections="vacancies,offers"
+                ),
+            )
+        deck = send.call_args.args[0]
+        self.assertEqual(deck.slides[0]["hero"], [])
+        self.assertEqual(
+            [s["title"] for s in deck.slides[1:]], ["By vacancy", "Offers"]
+        )
+        run_as_user(
+            HR,
+            lambda: hr_recruitment.export_excel(self.month, sections="summary,joined"),
+        )
+        book = load_workbook(BytesIO(frappe.response.filecontent))
+        self.assertEqual(book.sheetnames, ["Summary", "By source", "Joined"])
+        with self.assertRaises(frappe.ValidationError):
+            run_as_user(
+                HR, lambda: hr_recruitment.export_pdf(self.month, sections="salaries")
+            )
+
     def range_report(self, start, end):
         return run_as_user(
             HR,

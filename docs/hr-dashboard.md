@@ -707,6 +707,9 @@ on 2026-12-19: one month's leave for every employee, in one table.
 - **Download PDF** (`hr_leave.export_leave_report`, with `employee` when one is picked): the
   reports' 16:9 slide deck (`helpdesk/report_slides.py`): a cover with the three figures, then
   the table, eight employees a slide, each one's leave dates under their days.
+- **Sections**: Summary (the three figures), Leave taken and Balances (the table's columns), as
+  tabs and in *Choose sections* (`docs/sales-reports.md`; `hr_leave.REPORT_SECTIONS`). In the
+  PDF the Summary is the cover's figures.
 
 ## Work anniversary notices
 

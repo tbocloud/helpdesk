@@ -27,6 +27,16 @@ from helpdesk.api.project_report import workbook
 from helpdesk.divisions import crm_client
 from helpdesk.recruitment_emails import time_text
 
+# the report's sections, as on the page; a download can hold just some of them
+SECTIONS = (
+    "summary",
+    "vacancies",
+    "recruiters",
+    "applicants",
+    "interviews",
+    "offers",
+    "joined",
+)
 OPENING_FIELDS = [
     "name",
     "job_title",
@@ -123,12 +133,15 @@ def export_pdf(
     month: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    sections: str | None = None,
 ):
-    """The same report as a PDF, for the same period, so it matches the page."""
+    """The same report as a PDF, for the same period, so it matches the page.
+    `sections` ("summary,offers") keeps to those."""
     require_access("hr-recruitment-report")
+    picked = slides.read_sections(sections, SECTIONS)
     report = readable(month, from_date, to_date)
     slides.send_deck(
-        recruitment_deck(report),
+        recruitment_deck(report, picked),
         _("Recruitment report"),
         download_name(report),
     )
@@ -139,12 +152,15 @@ def export_excel(
     month: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    sections: str | None = None,
 ):
-    """The report as an Excel workbook: a sheet per section."""
+    """The report as an Excel workbook: the sheets of its `sections`
+    ("summary,offers"), or of all."""
     require_access("hr-recruitment-report")
+    picked = slides.read_sections(sections, SECTIONS)
     report = readable(month, from_date, to_date)
     frappe.response.filename = f"{download_name(report)}.xlsx"
-    frappe.response.filecontent = workbook(excel_sheets(report))
+    frappe.response.filecontent = workbook(excel_sheets(report, picked))
     frappe.response.type = "binary"
 
 
@@ -592,27 +608,27 @@ def blank_named(rows: list[dict], key: str, word: str) -> list[dict]:
     return [{**r, key: r[key] or word} for r in rows]
 
 
-def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
+def excel_sheets(report: dict, sections: set[str]) -> list[tuple[str, list[list]]]:
+    """(sheet name, rows) of the `sections`; By source comes with the summary, as its
+    chart does on the page."""
     labels = figure_labels()
     month, last = report["label"], report["previous_label"]
-    sheets = [
-        (
-            _("Summary"),
-            [
-                [_("Recruitment report"), month],
-                [],
-                [_("Figure"), month, last],
-                *(
-                    [
-                        labels[k],
-                        figure_text(k, report["summary"][k]),
-                        figure_text(k, report["previous"][k]),
-                    ]
-                    for k in FIGURES
-                ),
-            ],
-        )
-    ]
+    summary = (
+        _("Summary"),
+        [
+            [_("Recruitment report"), month],
+            [],
+            [_("Figure"), month, last],
+            *(
+                [
+                    labels[k],
+                    figure_text(k, report["summary"][k]),
+                    figure_text(k, report["previous"][k]),
+                ]
+                for k in FIGURES
+            ),
+        ],
+    )
     columns = column_sets()
 
     def sheet(key, title, rows):
@@ -625,33 +641,43 @@ def excel_sheets(report: dict) -> list[tuple[str, list[list]]]:
             ],
         )
 
-    return [
-        *sheets,
-        sheet(
-            "by_opening",
-            _("By vacancy"),
-            blank_named(report["by_opening"], "title", _("No vacancy")),
-        ),
-        sheet(
-            "by_recruiter",
-            _("By recruiter"),
-            blank_named(report["by_recruiter"], "name", _("Unknown")),
+    sheets = [
+        ("summary", summary),
+        (
+            "vacancies",
+            sheet(
+                "by_opening",
+                _("By vacancy"),
+                blank_named(report["by_opening"], "title", _("No vacancy")),
+            ),
         ),
         (
-            _("By source"),
-            [
-                [_("Source"), _("Applicants")],
-                *(
-                    [s["source"] or _("Not given"), s["applicants"]]
-                    for s in report["by_source"]
-                ),
-            ],
+            "recruiters",
+            sheet(
+                "by_recruiter",
+                _("By recruiter"),
+                blank_named(report["by_recruiter"], "name", _("Unknown")),
+            ),
         ),
-        sheet("applicants", _("Applicants"), report["applicants"]),
-        sheet("interviews", _("Interviews"), report["interviews"]),
-        sheet("offers", _("Offers"), report["offers"]),
-        sheet("joined", _("Joined"), report["joined"]),
+        (
+            "summary",
+            (
+                _("By source"),
+                [
+                    [_("Source"), _("Applicants")],
+                    *(
+                        [s["source"] or _("Not given"), s["applicants"]]
+                        for s in report["by_source"]
+                    ),
+                ],
+            ),
+        ),
+        ("applicants", sheet("applicants", _("Applicants"), report["applicants"])),
+        ("interviews", sheet("interviews", _("Interviews"), report["interviews"])),
+        ("offers", sheet("offers", _("Offers"), report["offers"])),
+        ("joined", sheet("joined", _("Joined"), report["joined"])),
     ]
+    return [named for section, named in sheets if section in sections]
 
 
 def cell(value):
@@ -659,20 +685,24 @@ def cell(value):
     return "" if value is None else value
 
 
-def recruitment_deck(report: dict) -> "slides.Deck":
-    """The month as slides (helpdesk/report_slides.py), every word written here."""
+def recruitment_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here; only
+    the `sections` when given."""
     s, before = report["summary"], report["previous"]
     labels = figure_labels()
     month, last = report["label"], report["previous_label"]
-    deck = slides.Deck(f"{_('Recruitment report')} · {month}", month)
+    deck = slides.Deck(f"{_('Recruitment report')} · {month}", month, sections=sections)
     deck.cover(
         _("Recruitment report"),
         month,
         _(
             "Vacancies, applicants, interviews, offers and joiners, compared with {0}."
         ).format(last),
-        [(labels[k], s[k]) for k in ("applicants", "interviews", "offers", "joined")],
+        [(labels[k], s[k]) for k in ("applicants", "interviews", "offers", "joined")]
+        if deck.has("summary")
+        else [],
     )
+    deck.part("summary")
 
     def tile(key):
         return {
@@ -741,8 +771,8 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     )
     columns = column_sets()
 
-    def table(key, title, note, rows, empty, numbers=()):
-        deck.table(
+    def table(section, key, title, note, rows, empty, numbers=()):
+        deck.part(section).table(
             title,
             note,
             [
@@ -758,6 +788,7 @@ def recruitment_deck(report: dict) -> "slides.Deck":
 
     counts = ("vacancies", "applicants", "interviews", "offers", "accepted", "joined")
     table(
+        "vacancies",
         "by_opening",
         _("By vacancy"),
         _("Each vacancy open in this period and what came of it."),
@@ -766,6 +797,7 @@ def recruitment_deck(report: dict) -> "slides.Deck":
         counts,
     )
     table(
+        "recruiters",
         "by_recruiter",
         _("By recruiter"),
         _("Who in HR recorded the period's applicants, interviews and offers."),
@@ -775,6 +807,7 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     )
     table(
         "applicants",
+        "applicants",
         _("Applicants"),
         None,
         report["applicants"],
@@ -782,13 +815,22 @@ def recruitment_deck(report: dict) -> "slides.Deck":
     )
     table(
         "interviews",
+        "interviews",
         _("Interviews"),
         None,
         report["interviews"],
         _("No interviews in this period."),
     )
-    table("offers", _("Offers"), None, report["offers"], _("No offers in this period."))
     table(
+        "offers",
+        "offers",
+        _("Offers"),
+        None,
+        report["offers"],
+        _("No offers in this period."),
+    )
+    table(
+        "joined",
         "joined",
         _("Joined"),
         None,

@@ -271,8 +271,8 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ### Choosing the sections
 
-The download button of the Sales, Sales Head, CEO, Finance, HR monthly, Digital Marketing and
-Project reports opens **Choose sections** (`desk/src/pages/reports/ChooseSectionsDialog.vue`),
+The download button of the Sales, Sales Head, CEO, Finance, HR monthly, Monthly leave,
+Recruitment, Digital Marketing and Project reports opens **Choose sections** (`desk/src/pages/reports/ChooseSectionsDialog.vue`),
 with the sections on the page ticked. It downloads the ticked ones, or shows just those on the
 page under a **Picked** tab.
 
