@@ -254,15 +254,26 @@
                 :aria-label="__('Handed over')"
                 :options="HANDED_OVER"
               />
-              <FormControl
-                v-if="view === 'called'"
-                v-model="filters.called"
-                type="select"
-                size="md"
-                class="w-full sm:w-40"
-                :aria-label="__('Last called')"
-                :options="LAST_CALLED"
-              />
+              <template v-if="view === 'called'">
+                <FormControl
+                  v-model="calledPick"
+                  type="select"
+                  size="md"
+                  class="w-full sm:w-44"
+                  :aria-label="__('Called')"
+                  :options="CALLED_DATES"
+                />
+                <FormControl
+                  v-if="calledPick === 'custom'"
+                  v-model="calledDay"
+                  type="date"
+                  size="md"
+                  class="w-full sm:w-44"
+                  :aria-label="__('Called on')"
+                  :placeholder="__('Pick day')"
+                  :max="dayjs().format('YYYY-MM-DD')"
+                />
+              </template>
               <template v-if="hasFollowUpDate">
                 <FormControl
                   v-model="followUpPick"
@@ -290,26 +301,6 @@
                 :aria-label="__('Created')"
                 :options="CREATED"
               />
-              <!-- a day on the calendar: the leads called, or created or worked on, that day -->
-              <label
-                class="relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border border-outline-gray-2 bg-surface-white px-2.5 text-base text-ink-gray-8 focus-within:ring-2 focus-within:ring-outline-gray-4 hover:bg-surface-gray-2"
-                :title="dayHint"
-              >
-                <LucideCalendarDays
-                  class="size-4 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{{ pickedDayLabel }}</span>
-                <input
-                  type="date"
-                  class="absolute inset-0 cursor-pointer opacity-0"
-                  :value="pickedDay"
-                  :max="today"
-                  :aria-label="dayHint"
-                  @click="openDayPicker"
-                  @change="pickDay(($event.target as HTMLInputElement).value)"
-                />
-              </label>
               <LeadCategoryFilters
                 ref="productPanel"
                 v-model="categories"
@@ -1316,7 +1307,8 @@ const filters = reactive({
   created_by: queryValue("created_by"),
   // "yes": only the leads handed over from another department
   handed_over: queryValue("handed_over"),
-  // the Called tab: when the lead was last called
+  // the Called tab: when the lead was called: today, yesterday, week, month, or one day
+  // (YYYY-MM-DD); "custom" while that day is still being picked
   called: queryValue("called"),
   // the Follow-up card picked: when the follow-ups are due ("" overdue and today)
   due: queryValue("due"),
@@ -1382,15 +1374,27 @@ const HANDED_OVER = [
   { label: __("Any lead"), value: "" },
   { label: __("Handed over"), value: "yes" },
 ];
-const LAST_CALLED = [
-  { label: __("Any time"), value: "" },
-  { label: __("Today"), value: "today" },
-  { label: __("Yesterday"), value: "yesterday" },
-  { label: __("This week"), value: "week" },
-  { label: __("This month"), value: "month" },
+const CALLED_DATES = [
+  { label: __("Called any time"), value: "" },
+  { label: __("Called today"), value: "today" },
+  { label: __("Called yesterday"), value: "yesterday" },
+  { label: __("Called this week"), value: "week" },
+  { label: __("Called this month"), value: "month" },
+  { label: __("Pick day"), value: "custom" },
 ];
-/** The days the Called tab's "Last called" keeps: [from, to] as YYYY-MM-DD, or nulls. */
-function calledRange(value: string): [string | null, string | null] {
+const calledPick = computed({
+  get: () => (isDay(filters.called) ? "custom" : filters.called),
+  set: (value: string) => (filters.called = value),
+});
+const calledDay = computed({
+  get: () => (isDay(filters.called) ? filters.called : ""),
+  set: (value: string) => (filters.called = value || "custom"),
+});
+/** The days the Called filter keeps: [from, to] as YYYY-MM-DD, or nulls (any, or another tab). */
+function calledRange(): [string | null, string | null] {
+  const value = filters.called;
+  if (view.value !== "called") return [null, null];
+  if (isDay(value)) return [value, value];
   const today = dayjs();
   const day = (d: typeof today) => d.format("YYYY-MM-DD");
   if (value === "today") return [day(today), day(today)];
@@ -1558,7 +1562,7 @@ const extra = reactive(queryExtra());
 const extraChips = computed(() => {
   const chips: { key: string; label: string; remove: () => void }[] = [];
   // the Created select shows its own; any other figure (a quarter's new leads too) is a chip
-  if (extra.metric && !created.value && !pickedDay.value) {
+  if (extra.metric && !created.value) {
     const label = METRIC_LABELS[extra.metric as LeadMetric] || extra.metric;
     const when =
       extra.period === "custom" && extra.from && extra.to
@@ -1649,7 +1653,7 @@ const hasFilters = computed(
       filters.department ||
       filters.created_by ||
       filters.handed_over ||
-      filters.called ||
+      calledRange()[0] ||
       extra.source ||
       (hasFollowUpDate.value && followUpRange(filters.follow_up_date)[0]) ||
       hasCategories.value ||
@@ -1678,64 +1682,19 @@ const created = computed({
     });
   },
 });
-// the calendar button goes by the tab: on Called the leads called that day, elsewhere those
-// created or worked on that day (a stage move, call, note, edit…). `activity` marks the picked
-// day whatever the tab; dayFilter turns it into what the ERP site is asked
-const today = dayjs().format("YYYY-MM-DD");
-const pickedDay = computed(() =>
-  extra.metric === "activity" &&
-  extra.period === "custom" &&
-  extra.from === extra.to
-    ? extra.from
-    : ""
-);
-const dayFilter = computed(() => {
-  const called = view.value === "called";
-  if (options.value?.can_filter_activity) return called ? "called" : "activity";
-  // an older TBO Smart: Called's own dates (the last call), else the leads created that day
-  return called ? null : "new";
-});
-const dayHint = computed(() => {
-  if (view.value === "called") return __("Leads called on that day");
-  return dayFilter.value === "activity"
-    ? __("Leads created or worked on that day")
-    : __("Leads created on that day");
-});
-const pickedDayLabel = computed(() => {
-  const day = pickedDay.value && dayjs(pickedDay.value).format("D MMM YYYY");
-  if (view.value === "called")
-    return day ? __("Called on {0}", day) : __("Called on…");
-  if (dayFilter.value === "activity")
-    return day ? __("Active on {0}", day) : __("Active on…");
-  return day ? __("Created on {0}", day) : __("Created on…");
-});
-// a click on the date's text only focuses it: the browser opens its calendar from its own small icon
-function openDayPicker(event: MouseEvent) {
-  try {
-    (event.currentTarget as HTMLInputElement).showPicker();
-  } catch {
-    // an older browser without showPicker: the date can still be typed
-  }
-}
-function pickDay(day: string) {
-  if (!day) {
-    if (pickedDay.value)
-      Object.assign(extra, { metric: "", period: "", from: "", to: "" });
-    return;
-  }
-  filters.called = "";
-  Object.assign(extra, {
-    metric: "activity",
-    period: "custom",
-    from: day,
-    to: day,
-  });
-}
-// Last called and a picked day both say when: the later choice stands
+// the ERP site takes one set of dates, so Called and a figure's period (Created too) are one
+// choice: the later one stands
 watch(
   () => filters.called,
   (value) => {
-    if (value) pickDay("");
+    if (value)
+      Object.assign(extra, { metric: "", period: "", from: "", to: "" });
+  }
+);
+watch(
+  () => extra.metric,
+  (value) => {
+    if (value) filters.called = "";
   }
 );
 // a custom period waits for both dates before the list asks for it
@@ -1876,11 +1835,11 @@ const homeTab = computed<LeadTab>(defaultTab);
 // the tab was picked by hand: the options arriving later don't move it
 const picked = ref(false);
 // an old link to a tab this person or the ERP site doesn't have
-// a picked day in the link was asked before the options said what the ERP site can answer
+// a past day in the link was asked before the options said what the ERP site can answer
 watch(
   () => options.value?.can_filter_activity,
   () => {
-    if (isList.value && pickedDay.value) reloadLeads();
+    if (calledRange()[0]) reloadLeads();
   }
 );
 watch(options, (value) => {
@@ -1939,7 +1898,16 @@ const hasStageCards = computed(
 /** What narrows the list: its tab, filters and search. The list adds its page, and the
  * export takes these as they are, so it holds the same leads. */
 function listFilters() {
-  const metric = (pickedDay.value ? dayFilter.value : extra.metric) || null;
+  const [calledFrom, calledTo] = calledRange();
+  // without a metric the dates go by the last call, which misses a lead called again after a
+  // past day; the `called` metric counts every call (an older TBO Smart doesn't know it)
+  const calledBefore =
+    !!calledTo &&
+    calledTo < dayjs().format("YYYY-MM-DD") &&
+    !!options.value?.can_filter_activity;
+  const metric = calledBefore
+    ? "called"
+    : (!calledFrom && extra.metric) || null;
   return {
     search: appliedSearch.value.trim() || null,
     stage: filters.stage || null,
@@ -1951,17 +1919,9 @@ function listFilters() {
     source: extra.source || null,
     temperature: extra.temperature || null,
     metric,
-    period: metric ? extra.period || "month" : null,
-    from_date: extra.metric
-      ? extra.from || null
-      : view.value === "called"
-      ? calledRange(filters.called)[0]
-      : null,
-    to_date: extra.metric
-      ? extra.to || null
-      : view.value === "called"
-      ? calledRange(filters.called)[1]
-      : null,
+    period: calledBefore ? "custom" : metric ? extra.period || "month" : null,
+    from_date: calledFrom || (metric && extra.from) || null,
+    to_date: calledTo || (metric && extra.to) || null,
     // only where its control shows, so it never narrows another tab unseen
     created_by_me:
       (isBd.value || view.value === "mine") && filters.created_by === "me"
