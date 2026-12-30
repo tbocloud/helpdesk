@@ -7,6 +7,7 @@ from frappe.utils import add_days, add_months, get_first_day, get_last_day, toda
 from helpdesk import project_report_rules as rules
 from helpdesk.api import project_report
 from helpdesk.integrations.crm.client import CRMError
+from helpdesk.report_slides import read_sections
 from helpdesk.team_dashboard import clear_cache
 from helpdesk.test_utils import (
     FakeCRM,
@@ -564,7 +565,7 @@ class TestProjectReport(FrappeTestCase):
         project = self.project("PR Picked", end=add_days(today(), 30))
         self.work(project)
         report = self.download()
-        picked = project_report.read_sections("tasks,hours")
+        picked = read_sections("tasks,hours", rules.SECTIONS)
         self.assertEqual(
             [name for name, _rows in project_report.excel_sheets(report, picked)],
             ["Open tasks", "Timesheets", "Time entries"],
@@ -573,6 +574,6 @@ class TestProjectReport(FrappeTestCase):
         self.assertIn("Due task list", html)
         for left_out in ("Projects by status", "Management insights"):
             self.assertNotIn(left_out, html)
-        self.assertEqual(project_report.read_sections(None), set(rules.SECTIONS))
+        self.assertEqual(read_sections(None, rules.SECTIONS), set(rules.SECTIONS))
         with self.assertRaises(frappe.ValidationError):
-            project_report.read_sections("tasks,salaries")
+            read_sections("tasks,salaries", rules.SECTIONS)

@@ -200,8 +200,10 @@
     <ChooseSectionsDialog
       v-model:open="choosing"
       :kind="kind"
+      :sections="SECTIONS"
       :shown="shown"
       :offered="offered"
+      :missing-note="__('Not in the PDF of one project or person')"
       @show="showSections"
       @download="downloadSections"
     />
@@ -255,7 +257,7 @@ import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideSheet from "~icons/lucide/sheet";
 import { taskRows, type TaskItem } from "./hr/hrReport";
-import ChooseSectionsDialog from "./project/ChooseSectionsDialog.vue";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import ProjectAmcSection from "./project/ProjectAmcSection.vue";
 import ProjectDeliverySection from "./project/ProjectDeliverySection.vue";
 import ProjectFinanceSection from "./project/ProjectFinanceSection.vue";
@@ -286,7 +288,6 @@ import {
   pctText,
   PHASE,
   rangeText,
-  SECTION,
   SECTIONS,
   STATE,
   STATES,
@@ -301,9 +302,8 @@ import {
   type SectionKey,
   type TimeEntry,
 } from "./project/projectReport";
+import { sectionParams, useReportSections } from "./reportSections";
 
-// one section, all of them, or the ones picked in the dialog
-type Section = SectionKey | "all" | "picked";
 type Period = "day" | "week" | "month" | "custom";
 const FILTER_KEYS = [
   "status",
@@ -342,19 +342,6 @@ const filters = reactive<Record<keyof Filters, string>>(
     string
   >
 );
-const isSection = (key: string): key is SectionKey =>
-  (SECTIONS as readonly string[]).includes(key);
-const picked = ref<SectionKey[]>(
-  query("sections").split(",").filter(isSection)
-);
-const section = ref<Section>(
-  isSection(query("section"))
-    ? (query("section") as SectionKey)
-    : query("section") === "picked" && picked.value.length
-    ? "picked"
-    : "all"
-);
-
 /** The range the period picks: today, this week (Monday on), this month, or custom. */
 const range = computed(() => {
   const today = dayjs();
@@ -388,8 +375,30 @@ const report = createResource({
 });
 const data = computed(() => report.data as ProjectReport | undefined);
 
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS, {
+  counts: () => {
+    const d = data.value;
+    return d
+      ? {
+          projects: d.projects.length,
+          insights: d.summary.attention,
+          tasks: d.open_tasks.length,
+          amc: d.summary.under_amc,
+          team: d.people.filter((p) => p.assigned || p.hours).length,
+        }
+      : {};
+  },
+});
+
 watch(
-  [period, customFrom, customTo, section, picked, () => ({ ...filters })],
+  [period, customFrom, customTo, sectionQuery, () => ({ ...filters })],
   () => {
     router.replace({
       query: {
@@ -397,10 +406,7 @@ watch(
         ...(period.value === "custom"
           ? { from: customFrom.value, to: customTo.value }
           : {}),
-        section: section.value,
-        ...(section.value === "picked"
-          ? { sections: picked.value.join(",") }
-          : {}),
+        ...sectionQuery.value,
         ...Object.fromEntries(
           FILTER_KEYS.filter((k) => filters[k]).map((k) => [k, filters[k]])
         ),
@@ -498,43 +504,6 @@ function clearFilters() {
   for (const k of FILTER_KEYS) filters[k] = "";
 }
 
-const sectionCount = computed<Partial<Record<SectionKey, number>>>(() => {
-  const d = data.value;
-  if (!d) return {};
-  return {
-    projects: d.projects.length,
-    insights: d.summary.attention,
-    tasks: d.open_tasks.length,
-    amc: d.summary.under_amc,
-    team: d.people.filter((p) => p.assigned || p.hours).length,
-  };
-});
-const sectionOptions = computed(() => [
-  { value: "all", label: __("All sections") },
-  ...(picked.value.length
-    ? [{ value: "picked", label: __("Picked"), count: picked.value.length }]
-    : []),
-  ...SECTIONS.map((key) => ({
-    value: key,
-    label: SECTION[key].label,
-    count: sectionCount.value[key] ?? null,
-  })),
-]);
-const shown = computed<SectionKey[]>(() =>
-  section.value === "all"
-    ? [...SECTIONS]
-    : section.value === "picked"
-    ? picked.value
-    : [section.value]
-);
-const shows = (key: SectionKey) => shown.value.includes(key);
-
-function showSections(keys: SectionKey[]) {
-  const all = keys.length === SECTIONS.length;
-  picked.value = all ? [] : keys;
-  section.value = all ? "all" : "picked";
-}
-
 // --- downloads: the picked sections of the report as filtered ---
 
 const choosing = ref(false);
@@ -561,12 +530,12 @@ const offered = computed<SectionKey[]>(() => {
     if (d.filters.project && d.projects.length === 1) return PROJECT_PDF;
     if (d.filters.member && d.people.length) return PERSON_PDF;
   }
-  return [...SECTIONS];
+  return SECTIONS.map((s) => s.key);
 });
 function downloadSections(keys: SectionKey[]) {
   download(
     kind.value === "pdf" ? "export_pdf" : "export_excel",
-    keys.length === offered.value.length ? {} : { sections: keys.join(",") }
+    sectionParams(keys, offered.value)
   );
 }
 

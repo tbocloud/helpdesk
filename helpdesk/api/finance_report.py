@@ -33,6 +33,8 @@ OLDER_ERP = "The Finance report needs the latest TBO Smart on the ERP site."
 PICK_COMPANY = "Each company keeps its own accounts, in its own currency. Pick a company to see its finance figures."
 NOT_ALLOWED = "The ERP site only shows its accounts to finance users. Ask its admin to check your roles there."
 
+# the report's sections, as on the page; a download can hold just some of them
+SECTIONS = ("summary", "receivables", "billing", "costs", "cash", "review")
 # the ERP site's ageing buckets (tbo_smart.api.finance.receivables.BUCKETS), oldest last
 BUCKETS = ("not_due", "0_30", "31_60", "61_90", "90_plus")
 OVERDUE_BUCKETS = BUCKETS[1:]
@@ -123,9 +125,12 @@ def export_pdf(
     month: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    sections: str | None = None,
 ):
-    """The same report as a PDF, for the same period, so it matches the page."""
+    """The same report as a PDF, for the same period, so it matches the page.
+    `sections` ("summary,cash") keeps to those."""
     require_access()
+    picked = slides.read_sections(sections, SECTIONS)
     report = build(report_period(month, from_date, to_date))
     if not report["available"]:
         frappe.throw(report["message"])
@@ -135,7 +140,7 @@ def export_pdf(
         else report["month"]
     )
     slides.send_deck(
-        finance_deck(report),
+        finance_deck(report, picked),
         _("Finance monthly report"),
         f"finance-report-{period}",
     )
@@ -465,8 +470,9 @@ def bucket_labels() -> dict:
     }
 
 
-def finance_deck(report: dict) -> "slides.Deck":
-    """The period as slides (helpdesk/report_slides.py), every word written here."""
+def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
+    """The period as slides (helpdesk/report_slides.py), every word written here; only
+    the `sections` when given."""
     s, before, currency = report["summary"], report["previous"], report["currency"]
     m = lambda amount: money(amount, currency)  # noqa: E731
     w = lambda amount: slides.whole(amount, currency)  # noqa: E731
@@ -477,6 +483,7 @@ def finance_deck(report: dict) -> "slides.Deck":
     deck = slides.Deck(
         f"{title} · {month}",
         _("Confidential: internal finance report") + " · " + month,
+        sections=sections,
     )
 
     def was(key, as_money=True):
@@ -504,8 +511,11 @@ def finance_deck(report: dict) -> "slides.Deck":
             (_("Collected"), w(s["collected"])),
             (_("Outstanding"), w(s["outstanding"])),
             (_("Cash and bank"), w(s["closing_balance"])),
-        ],
+        ]
+        if deck.has("summary")
+        else [],
     )
+    deck.part("summary")
     net = flt(s["net_cash_flow"])
     deck.tiles(
         _("Monthly financial summary"),
@@ -571,6 +581,7 @@ def finance_deck(report: dict) -> "slides.Deck":
 
     receivables = sorted(report["receivables"], key=lambda r: -flt(r["outstanding"]))
     labels = bucket_labels()
+    deck.part("receivables")
     ages = {"not_due": "success", "0_30": "info", "31_60": "warning"}
     deck.charts(
         _("Receivables"),
@@ -656,6 +667,7 @@ def finance_deck(report: dict) -> "slides.Deck":
 
     q, inv = report["quotation_counts"], report["invoice_counts"]
     tone = slides.TONE_COLORS
+    deck.part("billing")
     deck.charts(
         _("Quotations and invoices"),
         _("The period's quotations and invoices by where they stand."),
@@ -717,6 +729,7 @@ def finance_deck(report: dict) -> "slides.Deck":
     )
 
     payroll, expenses = report["payroll"], report["expenses"]
+    deck.part("costs")
     deck.charts(
         _("Payroll and expenses"),
         _("Salaries by department, and spending by category against its budget.")
@@ -799,6 +812,7 @@ def finance_deck(report: dict) -> "slides.Deck":
         _("No supplier bill is unpaid."),
     )
     cash = report["cash_flow"]
+    deck.part("cash")
     deck.charts(
         _("Cash flow"),
         _("What came in and went out, and each account's balance."),
@@ -833,6 +847,7 @@ def finance_deck(report: dict) -> "slides.Deck":
             ),
         },
     )
+    deck.part("review")
     deck.review(
         _("Monthly finance review"),
         _("{0} against {1}.").format(month, last),

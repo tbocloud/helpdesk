@@ -46,6 +46,8 @@ from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cuto
 from helpdesk.work_hours import max_hours
 
 ERP_API = "tbo_smart.api.hub_reports"
+# the report's sections, as on the page; a download can hold just some of them
+SECTIONS = ("overview", "people", "leave", "timeliness", "metrics", "review")
 # a person with this much more (or less) than the team's average number of tasks
 OVERLOADED, LIGHT = 1.5, 0.5
 # a project's cost against its amount: at most this share is healthy, above 100% a loss
@@ -99,12 +101,16 @@ def export_pdf(
     employee: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    sections: str | None = None,
 ):
     """The same report as a PDF, with the same period and filters, so it matches the
-    page."""
+    page. `sections` ("overview,leave") keeps to those."""
     require_access()
+    picked = slides.read_sections(sections, SECTIONS)
     report = build(report_period(month, from_date, to_date), department, employee)
-    slides.send_deck(hr_deck(report), _("HR monthly report"), pdf_filename(report))
+    slides.send_deck(
+        hr_deck(report, picked), _("HR monthly report"), pdf_filename(report)
+    )
 
 
 def pdf_filename(report: dict) -> str:
@@ -131,11 +137,12 @@ def pct_text(value) -> str:
     return "—" if value is None else f"{value}%"
 
 
-def hr_deck(report: dict) -> "slides.Deck":
-    """The period as slides (helpdesk/report_slides.py), every word written here."""
+def hr_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
+    """The period as slides (helpdesk/report_slides.py), every word written here; only
+    the `sections` when given."""
     s, before = report["summary"], report["previous"]
     month, last = report["label"], report["previous_label"]
-    deck = slides.Deck(f"{_('HR monthly report')} · {month}", month)
+    deck = slides.Deck(f"{_('HR monthly report')} · {month}", month, sections=sections)
     earlier = _("in the previous period") if report["custom"] else _("last month")
 
     def was(key, text=str):
@@ -164,8 +171,11 @@ def hr_deck(report: dict) -> "slides.Deck":
             (_("Tasks completed"), s["completed"]),
             (_("On time"), pct_text(s["timely_pct"])),
             (_("Hours logged"), tidy(s["hours"])),
-        ],
+        ]
+        if deck.has("overview")
+        else [],
     )
+    deck.part("overview")
     open_tasks = max(s["assigned"] - s["completed"] - s["overdue"], 0)
     undated = max(s["completed"] - s["on_time"] - s["late"], 0)
     deck.tiles(
@@ -262,6 +272,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         key=lambda p: -p["score"],
     )
     busiest = sorted(report["people"], key=lambda p: -flt(p["hours"]))[:12]
+    deck.part("people")
     deck.charts(
         _("People"),
         _("Each person's performance score and the hours they logged."),
@@ -331,45 +342,57 @@ def hr_deck(report: dict) -> "slides.Deck":
     projects = sorted(
         report["timeliness"]["by_project"], key=lambda r: -r["completed"]
     )[:12]
-    deck.charts(
-        _("Timeliness"),
-        _("The share of tasks done on time, by project, and where leave was taken."),
-        {
-            "title": _("On time, by project"),
-            "kind": "bars",
-            "empty": _("No task was completed in this period."),
-            "data": slides.bar_chart(
-                [
-                    (
-                        r["name"],
-                        flt(r["timely_pct"]),
-                        _("{0} · {1} done").format(
-                            pct_text(r["timely_pct"]), r["completed"]
-                        ),
-                        "success"
-                        if (r["timely_pct"] or 0) >= 90
-                        else ("warning" if (r["timely_pct"] or 0) >= 70 else "danger"),
-                    )
-                    for r in projects
-                ],
-                top=100,
-            ),
-        },
-        {
-            "title": _("Leave taken (days)"),
-            "kind": "bars",
-            "empty": _("Nobody took leave in this period."),
-            "data": slides.bar_chart(
-                [
-                    (r["name"], flt(r["days"]), _("{0} days").format(tidy(r["days"])))
-                    for r in sorted(report["leaves"], key=lambda r: -flt(r["days"]))[
-                        :12
-                    ]
-                ]
-            ),
-        },
+    # the two sections share a slide; one picked alone has it to itself
+    timeliness = {
+        "title": _("On time, by project"),
+        "kind": "bars",
+        "empty": _("No task was completed in this period."),
+        "data": slides.bar_chart(
+            [
+                (
+                    r["name"],
+                    flt(r["timely_pct"]),
+                    _("{0} · {1} done").format(
+                        pct_text(r["timely_pct"]), r["completed"]
+                    ),
+                    "success"
+                    if (r["timely_pct"] or 0) >= 90
+                    else ("warning" if (r["timely_pct"] or 0) >= 70 else "danger"),
+                )
+                for r in projects
+            ],
+            top=100,
+        ),
+    }
+    leave = {
+        "title": _("Leave taken (days)"),
+        "kind": "bars",
+        "empty": _("Nobody took leave in this period."),
+        "data": slides.bar_chart(
+            [
+                (r["name"], flt(r["days"]), _("{0} days").format(tidy(r["days"])))
+                for r in sorted(report["leaves"], key=lambda r: -flt(r["days"]))[:12]
+            ]
+        ),
+    }
+    if deck.has("timeliness") and deck.has("leave"):
+        title = _("Timeliness")
+        about = _(
+            "The share of tasks done on time, by project, and where leave was taken."
+        )
+    elif deck.has("timeliness"):
+        title = _("Timeliness")
+        about = _("The share of tasks done on time, by project.")
+    else:
+        title, about = _("Leave"), _("Who took leave, and how many days.")
+    deck.part("timeliness" if deck.has("timeliness") else "leave").charts(
+        title,
+        about,
+        timeliness if deck.has("timeliness") else None,
+        leave if deck.has("leave") else None,
     )
     highlights = report["highlights"]
+    deck.part("metrics")
     top_label, support_label = _("Top performer"), _("Needs support")
     deck.table(
         _("Highlights"),
@@ -398,6 +421,7 @@ def hr_deck(report: dict) -> "slides.Deck":
         ],
         _("Nobody had work in this period."),
     )
+    deck.part("review")
     deck.review(
         _("Monthly HR review"),
         _("{0} against {1}.").format(month, last),

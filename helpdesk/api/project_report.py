@@ -45,6 +45,7 @@ from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.company_roles import ticked
 from helpdesk.helpdesk.doctype.project.project import DELIVERY_DATES
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
+from helpdesk.report_slides import read_sections
 from helpdesk.support_contracts import ACTIVE
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE, ticked_projects
 from helpdesk.team_dashboard import assignees
@@ -178,7 +179,7 @@ def export_pdf(
     from helpdesk.project_report_deck import send_deck
 
     require_access()
-    picked = read_sections(sections)
+    picked = read_sections(sections, rules.SECTIONS)
     report = build(
         read_filters(
             from_date,
@@ -212,7 +213,7 @@ def export_excel(
     """The report as an Excel workbook: the sheets of its `sections`
     ("summary,hours"), or of all."""
     require_access()
-    picked = read_sections(sections)
+    picked = read_sections(sections, rules.SECTIONS)
     report = build(
         read_filters(
             from_date,
@@ -288,14 +289,6 @@ def read_filters(
         "department": department or None,
         "project_type": project_type or None,
     }
-
-
-def read_sections(sections: str | None) -> set[str]:
-    """The sections a download holds, from their names with commas; all without any."""
-    picked = {name.strip() for name in (sections or "").split(",") if name.strip()}
-    if picked - set(rules.SECTIONS):
-        frappe.throw(_("Unknown report section."), frappe.ValidationError)
-    return picked or set(rules.SECTIONS)
 
 
 def narrowed(filters: dict) -> bool:

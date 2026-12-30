@@ -156,3 +156,12 @@ class TestCeoReport(FrappeTestCase):
         self.assertIn("Not available", html)
         self.assertIn("Follow-ups overdue", html)
         self.assertIn("Needs your attention", html)
+
+    def test_the_slides_hold_only_the_picked_parts(self):
+        with patch.object(api.slides, "send_deck") as send:
+            api.export_pdf(sections="support,people")
+        deck = send.call_args.args[0]
+        self.assertEqual(deck.slides[0]["lede"], "People (HR) · Support")
+        html = render_deck(deck, "CEO report")
+        for left_out in ("Amount invoiced", "Follow-ups overdue"):
+            self.assertNotIn(left_out, html)

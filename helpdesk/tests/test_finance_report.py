@@ -146,6 +146,21 @@ class TestFinanceReport(FrappeTestCase):
         self.assertNotIn("Payroll by employee", html)
         self.assertIn("restricted to HR Managers", html)
 
+    def test_the_pdf_holds_only_the_picked_sections(self):
+        self.crm.lead_answers["get_finance_report"] = make_finance_report()
+        with patch.object(report.slides, "send_deck") as send:
+            report.export_pdf("2026-11", sections="billing,cash")
+        deck, title, _filename = send.call_args.args
+        self.assertEqual(
+            [s["title"] for s in deck.slides[1:]],
+            ["Quotations and invoices", "Invoices raised", "Cash flow"],
+        )
+        # the cover's headline figures are the summary's, so they go with it
+        self.assertEqual(deck.slides[0]["hero"], [])
+        self.assertNotIn("Paper Co", render_deck(deck, title))
+        with self.assertRaises(frappe.ValidationError):
+            report.export_pdf("2026-11", sections="cash,salaries")
+
     def test_clients_show_by_name_with_their_id(self):
         data = make_finance_report()
         for row in data["receivables"] + data["forecast"]:
