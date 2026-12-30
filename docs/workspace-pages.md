@@ -30,6 +30,13 @@ Shared building blocks, in `desk/src/components/`:
 - **`tone.ts`**: the one `Tone` type (`neutral`, `info`, `warning`, `success`, `danger`) and
   its class maps: `INK` (text), `TRACK` and `FILL` (meters and bars), `TONE_CLASSES` (badges).
 
+**People in pickers and filters**: only those who still work here, so never a disabled account or
+a deactivated agent. A list the server builds goes through `only_active(rows, keep, key)`
+(`helpdesk/utils.py`; `keep` holds the person already picked). `Link` and the list filters search
+through `helpdesk.api.agent.search_users` and `search_agents` (`PEOPLE_SEARCH` in `filter.ts`).
+Reports still count the work of someone who left. Two exceptions: Settings → Agents, which
+reactivates people, and the handover's "Person", whose work may need handing over after they leave.
+
 A failed call's message comes from `errorText(error, fallback)` in `desk/src/utils.ts`.
 
 ## Sidebar
@@ -1228,7 +1235,7 @@ the 500 most recently updated), `get_timesheet_summary` (the totals),
 `helpdesk/tasky/timesheet_report.py`).
 
 - **Scope**: Mine, or Team for leads and managers (the timesheets on projects they lead or
-  manage). Filters: agent (Team), project, From and To (the day the work was done). Every
+  manage). Filters: agent (Team; active people only), project, From and To (the day the work was done). Every
   filter applies alike to the tiles, the breakdowns, the list, By day and the export
   (`_timesheet_filters` for the timesheets, `_time_log_filters` for their time logs).
 - **Cancelled timesheets** never count: `_time_log_filters` skips cancelled time logs, so

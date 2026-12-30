@@ -29,6 +29,7 @@ from frappe.utils import (
 from helpdesk.divisions import DIVISION, MEMBER, crm_client, overview_divisions
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.integrations.crm.leads import invoiced_by_owner
+from helpdesk.utils import only_active
 
 ERP_TTL = 600
 CACHE_PREFIX = "hd_division_erp"
@@ -968,11 +969,15 @@ def lead_status(
             lead_sources.values(), key=lambda s: (-s["total"], s["lead_source"])
         ),
         "monthly": [{"month": m, **c} for m, c in by_month.items()],
-        # every value of the period, so a filter never hides its own other choices
+        # every value of the period, so a filter never hides its own other choices; of the
+        # people, those who still work here
         "filters": {
             "statuses": sorted({r.status for r in all_rows}),
             "employees": sorted(
-                ({"value": e, "label": full_names.get(e) or e} for e in employees),
+                only_active(
+                    [{"value": e, "label": full_names.get(e) or e} for e in employees],
+                    key="value",
+                ),
                 key=lambda e: e["label"].lower(),
             ),
             "lead_sources": sorted({r.lead_source for r in all_rows if r.lead_source}),

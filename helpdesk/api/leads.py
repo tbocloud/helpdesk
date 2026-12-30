@@ -44,6 +44,7 @@ from helpdesk.integrations.crm.leads import (
     require_leads,
 )
 from helpdesk.sales_team import salespeople
+from helpdesk.utils import only_active
 
 VIEWS = ("all", "mine", "call_today", "follow_up", "called")
 # what the hub's copy of the leads can answer while the ERP site is away (docs/lead-mirror.md)
@@ -847,7 +848,13 @@ def get_daily_report(
     )
     if result is None:
         return {"available": False}
-    return {**prepare(result, owner=owner), "available": True}
+    report = prepare(result, owner=owner)
+    # whom the page's picker offers; the report itself keeps the day of someone who left
+    pickable = [
+        {"user": p["user"], "full_name": p.get("full_name")}
+        for p in only_active(report["people"], keep=(owner,))
+    ]
+    return {**report, "pickable": pickable, "available": True}
 
 
 def report_deployed() -> bool:
@@ -1862,7 +1869,11 @@ def get_handover_choices(name: str) -> dict:
     answer = call_if_deployed("get_handover_choices", name=name)
     if answer is None:
         return {"available": False, "can_hand_over": False, "departments": []}
-    return {"available": True, **answer}
+    departments = [
+        {**d, "members": only_active(d.get("members") or [])}
+        for d in answer.get("departments") or []
+    ]
+    return {"available": True, **answer, "departments": departments}
 
 
 @frappe.whitelist(methods=["POST"])

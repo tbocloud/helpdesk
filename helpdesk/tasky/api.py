@@ -57,6 +57,7 @@ from helpdesk.utils import (
     add_assignment,
     aggregate,
     assigned_to_filter,
+    only_active,
     remove_assignment,
 )
 
@@ -2868,12 +2869,15 @@ def get_my_timesheets(
 
 @frappe.whitelist()
 def get_timesheet_agents() -> list[dict]:
-    """Everyone with a timesheet the lead or manager may see, for the team filter."""
+    """The active people with a timesheet the lead or manager may see, for the team filter."""
     _timesheet_filters(team=True)
     owners = frappe.get_list(
         "Timesheet", fields=["owner"], distinct=True, limit_page_length=0
     )
-    people = [{"user": o.owner, "full_name": _full_name(o.owner)} for o in owners]
+    people = [
+        {"user": o.user, "full_name": _full_name(o.user)}
+        for o in only_active([frappe._dict(user=o.owner) for o in owners])
+    ]
     return sorted(people, key=lambda p: p["full_name"].lower())
 
 

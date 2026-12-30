@@ -33,6 +33,7 @@ from helpdesk.api.hr_dashboard import (
     upcoming_leave,
 )
 from helpdesk.api.hr_report import (
+    employee_choices,
     employee_records,
     erp_data,
     erp_status,
@@ -181,6 +182,8 @@ def leave_report(first) -> dict:
         "erp": erp_status(month_erp),
         "leave_types": leave_types(people),
         "people": people,
+        # the page's Employee filter
+        "employees": employee_choices(staff),
     }
 
 

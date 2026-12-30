@@ -73,7 +73,11 @@ async function search(query: string) {
   try {
     const rows = (await call("frappe.client.get_list", {
       doctype: props.doctype,
-      fields: ["name", title],
+      fields: [
+        "name",
+        title,
+        ...(props.doctype === "HD Agent" ? ["user.enabled"] : []),
+      ],
       filters: props.filters || {},
       or_filters: query
         ? [
@@ -83,9 +87,10 @@ async function search(query: string) {
         : undefined,
       order_by: `${title} asc`,
       limit_page_length: 20,
-    })) as Record<string, string>[];
+    })) as (Record<string, string> & { enabled?: number })[];
     if (mine === latest) {
-      options.value = rows.map(asOption);
+      // an agent whose account was disabled may still be marked active
+      options.value = rows.filter((r) => r.enabled !== 0).map(asOption);
       failed.value = false;
     }
   } catch {

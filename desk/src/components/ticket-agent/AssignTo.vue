@@ -290,7 +290,10 @@ const agentResource = createListResource({
     "user_image",
     "availability",
     "availability_changed_on",
+    "user.enabled",
   ],
+  // named in full: "user.enabled" joins User, which has the same columns
+  orderBy: "`tabHD Agent`.`modified` desc",
   filters: { is_active: true, name: ["!=", "christopherwhitaker@example.net"] },
   pageLength: 20,
   auto: true,
@@ -342,7 +345,8 @@ const agentOptions = computed<AgentOption[]>(() => {
 
   if (agentResource.data) {
     for (const agent of agentResource.data) {
-      if (!options.has(agent.name)) {
+      // an agent whose account was disabled may still be marked active
+      if (!options.has(agent.name) && agent.enabled !== 0) {
         agents.push({
           value: agent.name,
           label: agent.agent_name || getUser(agent.name).full_name,

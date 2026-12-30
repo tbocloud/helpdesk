@@ -1283,6 +1283,8 @@ export interface DailyReport {
   week_from?: string;
   currency?: string;
   people?: DailyPerson[];
+  /** the people the picker offers: those who still work here */
+  pickable?: { user: string; full_name: string }[];
   /** per day for leads, per week for the rest; 0: none */
   targets?: Record<DailyMetric, number>;
   working_days?: { elapsed: number; total: number };

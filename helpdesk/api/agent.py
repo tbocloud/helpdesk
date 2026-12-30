@@ -1,7 +1,8 @@
 import frappe
 from frappe import _
+from frappe.core.doctype.user.user import user_query
 
-from helpdesk.utils import agent_only, get_agent_name, publish_event
+from helpdesk.utils import agent_only, get_agent_name, inactive_people, publish_event
 
 
 @frappe.whitelist()
@@ -55,3 +56,49 @@ def set_my_availability(availability: str) -> dict:
         },
     )
     return {"availability": availability}
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def search_users(
+    doctype: str,
+    txt: str,
+    searchfield: str,
+    start: int,
+    page_len: int,
+    filters: dict | list | None,
+):
+    """The desk's User pickers and filters (Link.vue, filter.ts): Frappe's own search, which
+    leaves out disabled accounts, without the deactivated agents too."""
+    # asks for as many more as could be dropped, so a page stays full
+    spare = frappe.db.count("HD Agent", {"is_active": 0})
+    rows = user_query(doctype, txt, searchfield, start, page_len + spare, filters)
+    gone = inactive_people(r[0] for r in rows)
+    return [r for r in rows if r[0].lower() not in gone][:page_len]
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def search_agents(
+    doctype: str,
+    txt: str,
+    searchfield: str,
+    start: int,
+    page_len: int,
+    filters: dict | list | None,
+):
+    """The desk's HD Agent pickers and filters: active agents with an enabled account."""
+    rows = frappe.get_list(
+        "HD Agent",
+        filters={**(filters or {}), "is_active": 1},
+        or_filters={
+            "name": ("like", f"%{txt}%"),
+            "agent_name": ("like", f"%{txt}%"),
+        },
+        fields=["name", "agent_name"],
+        order_by="agent_name asc",
+        limit_page_length=0,
+        as_list=True,
+    )
+    gone = inactive_people(r[0] for r in rows)
+    return [r for r in rows if r[0].lower() not in gone][start : start + page_len]

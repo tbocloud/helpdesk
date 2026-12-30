@@ -149,11 +149,18 @@ export function normalizeFilters(raw: any): FilterCondition[] {
   });
 }
 
+/** The search behind a people picker: it leaves out disabled and deactivated people. */
+export const PEOPLE_SEARCH: Record<string, string> = {
+  User: "helpdesk.api.agent.search_users",
+  "HD Agent": "helpdesk.api.agent.search_agents",
+};
+
 export function useLinkSearch(doctype: string) {
+  const query = PEOPLE_SEARCH[doctype];
   const results = createResource({
     url: "frappe.desk.search.search_link",
     method: "POST",
-    params: { txt: "", doctype, page_length: 10 },
+    params: { txt: "", doctype, query, page_length: 10 },
     transform: (data: any[]) => {
       const options = data.map((option) => ({
         value: option.value,
@@ -169,7 +176,7 @@ export function useLinkSearch(doctype: string) {
 
   const search = useDebounceFn((txt: string) => {
     if (!doctype) return;
-    results.update({ params: { txt, doctype, page_length: 10 } });
+    results.update({ params: { txt, doctype, query, page_length: 10 } });
     results.reload();
   }, 300);
 
@@ -323,7 +330,9 @@ function displayValue(filter: ActiveFilter): string {
       const n = Number(v);
       return Number.isFinite(n) ? String(Math.round(n * 5)) : String(v ?? "");
     };
-    return Array.isArray(value) ? value.map(toStars).join(", ") : toStars(value);
+    return Array.isArray(value)
+      ? value.map(toStars).join(", ")
+      : toStars(value);
   }
   if (Array.isArray(value)) return value.join(", ");
   if (typeof value === "string") return value.replaceAll("%", "");

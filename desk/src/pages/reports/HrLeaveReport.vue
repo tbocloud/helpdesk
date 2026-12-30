@@ -373,7 +373,7 @@ const monthOptions = computed(() =>
 );
 const employeeOptions = computed(() => [
   { label: __("All employees"), value: "" },
-  ...(data.value?.people ?? []).map((p) => ({ label: p.name, value: p.key })),
+  ...(data.value?.employees ?? []),
 ]);
 
 const shown = computed(() =>

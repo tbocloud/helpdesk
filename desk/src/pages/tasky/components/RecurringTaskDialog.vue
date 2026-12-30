@@ -522,6 +522,12 @@ const assigneeOptions = computed(() => [
     value: m.user,
     description: m.user,
   })),
+  // someone who left isn't in the team's list; the schedule still shows it was theirs
+  ...(data.value &&
+  form.assignee &&
+  !data.value.team.some((m) => m.user === form.assignee)
+    ? [{ label: form.assignee, value: form.assignee }]
+    : []),
 ]);
 
 const categoryOptions = computed(() => [

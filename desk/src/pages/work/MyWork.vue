@@ -513,6 +513,7 @@ import TaskDetailDialog, {
   type TaskRef,
 } from "@/pages/tasky/components/TaskDetailDialog.vue";
 import NewTaskDialog from "@/pages/tasky/components/NewTaskDialog.vue";
+import { useAssignablePeople } from "@/composables/assignablePeople";
 import { useApproveTask } from "@/pages/tasky/useApproveTask";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -589,6 +590,7 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const userStore = useUserStore();
+const { isInactive } = useAssignablePeople();
 const listId = `my-work-list-${useId()}`;
 
 const viewUser = ref((route.query.user as string) || "");
@@ -810,6 +812,7 @@ function personName(user: string) {
 
 const givenPeople = computed(() =>
   [...new Set(givenItems.value.flatMap((i) => i.given_to ?? []))]
+    .filter((user) => !isInactive(user) || user === givenFilters.to)
     .map((user) => ({ label: personName(user), value: user }))
     .sort((a, b) => a.label.localeCompare(b.label))
 );

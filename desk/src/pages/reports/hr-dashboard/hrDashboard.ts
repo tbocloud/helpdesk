@@ -370,6 +370,8 @@ export type TodayPerson = {
 
 /** helpdesk.api.hr_leave.get_leave_report: one month's leave for each employee. */
 export type LeaveReport = {
+  /** the Employee filter: those who still work here */
+  employees: { value: string; label: string; department: string | null }[];
   /** "2026-12" */
   month: string;
   months: string[];

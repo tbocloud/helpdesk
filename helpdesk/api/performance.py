@@ -18,6 +18,7 @@ from frappe.utils import date_diff, getdate
 
 from helpdesk.company_roles import ticked_people
 from helpdesk.tasky.permissions import get_managed_projects, is_tasky_admin
+from helpdesk.utils import only_active
 
 TEAM_ROLES = ("System Manager", "Agent Manager", "HR Manager", "HR User")
 MAX_RANGE_DAYS = 366
@@ -128,6 +129,6 @@ def get_scope() -> dict:
     return {
         "sees_team": len(people) > 1 or sees_everyone(frappe.session.user),
         "me": me,
-        "employees": people,
+        "employees": only_active(people, key="user_id"),
         "departments": sorted({p.department for p in people if p.department}),
     }

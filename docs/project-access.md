@@ -98,7 +98,7 @@ project so the new owner can check them.
 
 | Method | What it does |
 | --- | --- |
-| `get_people()` | `people`: everyone still holding an open project or open task, disabled accounts included; `takers`: the active agents |
+| `get_people()` | `people`: everyone still holding an open project or open task, disabled accounts included; `takers`: the active agents with an enabled account |
 | `get_handover_preview(employee)` | Their open projects with role, lead or not, open tasks, access entries they added and a suggested new owner (the lead, else a project manager, never the leaver); tasks outside projects; past handovers |
 | `complete_handover(employee, projects, default_owner, last_day, note)` | Records and completes it |
 
