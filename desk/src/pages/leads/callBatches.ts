@@ -35,6 +35,10 @@ export const OUTCOMES: { value: CallOutcome; label: string; flow: boolean }[] =
     { value: "Wrong number", label: __("Wrong Number"), flow: false },
   ];
 
+/** What people see for an outcome (its stage's name). */
+export const outcomeLabel = (value: CallOutcome) =>
+  OUTCOMES.find((o) => o.value === value)?.label ?? value;
+
 /** An outcome's icon, and the tone it shows in on a lead's row: colour only where it says
  * something (a call that got through, one to repeat, a no), never for the plain ones. */
 export const OUTCOME_LOOK: Record<
@@ -187,11 +191,28 @@ export interface MyCalls {
   called?: CalledCall[];
 }
 
-/** A call already made today, as a watcher sees it. */
+/** A call as a watcher sees it; `outcome` null: a past day's lead nobody called. */
 export interface CalledCall extends QueueCall {
-  outcome: CallOutcome;
+  outcome: CallOutcome | null;
   called_at: string | null;
   note?: string | null;
+}
+
+/** The leads handed out, how many were called and how many answered. */
+export interface HandedCounts {
+  size: number;
+  called: number;
+  connected: number;
+}
+
+/** What a member was handed on past days (get_member_call_history). */
+export interface CallHistory {
+  available: boolean;
+  totals: HandedCounts;
+  /** newest first, only the days with leads */
+  days: (HandedCounts & { date: string })[];
+  /** each lead handed out, when asked for */
+  calls?: CalledCall[];
 }
 
 export interface BatchReportPerson {
@@ -271,6 +292,13 @@ export function useMemberCalls(user: string) {
   return createResource({
     url: "helpdesk.api.call_batches.get_member_calls",
     params: { user },
+  });
+}
+
+/** What someone was handed on past days, and what they called. */
+export function useCallHistory() {
+  return createResource<CallHistory>({
+    url: "helpdesk.api.call_batches.get_member_call_history",
   });
 }
 
