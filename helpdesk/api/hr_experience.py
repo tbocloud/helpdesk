@@ -13,12 +13,16 @@ from helpdesk.api.hr_actions import attach_hr_file, read_hr_doc
 from helpdesk.api.hr_offer_email import checked_email, email_letter
 from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
-from helpdesk.company_roles import require_action
+from helpdesk.company_roles import allows, require_action
+from helpdesk.helpdesk.doctype.hd_hr_letter_settings.hd_hr_letter_settings import (
+    sign_images,
+)
 from helpdesk.helpdesk.doctype.hd_letter_number.hd_letter_number import (
     EXPERIENCE,
     issue_number,
     printed_number,
 )
+from helpdesk.tasky.permissions import can_onboard
 from helpdesk.utils import document_file, report_brand
 
 TEMPLATE = "helpdesk/templates/hr/experience_certificate.html"
@@ -38,7 +42,8 @@ NEEDED = {
 @frappe.whitelist()
 def get_certificate(name: str) -> dict:
     """{employee_name, designation, date_of_joining, relieving_date, title, issued_on, can_save,
-    draft: {to, subject, message}} of an employee who left, as the page starts."""
+    can_sign, can_set_signature, draft: {to, subject, message}} of an employee who left, as the
+    page starts. `can_sign`: there is a signature or seal, and they may use it."""
     require_access()
     answer = read_hr_doc("Employee", name)
     doc = check_left(answer["doc"])
@@ -47,31 +52,39 @@ def get_certificate(name: str) -> dict:
         "title": title_of(doc),
         "issued_on": today(),
         "can_save": bool(answer["permissions"].get("save")),
+        "can_sign": may_sign() and any(sign_images().values()),
+        "can_set_signature": can_onboard(),
         "draft": draft_email(doc),
     }
 
 
 @frappe.whitelist()
-def preview_certificate(name: str, issued_on: str, title: str | None = None) -> str:
+def preview_certificate(
+    name: str, issued_on: str, title: str | None = None, signed: bool = False
+) -> str:
     """The certificate's HTML."""
     require_access()
-    return certificate_html(left_employee(name), issued_on, title)
+    return certificate_html(left_employee(name), issued_on, title, signed)
 
 
 @frappe.whitelist()
-def certificate_pdf(name: str, issued_on: str, title: str | None = None) -> None:
+def certificate_pdf(
+    name: str, issued_on: str, title: str | None = None, signed: bool = False
+) -> None:
     """The certificate as a PDF; only its serial number is kept."""
     require_access()
-    filename, content = certificate_file(left_employee(name), issued_on, title)
+    filename, content = certificate_file(left_employee(name), issued_on, title, signed)
     kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     send_file(content, kind, filename, filename)
 
 
 @frappe.whitelist(methods=["POST"])
-def save_certificate(name: str, issued_on: str, title: str | None = None) -> None:
+def save_certificate(
+    name: str, issued_on: str, title: str | None = None, signed: bool = False
+) -> None:
     """Attach the certificate to the Employee on the ERP site."""
     require_action("hr-steps", "edit")
-    filename, content = certificate_file(left_employee(name), issued_on, title)
+    filename, content = certificate_file(left_employee(name), issued_on, title, signed)
     attach_hr_file("Employee", filename, base64.b64encode(content).decode(), name=name)
 
 
@@ -83,12 +96,18 @@ def send_certificate(
     subject: str,
     message: str,
     title: str | None = None,
+    signed: bool = False,
 ) -> None:
     """Attach the certificate to the Employee on the ERP site and email it."""
     require_action("hr-steps", "edit")
     email = checked_email(to, subject, message)
-    filename, content = certificate_file(left_employee(name), issued_on, title)
+    filename, content = certificate_file(left_employee(name), issued_on, title, signed)
     email_letter(name, email, filename, content, doctype="Employee")
+
+
+def may_sign() -> bool:
+    """HR's signature is only for those who may save and send the certificate."""
+    return allows(("hr-steps",), "edit")
 
 
 def left_employee(name: str) -> dict:
@@ -115,7 +134,7 @@ def title_of(doc: dict) -> str:
     return title if title in TITLES else GENDER_TITLES.get(doc.get("gender"), "")
 
 
-def certificate_html(doc: dict, issued_on: str, title: str | None) -> str:
+def certificate_html(doc: dict, issued_on: str, title: str | None, signed: bool) -> str:
     if title and title not in TITLES:
         frappe.throw(_("Choose a title from the list."))
     designation = doc["designation"]
@@ -132,17 +151,20 @@ def certificate_html(doc: dict, issued_on: str, title: str | None) -> str:
             "joined": day(doc["date_of_joining"]),
             "left": day(doc["relieving_date"]),
             "issued_on": day(issued_on),
+            "sign": sign_images() if signed and may_sign() else {},
         },
     )
 
 
-def certificate_file(doc: dict, issued_on: str, title: str | None) -> tuple[str, bytes]:
+def certificate_file(
+    doc: dict, issued_on: str, title: str | None, signed: bool
+) -> tuple[str, bytes]:
     """(file name, content) of the certificate as it is issued, with its serial number."""
     # refuses a wrong title or date before a number is given
-    certificate_html(doc, issued_on, title)
+    certificate_html(doc, issued_on, title, signed)
     issue_number(EXPERIENCE, doc, doc["employee_name"])
     name = _("Experience certificate {0} {1}").format(doc["employee_name"], doc["name"])
-    return document_file(certificate_html(doc, issued_on, title), name)
+    return document_file(certificate_html(doc, issued_on, title, signed), name)
 
 
 def day(value) -> str:

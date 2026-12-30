@@ -787,6 +787,24 @@ the offer and appointment letters).
   company mailbox closes when they leave. The attached PDFs are the record of what was issued;
   the hub keeps only the serial number. Both need edit access here and to the Employee there.
 
+#### HR's signature and the company seal
+
+Asked for on 2026-12-30. **Settings → Letter signature** (`LetterSignature.vue`,
+`helpdesk/api/hr_letter_settings.py`) holds one signature and one seal, a PNG or JPG each. They
+print side by side in the space above **HR Department** on the experience certificate: in the
+preview, the PDF, the saved copy and the email.
+
+- Admins, Agent Managers and HR Managers (`can_onboard`) set them. The certificate's page links
+  there with **Add signature and seal**.
+- **Include signature and seal** on the certificate is ticked to start with; without it the space
+  stays blank to sign by hand. Only those who can edit in HR's steps (`hr-steps`), who can save and
+  send the certificate, get them printed; the server leaves them out for anyone else.
+- They are kept as data URIs in the Single **HD HR Letter Settings**, not as Files, so a signature
+  has no address to open and moving files to the bucket doesn't touch it. The upload is turned
+  upright, made at most 800 px and saved again as a PNG, which drops a photo's metadata.
+- A PDF holds its own copy, so changing or removing an image leaves what was issued as it was.
+  Issuing a certificate again uses the images set then.
+
 ### Letters' serial numbers
 
 Asked for on 2026-12-29. An appointment letter is numbered `TBO/AL/26/0001` and an experience
@@ -822,8 +840,9 @@ an applicant's interviews and open offer, a job offer filled from the applicant,
 letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
 are written, its text edited for one offer, and its PDF; the appointment letter for each role,
 edited and sent only once the offer is accepted; the experience certificate only for someone who
-left, saved on their record and emailed; their serial numbers, counted apart and again each year; a
-new interview refused without an interviewer;
+left, saved on their record and emailed, with HR's signature and seal when asked and allowed;
+who sets those, and what they may be; the letters' serial numbers, counted apart and again each
+year; a new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
 (the hub account made from the record: `test_employee_onboarding.py`);

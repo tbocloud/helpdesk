@@ -52,6 +52,8 @@ import LucideCalendarDays from "~icons/lucide/calendar-days";
 import LucideBuilding2 from "~icons/lucide/building-2";
 import Departments from "./Departments/Departments.vue";
 import RecruitmentEmails from "./Recruitment/RecruitmentEmails.vue";
+import LetterSignature from "./Recruitment/LetterSignature.vue";
+import LucideSignature from "~icons/lucide/signature";
 import SignoffTemplates from "./Signoff/SignoffTemplates.vue";
 import AmcAgreementTemplates from "./Amc/AmcAgreementTemplates.vue";
 import LucideClipboardCheck from "~icons/lucide/clipboard-check";
@@ -219,6 +221,14 @@ export const tabs = computed(() => {
           icon: markRaw(LucideMailCheck),
           component: markRaw(RecruitmentEmails),
           // helpdesk.api.recruitment_emails checks the same people
+          condition: () =>
+            auth.isAdmin || auth.isManager || auth.isHrOnboarding,
+        },
+        {
+          label: __("Letter signature"),
+          icon: markRaw(LucideSignature),
+          component: markRaw(LetterSignature),
+          // helpdesk.api.hr_letter_settings checks the same people
           condition: () =>
             auth.isAdmin || auth.isManager || auth.isHrOnboarding,
         },
@@ -422,6 +432,7 @@ type TabName =
   | "Invite employees"
   | "Lead setup"
   | "Recruitment emails"
+  | "Letter signature"
   | "Teams"
   | "Departments"
   | "SLA Policies"
