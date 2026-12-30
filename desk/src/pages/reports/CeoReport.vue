@@ -4,7 +4,7 @@
       :title="__('CEO report')"
       :subtitle="
         __(
-          'The whole business in one month: finance, sales, people, projects and support.'
+          'The whole business in one month: every department and its top performers.'
         )
       "
     >
@@ -47,55 +47,60 @@
           </div>
         </div>
 
-        <template v-if="section === 'all' || section === 'picked'">
-          <section class="flex flex-col gap-3" :aria-labelledby="headingId">
-            <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-              {{ __("How each department is doing") }}
+        <CeoHero
+          v-if="section === 'all' || section === 'picked'"
+          :parts="shownParts"
+          @open="section = $event"
+        />
+
+        <template v-if="section === 'all'">
+          <section class="flex flex-col gap-3" :aria-labelledby="moneyId">
+            <h2 :id="moneyId" class="text-lg font-semibold text-ink-gray-9">
+              {{ __("Money") }}
             </h2>
-            <div
-              class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-            >
-              <StatTile
-                v-for="p in shownParts"
-                :key="p.key"
-                :label="p.label"
-                :value="statusText(p.resource)"
-                :sub="firstPoint(p.resource)"
-                :icon="p.icon"
-                :icon-tone="statusOf(p.resource) ?? 'info'"
-                :loading="p.resource.loading && !p.resource.data"
-                action
-                @click="section = p.key"
+            <CeoPartState v-slot="{ data }" :request="part('finance').resource">
+              <CeoCards
+                :cards="data.cards.filter((c) => MONEY_CARDS.includes(c.key))"
+              />
+            </CeoPartState>
+          </section>
+
+          <CeoScoreboard :request="scoreboard" />
+
+          <section
+            v-if="overviewCharts.length"
+            class="flex flex-col gap-3"
+            :aria-labelledby="chartsId"
+          >
+            <h2 :id="chartsId" class="text-lg font-semibold text-ink-gray-9">
+              {{ __("Across the business") }}
+            </h2>
+            <div class="grid gap-4 lg:grid-cols-2">
+              <CeoChart
+                v-for="{ chart, color } in overviewCharts"
+                :key="chart.key"
+                :chart="chart"
+                :color="color"
               />
             </div>
           </section>
-          <SalesObservations
-            v-if="attention.length"
-            :title="__('Needs your attention')"
-            :note="__('The most serious first.')"
-            :observations="attention"
-          />
-          <SalesObservations
-            v-if="goingWell.length"
-            :title="__('Going well')"
-            :note="__('Worth a word to the team.')"
-            :observations="goingWell"
+
+          <CeoComparison
+            :parts="
+              parts.map((p) => ({ label: p.label, data: p.resource.data }))
+            "
           />
         </template>
 
-        <template v-for="p in shownParts" :key="p.key">
+        <template v-else>
           <CeoPartSection
+            v-for="p in shownParts"
+            :key="p.key"
             :title="p.label"
-            :link="p.link(month)"
+            :color="p.color"
+            :link="opensReport(p.key) ? p.link(month) : undefined"
             :link-label="p.linkLabel"
-            :part="p.resource.data"
-            :loading="p.resource.loading"
-            :error="p.resource.error"
-            @retry="p.resource.reload()"
-          />
-          <SalesObservations
-            v-if="section === p.key && notesOf(p).length"
-            :observations="notesOf(p)"
+            :request="p.resource"
           />
         </template>
       </div>
@@ -114,28 +119,47 @@
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
-import StatTile from "@/components/StatTile.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
+import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
 import { Button, createResource, dayjs, FormControl } from "frappe-ui";
-import { computed, ref, useId, watch } from "vue";
+import { computed, reactive, ref, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
+import CeoCards from "./ceo/CeoCards.vue";
+import CeoChart from "./ceo/CeoChart.vue";
+import CeoComparison from "./ceo/CeoComparison.vue";
+import CeoHero from "./ceo/CeoHero.vue";
+import CeoPartSection from "./ceo/CeoPartSection.vue";
+import CeoPartState from "./ceo/CeoPartState.vue";
 import {
   PARTS,
-  STATUS_LABELS,
   type CeoPart,
+  type CeoScoreboardData,
   type PartKey,
+  type PartRequest,
 } from "./ceo/ceoReport";
+import CeoScoreboard from "./ceo/CeoScoreboard.vue";
 import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
-import CeoPartSection from "./ceo/CeoPartSection.vue";
 import { sectionParams, useReportSections } from "./reportSections";
-import SalesObservations from "./sales/SalesObservations.vue";
-import { monthLabel, type Observation } from "./sales/salesReport";
+import { monthLabel } from "./sales/salesReport";
 
 const route = useRoute();
 const router = useRouter();
-const headingId = useId();
+const authStore = useAuthStore();
+const moneyId = useId();
+const chartsId = useId();
+
+// what the Overview shows of the departments: the cards and charts that sum each up
+const MONEY_CARDS = ["invoiced", "collected", "net_cash", "cover"];
+const OVERVIEW_CHARTS: [PartKey, string][] = [
+  ["finance", "money"],
+  ["sales", "funnel"],
+  ["finance", "owed"],
+  ["support", "health"],
+  ["projects", "states"],
+  ["marketing", "sources"],
+];
 
 const month = ref(
   /^\d{4}-\d{2}$/.test(String(route.query.month))
@@ -150,74 +174,79 @@ const {
   tabs: sectionOptions,
   sectionQuery,
 } = useReportSections(PARTS, {
-  allLabel: __("Whole business"),
+  allLabel: __("Overview"),
 });
 const choosing = ref(false);
+
+/**
+ * A request about the picked month. Another month's answer is never shown as this one's:
+ * its figures go when the month changes, and one still on its way is dropped.
+ */
+function monthRequest<T extends { month: string }>(
+  url: string,
+  params: Record<string, string> = {}
+): PartRequest<T> {
+  const resource = createResource({
+    url,
+    makeParams: () => ({ ...params, month: month.value }),
+    auto: true,
+  });
+  return reactive({
+    data: computed<T | undefined>(() =>
+      resource.data?.month === month.value ? resource.data : undefined
+    ),
+    loading: computed<boolean>(() => resource.loading),
+    error: computed<unknown>(() => resource.error),
+    reload: () => {
+      resource.abort();
+      resource.reload();
+    },
+  }) as PartRequest<T>;
+}
 
 // one request a department, side by side, so a slow one never holds up the rest
 const parts = PARTS.map((part) => ({
   ...part,
-  resource: createResource({
-    url: "helpdesk.api.ceo_report.get_part",
-    makeParams: () => ({ part: part.key, month: month.value }),
-    auto: true,
-  }) as {
-    data?: CeoPart;
-    loading: boolean;
-    error?: unknown;
-    reload: () => void;
-  },
+  resource: monthRequest<CeoPart>("helpdesk.api.ceo_report.get_part", {
+    part: part.key,
+  }),
 }));
+const scoreboard = monthRequest<CeoScoreboardData>(
+  "helpdesk.api.ceo_report.get_scoreboard"
+);
 
 watch([month, sectionQuery], () => {
   router.replace({ query: { month: month.value, ...sectionQuery.value } });
 });
-watch(month, () => parts.forEach((p) => p.resource.reload()));
+watch(month, () => {
+  parts.forEach((p) => p.resource.reload());
+  scoreboard.reload();
+});
 
+// kept while another month loads, so the picker never empties
+const months = ref([month.value]);
+watch(
+  () => parts.find((p) => p.resource.data)?.resource.data?.months,
+  (offered) => offered && (months.value = offered)
+);
 const monthOptions = computed(() =>
-  (
-    parts.find((p) => p.resource.data)?.resource.data?.months ?? [month.value]
-  ).map((m) => ({ label: monthLabel(m), value: m }))
+  months.value.map((m) => ({ label: monthLabel(m), value: m }))
 );
-type Part = typeof parts[number];
-
-function notesOf(part: Part): Observation[] {
-  if (part.resource.error) return [];
-  return (part.resource.data?.notes ?? []).map((n) => ({
-    ...n,
-    source: part.label,
-  }));
-}
 const shownParts = computed(() => parts.filter((p) => shows(p.key)));
-const notes = computed(() => shownParts.value.flatMap(notesOf));
-const attention = computed(() => [
-  ...notes.value.filter((n) => n.tone === "danger"),
-  ...notes.value.filter((n) => n.tone === "warning"),
-]);
-const goingWell = computed(() =>
-  notes.value.filter((n) => n.tone === "success")
+const part = (key: PartKey) => parts.find((p) => p.key === key)!;
+const overviewCharts = computed(() =>
+  OVERVIEW_CHARTS.flatMap(([key, name]) => {
+    const { resource, color } = part(key);
+    if (resource.error || !resource.data) return [];
+    return resource.data.charts
+      .filter((chart) => chart.key === name)
+      .map((chart) => ({ chart, color }));
+  })
 );
 
-/** null when it has no figures: a colour would say how it is doing. */
-function statusOf({ data, error }: Part["resource"]) {
-  return error ? null : data?.status ?? null;
-}
-
-function statusText(resource: Part["resource"]) {
-  const status = statusOf(resource);
-  return status ? STATUS_LABELS[status] : __("Not available");
-}
-
-/** The department's most serious point, or why it has no figures. */
-function firstPoint({ data, error }: Part["resource"]) {
-  if (error) return __("Couldn't load this part.");
-  if (!data) return undefined;
-  if (!data.available) return data.reason ?? undefined;
-  return (
-    data.notes.find((n) => n.tone === data.status)?.text ??
-    __("Nothing needs attention.")
-  );
-}
+/** The Digital report has readers of its own; the others open for whoever sees this one. */
+const opensReport = (key: PartKey) =>
+  key !== "marketing" || authStore.canSeeDmReport;
 
 function download(keys: PartKey[]) {
   window.open(

@@ -969,6 +969,7 @@ class MonthData:
             "tasks": tasks,
             "productivity_pct": tasks["completion_pct"],
             "kinds": self.kind_counts(self.posts),
+            "posts": delivery,
             "ad_spend": money.spend_total(),
             "leads": money.leads_total(),
             "score": average(p["value"] for p in parts),

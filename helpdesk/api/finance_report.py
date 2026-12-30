@@ -39,6 +39,8 @@ SECTIONS = ("summary", "receivables", "billing", "costs", "cash", "review")
 BUCKETS = ("not_due", "0_30", "31_60", "61_90", "90_plus")
 OVERDUE_BUCKETS = BUCKETS[1:]
 LATE_BUCKETS = ("61_90", "90_plus")
+# how worrying money that late is; the rest is danger
+BUCKET_TONES = {"not_due": "success", "0_30": "info", "31_60": "warning"}
 # ERPNext's Quotation and Sales Invoice statuses, grouped as the report counts them
 QUOTATION_GROUPS = {
     "accepted": ("Ordered", "Partially Ordered"),
@@ -582,7 +584,6 @@ def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck
     receivables = sorted(report["receivables"], key=lambda r: -flt(r["outstanding"]))
     labels = bucket_labels()
     deck.part("receivables")
-    ages = {"not_due": "success", "0_30": "info", "31_60": "warning"}
     deck.charts(
         _("Receivables"),
         _("What clients owe, by how late it is, and who owes the most."),
@@ -596,7 +597,7 @@ def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck
                     (
                         labels[key],
                         round(overdue_total(receivables, key)),
-                        slides.TONE_COLORS[ages.get(key, "danger")],
+                        slides.TONE_COLORS[BUCKET_TONES.get(key, "danger")],
                     )
                     for key in BUCKETS
                 ],

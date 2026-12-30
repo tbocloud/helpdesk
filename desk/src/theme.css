@@ -197,6 +197,19 @@
   --outline-elevation-2: #e3e7ec;
 }
 
+/* the palette on a dark ground: the dark theme, and a chart on the hero panel in either */
+:root[data-theme="dark"],
+.on-hero {
+  --cc-blue: #4f8dff;
+  --cc-violet: #a78bfa;
+  --cc-pink: #f472b6;
+  --cc-red: #ff6b6b;
+  --cc-orange: #ff9f43;
+  --cc-amber: #fbbf24;
+  --cc-green: #34d399;
+  --cc-cyan: #22d3ee;
+}
+
 :root[data-theme="dark"] {
   --brand: #6fb4cf;
   --brand-hover: #8dc5da;
@@ -268,14 +281,6 @@
   --leave-5-soft: #2a2342;
   --leave-6: #8fd0d6;
   --leave-6-soft: #143438;
-  --cc-blue: #4f8dff;
-  --cc-violet: #a78bfa;
-  --cc-pink: #f472b6;
-  --cc-red: #ff6b6b;
-  --cc-orange: #ff9f43;
-  --cc-amber: #fbbf24;
-  --cc-green: #34d399;
-  --cc-cyan: #22d3ee;
   --channel-instagram: #f08bbb;
   --channel-facebook: #8fb2f5;
   --channel-linkedin: #7fb0f5;

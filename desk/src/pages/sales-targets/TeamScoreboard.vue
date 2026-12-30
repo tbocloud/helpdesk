@@ -57,13 +57,34 @@
 
   <template v-else>
     <div v-if="ranked.length" :class="SPLIT">
-      <ScoreboardPodium
-        :ranked="ranked"
-        :month="month"
-        :pace="pace"
-        :average="average"
+      <PersonPodium
+        :people="podium"
+        :eyebrow="`${__('Scoreboard')} · ${monthTitle(month)}`"
+        :title="__('Top of the team')"
+        opens
         @open="emit('open', $event)"
-      />
+      >
+        <template #chips>
+          <span
+            v-if="pace.state === 'running'"
+            class="rounded-full bg-hero-track px-3 py-1 text-xs text-hero-muted"
+          >
+            {{ __("Today's pace") }}
+            <span class="ms-1 font-semibold text-hero-ink tabular-nums"
+              >{{ pace.percent }}%</span
+            >
+          </span>
+          <span
+            v-if="average != null"
+            class="rounded-full bg-hero-track px-3 py-1 text-xs text-hero-muted"
+          >
+            {{ __("Board average") }}
+            <span class="ms-1 font-semibold text-hero-ink tabular-nums"
+              >{{ average }}%</span
+            >
+          </span>
+        </template>
+      </PersonPodium>
       <ScoreboardLeader
         v-if="leader"
         :leader="leader"
@@ -260,6 +281,7 @@
 
 <script setup lang="ts">
 import PersonAvatar from "@/components/PersonAvatar.vue";
+import PersonPodium from "@/components/PersonPodium.vue";
 import TaskyState from "@/components/TaskyState.vue";
 import { __ } from "@/translation";
 import { createReusableTemplate } from "@vueuse/core";
@@ -272,10 +294,10 @@ import LucideTrendingDown from "~icons/lucide/trending-down";
 import LucideTrendingUp from "~icons/lucide/trending-up";
 import LucideTrophy from "~icons/lucide/trophy";
 import ScoreboardLeader from "./ScoreboardLeader.vue";
-import ScoreboardPodium from "./ScoreboardPodium.vue";
 import {
   monthPace,
   monthTitle,
+  ordinal,
   paceStatus,
   rankRows,
   uncountedText,
@@ -316,6 +338,24 @@ const unranked = computed(() =>
   props.rows.filter((r) => r.overall?.percent == null)
 );
 const single = computed(() => unranked.value.length === 1);
+const podium = computed(() =>
+  ranked.value.slice(0, 3).map(({ row, overall, rank }) => ({
+    id: row.person.user,
+    name: row.person.full_name,
+    value: `${overall.percent}%`,
+    note: `${ordinal(rank)} · ${__(
+      "{0} of {1}",
+      String(overall.reached),
+      String(overall.counted)
+    )}`,
+    spoken: __(
+      "{0}: {1}, {2}% reached",
+      ordinal(rank),
+      row.person.full_name,
+      String(overall.percent)
+    ),
+  }))
+);
 const average = computed(() =>
   ranked.value.length
     ? Math.round(

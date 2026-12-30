@@ -1,7 +1,7 @@
 # CEO report
 
-One month of the whole business on a page: Finance, Sales, People (HR), Projects and Support,
-with a slide deck. Page: **Reports → CEO report** (`/reports/ceo`, route `CeoReport`), first in
+One month of the whole business on a page: Sales, Accounts, HR, Projects, Support and
+Marketing, with the Scoreboard's top performers and a slide deck. Page: **Reports → CEO report** (`/reports/ceo`, route `CeoReport`), first in
 the Reports menu.
 
 ## Who sees it
@@ -21,19 +21,41 @@ permissions.
 
 ## What it shows
 
-- **How each department is doing**: On track, Watch or Act now, which is the department's most
-  serious note. A card opens the department's section.
-- **Needs your attention** and **Going well**: every department's notes, act now first.
-- **The number cards**, against the month before where there is one, with a link to the full
-  report for the same month.
+Every figure is read for the picked month when the page opens; nothing is stored or made up. A
+figure a source can't give shows its reason, never 0.
 
-| Part     | Cards                                                                                                                         | From                                 |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Finance  | invoiced, collected, outstanding, payroll and expenses, net cash flow, cash and bank, **cash cover**, **invoiced per person** | `finance_report.get_report`          |
-| Sales    | new leads, active pipeline, meetings, proposals (value), deals won (**share of deals decided**), follow-ups overdue           | `sales_report.get_head_report`       |
-| People   | people, performance score, available hours used, tasks on time, leave, people who need support                                | `hr_report.get_report`               |
-| Projects | open, delayed, average progress, need attention, overdue payments, under AMC                                                  | `project_report.get_report`          |
-| Support  | new, resolved, open now, resolved within SLA                                                                                  | tickets, through `HelpdeskDashboard` |
+**Overview** tab:
+
+- **How each department is doing**: a ring with the department's headline figure in its own
+  colour, and On track, Watch or Act now, which is its most serious note. It opens the tab.
+- **Money**: invoiced, collected, net cash flow and cash cover.
+- **Top performers** (`get_scoreboard`): the Scoreboard's first three, the best of each
+  department from the same ranking, and this year's champion of each month. Only people who did
+  enough work to be ranked, and only the best: no low place is sent. A champion is fixed when
+  the month closes, so work edited later can move the podium and not the champion; the page
+  says so. The Scoreboard doesn't count tickets, hiring or collections, so HR, Accounts and
+  Support have no top performers (the owner, 2026-12-30).
+- **Across the business**: money, new lead to won, money owed by age, customer health, projects
+  by status and leads by source.
+- **Against the month before**: every card with a figure for both months. Percentages change by
+  points.
+
+**A tab for each department**: its ring and status with a link to the full report for the same
+month, its number cards, its charts, and *What stands out* (the notes behind its status). Sales
+has a podium of the top sellers by deals won. *Choose sections* shows just the picked ones.
+There is no "Needs your attention" on the page (the owner); the slides keep it.
+
+| Part (key) | Ring | Cards | Charts | From |
+| --- | --- | --- | --- | --- |
+| Sales | deals won of those decided | new leads, active pipeline, meetings, proposals (value), deals won, follow-ups overdue | new lead to won, pipeline by stage, why deals were lost | `sales_report.get_head_report` and the overview it starts from |
+| Accounts (`finance`) | invoicing collected | invoiced, collected, outstanding, payroll and expenses, net cash flow, cash and bank, **cash cover**, **invoiced per person** | money, owed by age, top clients, costs | `finance_report.get_report` |
+| HR (`people`) | performance score | people, performance score, available hours used, tasks on time, leave, people who need support | tasks, people and hours by department, leave by type, hiring | `hr_report.get_report`, `hr_recruitment.get_report` |
+| Projects | average progress | open, delayed, average progress, need attention, overdue payments, under AMC | by status, most delayed | `project_report.get_report` |
+| Support | resolved within SLA | new, resolved, open now, resolved within SLA | tickets, by week, by type, customer health | tickets, through `HelpdeskDashboard`; `customer_health` |
+| Marketing | published client posts on time | new leads, best source, client posts published and on time | leads and wins by source, client posts | the leads overview's `by_source`; `dm_report.get_report` |
+
+Marketing joins two reports with readers of their own: whoever may see only one gets that half,
+with the reason in place of the other. Ad spend is the clients', so there is no cost of a lead.
 
 The figures only this report has:
 
@@ -51,7 +73,7 @@ month, as in the other reports.
 
 ## How it is built
 
-- `get_part(part, month)` returns one department; the page asks for the five side by side, so a
+- `get_part(part, month)` returns one department; the page asks for the six side by side, so a
   slow or refused one never holds up the rest. A refusal, or an ERP site with an older TBO
   Smart, answers `available: false` with the reason, never 0.
 - The server words the cards and notes, because the slides show the same ones
@@ -59,7 +81,13 @@ month, as in the other reports.
   department with a bar chart under its cards). `sections` keeps to the departments picked in
   *Choose sections* (`docs/sales-reports.md`); only those are read, and the cover and notes are
   about them.
+- Each answer says its `month`, and the page shows only the picked month's: changing it drops
+  the requests still on their way, so a slow old month can't land on the new one.
+- `charts` are worded by the server too; a slide draws its part's first one.
+- Not built, with no data to go by: goals for the year (only monthly sales targets are kept) and
+  projects' past months (only today's status is kept).
 - Months only: the Sales Head report has no custom dates.
 - Files: `helpdesk/api/ceo_report.py`, `desk/src/pages/reports/CeoReport.vue`,
-  `desk/src/pages/reports/ceo/`, `helpdesk/tests/test_ceo_report.py`. The notes are drawn by
-  the sales reports' `SalesObservations`.
+  `desk/src/pages/reports/ceo/`, `helpdesk/tests/test_ceo_report.py`. Reused:
+  `SalesObservations` (notes), `ReportBars`, `ReportTable`, `DonutChart`, `TargetRing`, and
+  `PersonPodium`, shared with the sales targets' Scoreboard.
