@@ -42,6 +42,7 @@ from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.divisions import active_company, company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
+from helpdesk.utils import only_active
 from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cutoff
 from helpdesk.work_hours import max_hours
 
@@ -490,17 +491,7 @@ def build(
             "departments": sorted(
                 {p["department"] for p in everyone.values() if p["department"]}
             ),
-            "employees": sorted(
-                (
-                    {
-                        "value": key,
-                        "label": p["name"],
-                        "department": p["department"],
-                    }
-                    for key, p in everyone.items()
-                ),
-                key=lambda e: e["label"].lower(),
-            ),
+            "employees": employee_choices(everyone, picked=employee),
         },
         "currency": (erp or {}).get("currency"),
         "erp": {**erp_status(erp), "employees_from": employees_source(erp, records)},
@@ -621,6 +612,19 @@ def staff_key(record: dict) -> str:
     """An Employee record's key in staff_rows: its user, or the Employee for someone
     without a hub account."""
     return record.get("user") or f"employee:{record['employee']}"
+
+
+def employee_choices(staff: dict[str, dict], picked: str | None = None) -> list[dict]:
+    """What the Employee filter offers, by name: the `staff` who still work here, plus the
+    one already `picked`."""
+    choices = [
+        {"value": key, "label": p["name"], "department": p["department"]}
+        for key, p in staff.items()
+    ]
+    return sorted(
+        only_active(choices, keep=(picked,), key="value"),
+        key=lambda e: e["label"].lower(),
+    )
 
 
 def pick_staff(

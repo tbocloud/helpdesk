@@ -40,7 +40,7 @@ from helpdesk.integrations.crm.leads import (
     require_leads,
 )
 from helpdesk.sales_targets import can_give_targets, target_people
-from helpdesk.utils import send_report_pdf
+from helpdesk.utils import only_active, send_report_pdf
 
 POSITIVE = "Positive / Interested"
 FOLLOW_UP = "Follow-up Required"
@@ -270,7 +270,7 @@ def person_fields(overview: dict, employee: str | None) -> dict:
     people = []
     if can_see_head_report():
         people, _empty = only_sales_team(overview.get("people") or [], keep=(employee,))
-        people = company_people(people, keep=(employee,))
+        people = only_active(company_people(people, keep=(employee,)), keep=(employee,))
     return {
         "employee": employee,
         "employee_name": get_fullname(employee) if employee else _("Everyone"),

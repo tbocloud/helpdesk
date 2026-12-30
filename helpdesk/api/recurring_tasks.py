@@ -21,6 +21,7 @@ from helpdesk.tasky.permissions import (
     get_project_team,
     sees_all_tasks,
 )
+from helpdesk.utils import only_active
 
 # what the dialog may set; the progress fields are the daily job's
 EDITABLE = (
@@ -82,11 +83,12 @@ def get_recurring_tasks(project: str) -> dict:
 
 @frappe.whitelist()
 def get_recurring_task_form(project: str, task: str | None = None) -> dict:
-    """The project's team for the assignee, and with `task`, values copied from it
+    """The project's active team for the assignee, and with `task`, values copied from it
     ("Make recurring…" on a task)."""
     project = _check_manage(project)
     team = [
-        {"user": u, "full_name": get_fullname(u)} for u in get_project_team(project)
+        {"user": u["user"], "full_name": get_fullname(u["user"])}
+        for u in only_active([{"user": u} for u in get_project_team(project)])
     ]
     return {
         "team": team,

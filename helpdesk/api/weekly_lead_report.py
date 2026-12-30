@@ -13,6 +13,7 @@ from helpdesk.api.division_overview import send_xlsx
 from helpdesk.divisions import DIVISION, MEMBER, division_client, log_activity
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.integrations.crm.leads import call
+from helpdesk.utils import only_active
 from helpdesk.weekly_lead_report import (
     CONVERSION_FIELD,
     CONVERSIONS,
@@ -72,7 +73,7 @@ def get_report(
         "from_date": str(first),
         "to_date": str(last),
         "sees_team": team,
-        "people": team_people(division, rows) if team else [],
+        "people": team_people(division, rows, salesperson) if team else [],
         "rows": filter_rows(
             rows,
             {
@@ -253,15 +254,20 @@ def erp(work):
         )
 
 
-def team_people(division: str, rows: list[dict]) -> list[dict]:
-    """Whom a manager may pick: the division's people and the owners of the week's leads."""
+def team_people(
+    division: str, rows: list[dict], picked: str | None = None
+) -> list[dict]:
+    """Whom a manager may pick: the division's active people and the active owners of the
+    week's leads, plus the one already `picked`."""
     users = set(
         frappe.get_all(
             MEMBER, filters={"parent": division, "parenttype": DIVISION}, pluck="user"
         )
     ) | {r["salesperson"] for r in rows if r["salesperson"]}
     people = [{"user": u, "full_name": get_fullname(u)} for u in users]
-    return sorted(people, key=lambda p: p["full_name"].casefold())
+    return sorted(
+        only_active(people, keep=(picked,)), key=lambda p: p["full_name"].casefold()
+    )
 
 
 def export_columns() -> list[dict]:

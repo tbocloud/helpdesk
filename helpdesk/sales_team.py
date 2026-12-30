@@ -24,6 +24,7 @@ from helpdesk.divisions import (
     company_people,
 )
 from helpdesk.sales_targets import NOT_PEOPLE, SALES_USER_ROLE, can_assign_targets
+from helpdesk.utils import only_active
 
 # what a Sales Head gives and takes away, in the order the page shows them
 TEAM_ROLES = (SALES_USER_ROLE, PRESALES_EXECUTIVE_ROLE, SALES_EMPLOYEE_ROLE)
@@ -91,7 +92,7 @@ def team_members() -> list[dict]:
 def salespeople(rows: list[dict], keep=()) -> list[dict]:
     """`rows` (each with a `user`) cut to who a salesperson picker offers: the sales team and
     the Company Sales Users, of the active company only (every company's on "All
-    companies"), plus anyone in `keep` (already picked)."""
+    companies") and only while they work here, plus anyone in `keep` (already picked)."""
     team = {member["user"] for member in team_members()}
     company = active_division()
     # their role is the company's, so they may hold no team role on the hub
@@ -106,9 +107,8 @@ def salespeople(rows: list[dict], keep=()) -> list[dict]:
             pluck="user",
         )
     )
-    return company_people(
-        [r for r in rows if r.get("user") in team or r.get("user") in keep], keep
-    )
+    rows = [r for r in rows if r.get("user") in team or r.get("user") in keep]
+    return only_active(company_people(rows, keep), keep)
 
 
 def candidates(members: list[dict]) -> list[dict]:

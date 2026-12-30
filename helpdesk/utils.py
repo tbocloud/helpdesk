@@ -85,6 +85,29 @@ def assigned_to_filter(doctype: str, user: str, finished: bool = True) -> tuple:
     return ("in", names or [""])
 
 
+def inactive_people(users) -> set[str]:
+    """The `users` who left, in lower case: their account is disabled or their agent is
+    deactivated. Someone with no account here, or who was never an agent, isn't one."""
+    users = sorted({u for u in users if u})
+    if not users:
+        return set()
+    disabled = frappe.get_all(
+        "User", filters={"name": ("in", users), "enabled": 0}, pluck="name"
+    )
+    deactivated = frappe.get_all(
+        "HD Agent", filters={"user": ("in", users), "is_active": 0}, pluck="user"
+    )
+    return {u.lower() for u in [*disabled, *deactivated]}
+
+
+def only_active(rows: list[dict], keep=(), key: str = "user") -> list[dict]:
+    """`rows` (each with a person in `key`) as a picker or filter offers them: without the
+    people who left (`inactive_people`), except anyone in `keep` (already picked). Only for
+    the choices: a report still counts the work of someone who left."""
+    gone = inactive_people(r.get(key) for r in rows)
+    return [r for r in rows if (r.get(key) or "").lower() not in gone or r[key] in keep]
+
+
 def check_permissions(doctype, parent, doc=None):
     user = frappe.session.user
 

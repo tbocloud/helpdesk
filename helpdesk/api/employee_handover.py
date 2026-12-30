@@ -151,12 +151,15 @@ def get_people() -> dict:
 
 
 def active_agents() -> list[dict]:
-    """The active agents, as {name, full_name}."""
+    """The active agents with an enabled account, as {name, full_name}."""
     agent = frappe.qb.DocType("HD Agent")
+    user = frappe.qb.DocType("User")
     return (
         frappe.qb.from_(agent)
+        .join(user)
+        .on(user.name == agent.user)
         .select(agent.user.as_("name"), agent.agent_name.as_("full_name"))
-        .where(agent.is_active == 1)
+        .where((agent.is_active == 1) & (user.enabled == 1))
         .orderby(agent.agent_name)
         .run(as_dict=True)
     )

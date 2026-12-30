@@ -1671,6 +1671,11 @@ class TestTeamTimesheets(WorkControlCase):
 
         agents = self.as_user(LEAD, tasky.get_timesheet_agents)
         self.assertIn({"user": DEV[0], "full_name": DEV[1]}, agents)
+        # someone who left is no longer offered; their hours stay in the report below
+        frappe.db.set_value("User", DEV[0], "enabled", 0)
+        agents = self.as_user(LEAD, tasky.get_timesheet_agents)
+        self.assertNotIn(DEV[0], [a["user"] for a in agents])
+        frappe.db.set_value("User", DEV[0], "enabled", 1)
 
         report = self.as_user(
             LEAD, lambda: timesheet_report.build(1, DEV[0], None, None, None)

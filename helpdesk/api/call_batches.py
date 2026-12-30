@@ -24,6 +24,7 @@ from helpdesk.integrations.crm.leads import (
     call_many,
     require_leads,
 )
+from helpdesk.utils import only_active
 
 OUTCOMES = (
     "Connected",
@@ -212,28 +213,9 @@ def get_call_plans() -> dict:
 
 
 def without_disabled(departments: list[dict]) -> list[dict]:
-    """`departments` with the members whose account here is disabled left out. The ERP site
-    keeps them as members after they leave; a member with no account here stays."""
-    users = {m["user"] for d in departments for m in d.get("members") or []}
-    if not users:
-        return departments
-    disabled = {
-        user.lower()
-        for user in frappe.qb.get_query(
-            "User",
-            fields=["name"],
-            filters={"name": ("in", sorted(users)), "enabled": 0},
-        ).run(pluck=True)
-    }
-    return [
-        {
-            **d,
-            "members": [
-                m for m in d.get("members") or [] if m["user"].lower() not in disabled
-            ],
-        }
-        for d in departments
-    ]
+    """`departments` without the members who left (`inactive_people`). The ERP site keeps
+    them as members after they leave; a member with no account here stays."""
+    return [{**d, "members": only_active(d.get("members") or [])} for d in departments]
 
 
 @frappe.whitelist(methods=["POST"])

@@ -403,11 +403,7 @@ const hasTargets = computed(() =>
 // the people of the last whole-team read, for the picker (a person's own read lists one)
 const team = ref<{ user: string; full_name: string }[]>([]);
 watch(data, (d) => {
-  if (d?.available && !person.value)
-    team.value = (d.people ?? []).map((p) => ({
-      user: p.user,
-      full_name: p.full_name,
-    }));
+  if (d?.available && !person.value) team.value = d.pickable ?? [];
 });
 const roster = computed(() => {
   const found = [...team.value];

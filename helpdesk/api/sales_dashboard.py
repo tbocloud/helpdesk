@@ -13,6 +13,7 @@ from helpdesk.company_roles import ticked
 from helpdesk.content_team import manages_sales, only_sales_team
 from helpdesk.divisions import company_people
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, require_leads
+from helpdesk.utils import only_active
 
 TEAM_PERIODS = (
     "today",
@@ -219,11 +220,12 @@ def team_overview(
 def erp_sales_users(owner: str | None, fresh) -> list[dict] | None:
     """The ERP site's enabled Sales Users the signed-in person may see, of the active company
     (every company's on "All companies"), with or without leads and whatever their role on the
-    hub; `owner`, already picked, stays. None while the ERP site is older than this."""
+    hub, unless they left here; `owner`, already picked, stays. None while the ERP site is older than this."""
     intake = leads.read_erp_intake(fresh)
     if intake is None:
         return None
-    return company_people(intake.get("people") or [], keep=(owner,))
+    people = company_people(intake.get("people") or [], keep=(owner,))
+    return only_active(people, keep=(owner,))
 
 
 def past_month(month: str | None, day=None) -> str | None:

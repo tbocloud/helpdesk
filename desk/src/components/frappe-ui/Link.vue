@@ -81,6 +81,7 @@
 import { watchDebounced } from "@vueuse/core";
 import { createResource } from "frappe-ui";
 import { computed, ref, useAttrs, watch } from "vue";
+import { PEOPLE_SEARCH } from "@/components/view-controls/filter/filter";
 import Autocomplete from "./Autocomplete.vue";
 
 const props = defineProps({
@@ -165,6 +166,7 @@ watch(
       params: {
         txt: text.value,
         doctype: props.doctype,
+        query: PEOPLE_SEARCH[props.doctype],
         filters: newVal,
         page_length: props.pageLength,
       },
@@ -181,6 +183,7 @@ const options = createResource({
   params: {
     txt: text.value,
     doctype: props.doctype,
+    query: PEOPLE_SEARCH[props.doctype],
     filters: props.filters,
     page_length: props.pageLength,
   },
@@ -218,6 +221,7 @@ function reload(val) {
     params: {
       txt: val,
       doctype: props.doctype,
+      query: PEOPLE_SEARCH[props.doctype],
       filters: props.filters,
       page_length: props.pageLength,
     },

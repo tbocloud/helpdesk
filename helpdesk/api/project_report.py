@@ -49,6 +49,7 @@ from helpdesk.report_slides import read_sections
 from helpdesk.support_contracts import ACTIVE
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE, ticked_projects
 from helpdesk.team_dashboard import assignees
+from helpdesk.utils import only_active
 from helpdesk.work_calendar import counted_to, done_by, period_cutoff
 from helpdesk.work_hours import max_hours
 
@@ -342,7 +343,7 @@ def build(filters: dict, downloads: bool = False) -> dict:
         "to_date": str(filters["last"]),
         "today": str(today),
         "filters": {k: v for k, v in filters.items() if k not in ("first", "last")},
-        "options": filter_options(everything, all_staff),
+        "options": filter_options(everything, all_staff, picked=filters),
         "currency": (erp or {}).get("currency"),
         "erp": {**erp_status(erp), "expenses": _(EXPENSES_UNAVAILABLE)},
         "summary": {
@@ -805,24 +806,29 @@ def ran_in(p, filters: dict, period, today) -> bool:
     return any(h["by_project"].get(p.name) for h in period.hours.values())
 
 
-def filter_options(projects: list, staff: dict) -> dict:
+def filter_options(projects: list, staff: dict, picked: dict) -> dict:
     """What the page's filters offer: the projects the person may see, their clients,
-    managers and members, and the departments of the people on them."""
+    managers and members who still work here (and the ones already `picked`), and the
+    departments of the people on them."""
     users = {p.project_lead for p in projects if p.project_lead}
     users |= {u for p in projects for u in p.members}
     users |= {u for p in projects for u in p.stats["assignees"]}
     names = shown_names(users)
     managers = sorted({p.project_lead for p in projects if p.project_lead})
+
+    def choices(people, field):
+        rows = [{"value": u, "label": names.get(u, u)} for u in people]
+        return only_active(rows, keep=(picked[field],), key="value")
+
     return {
         "projects": [
             {"value": p.name, "label": p.project_name or p.name} for p in projects
         ],
         "customers": sorted({p.customer for p in projects if p.customer}),
         "types": sorted({p.project_type for p in projects if p.project_type}),
-        "managers": [{"value": u, "label": names.get(u, u)} for u in managers],
+        "managers": choices(managers, "manager"),
         "members": sorted(
-            ({"value": u, "label": names.get(u, u)} for u in users),
-            key=lambda o: o["label"].casefold(),
+            choices(users, "member"), key=lambda o: o["label"].casefold()
         ),
         "departments": sorted(
             {staff[u]["department"] for u in users if u in staff} - {None, ""},
