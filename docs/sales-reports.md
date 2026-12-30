@@ -10,7 +10,8 @@ observations):
 - **Sales report** (the Sales Employee report): Sales → Sales report, `/helpdesk/reports/sales`,
   `SalesEmployeeReport`. One salesperson's month, or everyone's (*All* in a manager's picker).
 - **Sales Head report**: Sales → Sales Head report, `/helpdesk/reports/sales-head`,
-  `SalesHeadReport`. The team's month, with its sales and each person's targets.
+  `SalesHeadReport`. The team's month, with its sales and each person's targets, or one
+  salesperson's part of it from the same picker.
 
 Each downloads as a **slide deck** (a 16:9 PDF, "Download slides"), as the owner asked for
 every report's download (2026-12-14): see *The download*.
@@ -46,7 +47,7 @@ stored on the hub, and the ERP site needed no change: the reports use `get_overv
 - **Every number card explains itself** (2026-12-15, the owner asked what each card counts):
   `StatTile`'s `hint` prop puts a sentence in a tooltip on hover and keyboard focus, marks the
   label with an info icon and gives screen readers the same text. Total leads reads "assigned to
-  <name>" on the Sales report, "in the lead database" on the Sales Head report. Interested is
+  <name>" for one salesperson, "in the lead database" for everyone. Interested is
   the stage today, so it can differ from a target's interested count, which is the month's; On
   Hold and leads won before this month are counted only in Total leads. The slides' cards use
   the same wording.
@@ -121,6 +122,13 @@ the reports slow and the page blank meanwhile):
 
 ## Sales Head report: the rest
 
+- **The Salesperson picker** (2026-12-30, the owner asked for it, as on the Sales report;
+  `employee`, kept in the address): *All*, the whole team, is the default; a name narrows every
+  section and the slides to that person's leads, money, targets and tracker
+  (`build_head(first, employee, …)`). It offers the people the Sales report's picker does
+  (`person_fields`). What only compares people is left out for one person: Follow-ups overdue
+  by lead owner, Invoiced by salesperson, and the top seller and most meetings notes and badges.
+
 - **Sales**: what was **invoiced** in the month (Sales Invoices posted on the leads, TBO
   Smart's `invoiced`; "—" from an older TBO Smart), proposals value (`get_proposal_money`),
   collected (`advances`), still to collect and overdue (now), and each salesperson's invoiced
@@ -174,7 +182,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ## The download
 
-`export_employee_pdf(month, employee, sections)` and `export_head_pdf(month, sections)` send a slide deck:
+`export_employee_pdf(month, employee, sections)` and `export_head_pdf(month, employee, sections)` send a slide deck:
 `helpdesk/templates/sales_report_pdf.html`, built on the shared slide templates
 (`helpdesk/templates/slides/base.html` and `macros.html`) and `helpdesk/report_slides.py`.
 

@@ -115,10 +115,15 @@ interface Report {
   /** the day the stage figures stand on; null: today (this month, or an older ERP site) */
   stages_on: string | null;
   months: string[];
+  /** null: everyone's month */
+  employee: string | null;
+  employee_name: string;
+  /** the people a manager may pick; empty for a salesperson */
+  people: { user: string; full_name: string }[];
   currency: string;
   summary: Summary;
   previous: Previous | null;
-  /** the month's money for everyone (head) or this person (employee); null when the ERP
+  /** the month's money, for everyone or the one person; null when the ERP
    * site didn't count it */
   money: SalesMoney | null;
   pipeline: StageRow[];
@@ -130,11 +135,6 @@ interface Report {
 
 export interface EmployeeReport extends Report {
   kind: "employee";
-  /** null: everyone's month */
-  employee: string | null;
-  employee_name: string;
-  /** the people a manager may pick; empty for a salesperson */
-  people: { user: string; full_name: string }[];
   /** this person's targets for the month (one entry, or none when nothing was set), or
    * everyone's */
   targets: PersonTargets[] | null;
@@ -270,7 +270,8 @@ export interface HeadReport extends Report {
   revenue:
     | { user: string; full_name: string; won: number; invoiced: number }[]
     | null;
-  /** most overdue first; null when the ERP site didn't count them */
+  /** most overdue first; null for one person's report, or when the ERP site didn't count
+   * them */
   overdue_owners: OverdueOwner[] | null;
   targets: PersonTargets[] | null;
   team: TeamRow[];

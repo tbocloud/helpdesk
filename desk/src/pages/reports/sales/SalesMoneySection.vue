@@ -32,7 +32,7 @@
     </div>
     <SalesCardPanel :details="opened" @close="opened = null" />
     <div
-      v-if="!report.brief"
+      v-if="!report.brief && !report.employee"
       class="flex flex-col gap-3 rounded-xl border border-outline-gray-2 bg-surface-base p-4"
       style="--accent: var(--cc-green)"
     >
@@ -214,7 +214,7 @@ const tiles = computed(() => {
           "The leads sent a proposal this month, each with its latest quotation."
         ),
         total: money(cash.proposals_value),
-        leads: leadsQuery(r, undefined, { metric: "quotations" }),
+        leads: leadsQuery(r, r.employee ?? undefined, { metric: "quotations" }),
         empty: __("No proposal was sent this month."),
       }),
     },

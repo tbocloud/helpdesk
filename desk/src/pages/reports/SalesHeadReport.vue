@@ -39,6 +39,15 @@
               :options="monthOptions"
             />
           </div>
+          <div class="w-60">
+            <FormControl
+              v-model="employee"
+              type="select"
+              size="md"
+              :aria-label="__('Salesperson')"
+              :options="peopleOptions"
+            />
+          </div>
           <div class="max-w-full overflow-x-auto">
             <ViewTabs
               v-model="section"
@@ -76,7 +85,11 @@
           :class="report.loading.value ? 'opacity-60' : ''"
           :aria-busy="report.loading.value || report.pending.value"
         >
-          <SalesTiles v-if="shows('summary')" :report="data" />
+          <SalesTiles
+            v-if="shows('summary')"
+            :report="data"
+            :owner="data.employee ?? undefined"
+          />
           <SalesOverdueSection
             v-if="
               shows('summary') &&
@@ -107,6 +120,7 @@
             :people="data.targets"
             :currency="data.currency"
             :error="data.errors.targets"
+            :person-name="data.employee ? data.employee_name : undefined"
           />
           <SalesTeamSection
             v-if="!data.brief && shows('team')"
@@ -114,12 +128,16 @@
             :currency="data.currency"
             :month="data.month"
           />
-          <SalesStagesSection v-if="shows('pipeline')" :report="data" />
+          <SalesStagesSection
+            v-if="shows('pipeline')"
+            :report="data"
+            :owner="data.employee ?? undefined"
+          />
           <SalesTrackerSection
             v-if="!data.brief && shows('pipeline')"
             :tracker="data.tracker"
             :error="data.errors.tracker"
-            show-owner
+            :show-owner="!data.employee"
           />
           <SalesObservations
             v-if="!data.brief && shows('summary')"
@@ -175,9 +193,14 @@ const month = ref(
     ? String(route.query.month)
     : dayjs().format("YYYY-MM")
 );
+// "" is the whole team
+const employee = ref(
+  typeof route.query.employee === "string" ? route.query.employee : ""
+);
+
 const report = useSalesReport<HeadReport>(
   "helpdesk.api.sales_report.get_head_report",
-  () => ({ month: month.value })
+  () => ({ month: month.value, employee: employee.value || undefined })
 );
 const data = report.data;
 const {
@@ -195,10 +218,16 @@ const {
 });
 const choosing = ref(false);
 
-watch([month, sectionQuery], () => {
-  router.replace({ query: { month: month.value, ...sectionQuery.value } });
+watch([month, employee, sectionQuery], () => {
+  router.replace({
+    query: {
+      month: month.value,
+      employee: employee.value || undefined,
+      ...sectionQuery.value,
+    },
+  });
 });
-watch(month, () => report.load());
+watch([month, employee], () => report.load());
 
 const monthOptions = computed(() =>
   (data.value?.months ?? [month.value]).map((m) => ({
@@ -207,11 +236,22 @@ const monthOptions = computed(() =>
   }))
 );
 
+const peopleOptions = computed(() => [
+  { label: __("All"), value: "" },
+  ...(data.value?.people ?? []).map((p) => ({
+    label: p.full_name,
+    value: p.user,
+  })),
+]);
+
 function download(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    month: month.value,
+    ...sectionParams(keys, HEAD_SECTIONS),
+  });
+  if (employee.value) params.set("employee", employee.value);
   window.open(
-    `/api/method/helpdesk.api.sales_report.export_head_pdf?${new URLSearchParams(
-      { month: month.value, ...sectionParams(keys, HEAD_SECTIONS) }
-    )}`,
+    `/api/method/helpdesk.api.sales_report.export_head_pdf?${params}`,
     "_blank"
   );
 }
