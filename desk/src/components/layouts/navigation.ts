@@ -83,8 +83,9 @@ export interface NavItem {
   query?: Record<string, string>;
   /** key of `helpdesk.api.sidebar.get_nav_counts` shown as the badge */
   countKey?: string;
-  /** shown only while its count is above zero (Approvals: while something waits) */
-  onlyWithCount?: boolean;
+  /** Approvals: shown to meeting approvers (`get_nav_counts` → `meeting_approver`), even
+   * with nothing waiting; an approver's duty, so no company-role tick or wall hides it */
+  approversOnly?: boolean;
   /** a count shown in red beside the badge: work over its target (Messages' response target) */
   alertKey?: string;
   ticketWorkersOnly?: boolean;
@@ -266,8 +267,8 @@ export const agentNavAreas: NavArea[] = [
             also: ["TaskyMyTasks"],
             countKey: "my_work",
           },
-          // meetings waiting for this person's approval, while there are any: the Meetings
-          // page on them, each with Approve or reject (docs/meetings.md)
+          // meetings waiting for this person's approval: always there for an approver,
+          // the Meetings page on them, each with Approve or reject (docs/meetings.md)
           {
             id: "meeting-approvals",
             label: __("Approvals"),
@@ -275,7 +276,7 @@ export const agentNavAreas: NavArea[] = [
             to: "Meetings",
             query: { view: "approvals" },
             countKey: "meeting_approvals",
-            onlyWithCount: true,
+            approversOnly: true,
           },
           // the person's own tasks from every project, as a board
           {

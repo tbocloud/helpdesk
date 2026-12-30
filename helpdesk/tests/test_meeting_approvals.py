@@ -136,6 +136,23 @@ class TestTypeApprover(ApprovalCase):
             [second],
         )
 
+    def test_an_approver_keeps_approvals_in_the_sidebar_with_nothing_waiting(self):
+        from helpdesk.api import sidebar
+
+        counts = self.as_user(APPROVER[0], sidebar.get_nav_counts)
+        self.assertEqual(counts["meeting_approvals"], 0)
+        self.assertTrue(counts["meeting_approver"])
+        self.assertFalse(
+            self.as_user(COLLEAGUE[0], sidebar.get_nav_counts)["meeting_approver"]
+        )
+
+        # a turned-off type's approver no longer approves, but for what still waits
+        name = self.schedule(meeting_type=INTERNAL)["name"]
+        frappe.db.set_value("HD Meeting Type", INTERNAL, "disabled", 1)
+        self.assertTrue(meetings.is_meeting_approver(APPROVER[0]))
+        self.as_user(APPROVER[0], meetings.answer_approval, name, "Approved")
+        self.assertFalse(meetings.is_meeting_approver(APPROVER[0]))
+
     def test_a_rejection_needs_a_reason_and_cancels_the_meeting(self):
         name = self.schedule(meeting_type=INTERNAL)["name"]
 
@@ -368,6 +385,10 @@ class TestBranches(ApprovalCase):
             approver=OTHER[0],
             branches=[("DM department", APPROVER[0]), ("ERP department", OTHER[0])],
         )
+
+    def test_a_branch_approver_keeps_approvals_in_the_sidebar(self):
+        self.assertTrue(meetings.is_meeting_approver(APPROVER[0]))
+        self.assertFalse(meetings.is_meeting_approver(COLLEAGUE[0]))
 
     def test_a_type_with_branches_needs_one_and_its_approver_approves(self):
         with self.assertRaisesRegex(frappe.ValidationError, "branch"):
