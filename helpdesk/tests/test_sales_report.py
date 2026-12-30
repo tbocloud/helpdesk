@@ -529,6 +529,40 @@ class TestSalesReport(FrappeTestCase):
                     lettered.index("LH-FOOT"), lettered.index("Key observations")
                 )
 
+    def test_the_slides_hold_only_the_picked_sections(self):
+        frappe.set_user(HEAD)
+        month = nowdate()[:7]
+
+        def slides_of(export, sections):
+            with patch.object(api, "send_report_pdf") as send:
+                export(month, sections=sections)
+            template, context = send.call_args.args[:2]
+            html = frappe.render_template(
+                template,
+                {
+                    **context,
+                    "brand": {"name": "TBO", "logo": None},
+                    "generated_by": "Hana Head",
+                    "generated_on": nowdate(),
+                },
+            )
+            return context["deck"], html
+
+        with patch.object(api, "team_targets", return_value=[]):
+            deck, html = slides_of(api.export_head_pdf, "team,targets")
+        # the cover's figures are the summary's, so they go with it
+        self.assertEqual(deck["cover"]["tiles"], [])
+        for heading in ("Team performance", "Sales targets"):
+            self.assertIn(heading, html)
+        for left_out in ("Leads by stage", "Sales value", "Deal board", "Follow-ups"):
+            self.assertNotIn(left_out, html)
+        _deck, html = slides_of(api.export_employee_pdf, "pipeline")
+        self.assertIn("Deal board", html)
+        self.assertNotIn("Key observations", html)
+        # the Sales report has no team section
+        with self.assertRaises(frappe.ValidationError):
+            api.export_employee_pdf(month, sections="team")
+
     def test_every_target_is_on_the_slides(self):
         frappe.set_user(HEAD)
         person = {

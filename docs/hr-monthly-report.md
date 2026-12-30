@@ -167,7 +167,7 @@ notice, empty sections.
 
 ## PDF
 
-`export_pdf(month, department, employee, from_date, to_date)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `hr_deck` in
+`export_pdf(month, department, employee, from_date, to_date, sections)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `hr_deck` in
 `helpdesk/api/hr_report.py` builds it with `report_slides.Deck`. Slides: the cover; At a
 glance (eight number cards with last month under each); how the month's tasks ended (a ring:
 on time, late, done without a due date, overdue, still open) beside the team's rates against
@@ -177,6 +177,10 @@ why); the review cards. Every sentence is worded in Python. When filtered, the c
 so ("Department: X · Employee: Y.") and the file name carries it
 (`hr-report-2026-12-delivery-archana.pdf`). The projects table was dropped with the
 Projects section (2026-12-19).
+
+`sections` keeps to the ones picked in *Choose sections* (`docs/sales-reports.md`): Overview is
+At a glance and how the tasks ended, Employees the people bars and table, Metrics the
+highlights. Timeliness and Leave share a slide; one picked alone has it to itself.
 
 ## Tests
 

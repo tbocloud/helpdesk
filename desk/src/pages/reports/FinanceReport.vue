@@ -12,9 +12,10 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Download this report as a PDF')"
+          :tooltip="__('Choose the sections and download them as a PDF')"
           :disabled="!data?.available"
-          @click="downloadPdf"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -157,6 +158,15 @@
       </div>
     </div>
 
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="downloadPdf"
+    />
+
     <SlideOver
       v-model:open="drillOpen"
       :title="drill?.title ?? ''"
@@ -201,6 +211,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import FinanceBillingSection from "./finance/FinanceBillingSection.vue";
 import FinanceCashSection from "./finance/FinanceCashSection.vue";
 import FinanceCostsSection from "./finance/FinanceCostsSection.vue";
@@ -212,30 +223,15 @@ import {
   COLUMNS,
   monthLabel,
   overdue,
+  SECTIONS,
   type Drill,
   type FinanceReport,
   type Receivable,
   type ReviewDrill,
+  type SectionKey,
 } from "./finance/financeReport";
+import { sectionParams, useReportSections } from "./reportSections";
 import type { ReviewRow } from "./ReviewCards.vue";
-
-type Section =
-  | "all"
-  | "summary"
-  | "receivables"
-  | "billing"
-  | "costs"
-  | "cash"
-  | "review";
-const SECTIONS: Section[] = [
-  "all",
-  "summary",
-  "receivables",
-  "billing",
-  "costs",
-  "cash",
-  "review",
-];
 
 const route = useRoute();
 const router = useRouter();
@@ -265,12 +261,6 @@ const rangeReady = computed(
     isDate(customTo.value) &&
     customFrom.value <= customTo.value
 );
-const section = ref<Section>(
-  SECTIONS.includes(route.query.section as Section)
-    ? (route.query.section as Section)
-    : "all"
-);
-
 /** The period the page and the PDF share, so the download matches the screen. */
 function periodParams(): Record<string, string> {
   return month.value === CUSTOM
@@ -284,6 +274,20 @@ const report = createResource({
   auto: true,
 });
 const data = computed(() => report.data as FinanceReport | undefined);
+
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS, {
+  counts: () => ({
+    receivables: data.value?.available ? data.value.receivables.length : null,
+  }),
+});
+const choosing = ref(false);
 
 const auth = useAuthStore();
 const companies = computed(() => auth.divisions.filter((d) => d.can_switch));
@@ -299,14 +303,14 @@ async function pickCompany(name: string) {
   }
 }
 
-watch([month, customFrom, customTo, section], () => {
+watch([month, customFrom, customTo, sectionQuery], () => {
   router.replace({
     query: {
       month: month.value,
       ...(month.value === CUSTOM
         ? { from: customFrom.value, to: customTo.value }
         : {}),
-      section: section.value,
+      ...sectionQuery.value,
     },
   });
 });
@@ -320,23 +324,6 @@ const monthOptions = computed(() => [
   ),
   { label: __("Custom dates"), value: CUSTOM },
 ]);
-
-const sectionOptions = computed(() => [
-  { value: "all", label: __("All sections") },
-  { value: "summary", label: __("Summary") },
-  {
-    value: "receivables",
-    label: __("Receivables"),
-    count: data.value?.available ? data.value.receivables.length : null,
-  },
-  { value: "billing", label: __("Quotes & invoices") },
-  { value: "costs", label: __("Payroll & expenses") },
-  { value: "cash", label: __("Cash flow") },
-  { value: "review", label: __("Review") },
-]);
-
-const shows = (key: Exclude<Section, "all">) =>
-  section.value === "all" || section.value === key;
 
 const drill = ref<Drill | null>(null);
 const drillOpen = ref(false);
@@ -489,8 +476,11 @@ function openReview(row: ReviewRow<ReviewDrill>) {
   });
 }
 
-function downloadPdf() {
-  const params = new URLSearchParams(periodParams());
+function downloadPdf(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    ...periodParams(),
+    ...sectionParams(keys, SECTIONS),
+  });
   window.open(
     `/api/method/helpdesk.api.finance_report.export_pdf?${params}`,
     "_blank"

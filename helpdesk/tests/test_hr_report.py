@@ -223,6 +223,25 @@ class TestHrReport(FrappeTestCase):
             self.assertIn(heading, html)
         self.assertIn("Wafa", html)
 
+    def test_the_pdf_holds_only_the_picked_sections(self):
+        self.work()
+        self.crm.lead_answers["get_hr_data"] = OLDER_ERP
+
+        def titles(sections):
+            with patch.object(hr_report.slides, "send_deck") as send:
+                run_as_user(
+                    HR, lambda: hr_report.export_pdf(self.month, sections=sections)
+                )
+            deck = send.call_args.args[0]
+            render_deck(deck)
+            return [(s["title"], len(s.get("cards", []))) for s in deck.slides[1:]]
+
+        # timeliness and leave share a slide, and each has it alone when picked alone
+        self.assertEqual(titles("timeliness,leave"), [("Timeliness", 2)])
+        self.assertEqual(titles("leave"), [("Leave", 1)])
+        self.assertEqual(titles("timeliness"), [("Timeliness", 1)])
+        self.assertEqual(titles("metrics"), [("Highlights", 0)])
+
     def filtered(self, **filters):
         return run_as_user(HR, lambda: hr_report.get_report(self.month, **filters))
 

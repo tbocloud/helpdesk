@@ -150,18 +150,39 @@ class Deck:
     `large` sets the type at presentation size (the Client report, which is shown to
     the client), with fewer table rows to a slide to make room. `section` changes the
     running head and foot for the slides added after it, for a deck that carries
-    another report's slides (the Digital Marketing report's client pages)."""
+    another report's slides (the Digital Marketing report's client pages).
+
+    `sections` keeps to the report's sections someone picked (all of them without):
+    `part` says which one the slides added after it belong to, and those of a section
+    left out are skipped."""
 
     TABLE_ROWS = 11
     LARGE_TABLE_ROWS = 8
 
-    def __init__(self, eyebrow: str, foot: str, large: bool = False):
+    def __init__(
+        self,
+        eyebrow: str,
+        foot: str,
+        large: bool = False,
+        sections: set[str] | None = None,
+    ):
         self.eyebrow = eyebrow
         self.foot = foot
         self.large = large
+        self.sections = sections
+        self.current: str | None = None
         self.slides: list[dict] = []
 
+    def has(self, section: str | None) -> bool:
+        return not section or self.sections is None or section in self.sections
+
+    def part(self, section: str):
+        self.current = section
+        return self
+
     def add(self, kind: str, title: str = "", note: str | None = None, **parts):
+        if not self.has(self.current):
+            return self
         self.slides.append(
             {
                 "kind": kind,
@@ -344,6 +365,18 @@ def ring(parts: list[tuple], text=None) -> dict:
         for segment in chart["segments"]:
             segment["text"] = text(segment["value"])
     return chart
+
+
+def read_sections(sections: str | None, known) -> set[str]:
+    """The sections a download holds, from their names with commas ("summary,hours");
+    all the report's (`known`) without any. An unknown one is refused."""
+    import frappe
+    from frappe import _
+
+    picked = {name.strip() for name in (sections or "").split(",") if name.strip()}
+    if picked - set(known):
+        frappe.throw(_("Unknown report section."), frappe.ValidationError)
+    return picked or set(known)
 
 
 def send_deck(deck: Deck, title: str, filename: str):

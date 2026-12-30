@@ -5,9 +5,51 @@
 import type { DrillRow, Metric } from "@/components/drill";
 import type { Tone } from "@/components/tone";
 import type { ReviewCard } from "../ReviewCards.vue";
+import type { ReportSection } from "../reportSections";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import { ref } from "vue";
+
+export type SectionKey =
+  | "overview"
+  | "people"
+  | "leave"
+  | "timeliness"
+  | "metrics"
+  | "review";
+/** The report's sections, as helpdesk.api.hr_report.SECTIONS. */
+export const SECTIONS: ReportSection<SectionKey>[] = [
+  {
+    key: "overview",
+    label: __("Overview"),
+    about: __("The team's totals, and how the tasks ended"),
+  },
+  {
+    key: "people",
+    label: __("Employees"),
+    about: __("Each person's tasks, hours and score"),
+  },
+  {
+    key: "leave",
+    label: __("Leave"),
+    about: __("Who took leave, and how many days"),
+  },
+  {
+    key: "timeliness",
+    label: __("Timeliness"),
+    about: __("Work done on time, by project"),
+  },
+  {
+    key: "metrics",
+    label: __("Metrics"),
+    about: __("Top performers and who needs support"),
+  },
+  {
+    key: "review",
+    label: __("Review"),
+    about: __("This period against the one before"),
+  },
+];
 
 /** Whether the report on screen covers a custom range, for how a change is worded. */
 export const customPeriod = ref(false);

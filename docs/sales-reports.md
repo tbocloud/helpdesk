@@ -174,7 +174,7 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ## The download
 
-`export_employee_pdf(month, employee)` and `export_head_pdf(month)` send a slide deck:
+`export_employee_pdf(month, employee, sections)` and `export_head_pdf(month, sections)` send a slide deck:
 `helpdesk/templates/sales_report_pdf.html`, built on the shared slide templates
 (`helpdesk/templates/slides/base.html` and `macros.html`) and `helpdesk/report_slides.py`.
 
@@ -268,6 +268,26 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   canvas, and it drops a dashed circle's dashes after the first, so ring slices are SVG paths
   (`report_slides.donut`, `ring_slice`) and bars are widths (`bars`). Amounts on slides are in
   whole units (`whole`).
+
+### Choosing the sections
+
+The download button of the Sales, Sales Head, CEO, Finance, HR monthly, Digital Marketing and
+Project reports opens **Choose sections** (`desk/src/pages/reports/ChooseSectionsDialog.vue`),
+with the sections on the page ticked. It downloads the ticked ones, or shows just those on the
+page under a **Picked** tab.
+
+- `useReportSections` (`desk/src/pages/reports/reportSections.ts`) holds a page's tabs, what it
+  shows and the address (`section`, and `sections` when picked). Each report lists its sections
+  with a label and a line about them; the keys are the server's `SECTIONS`.
+- The export takes `sections` ("summary,targets"): none is all, an unknown one is refused
+  (`report_slides.read_sections`).
+- `Deck(sections=…)` keeps to them: `Deck.part("summary")` says which section the slides added
+  after it belong to, and those of a section left out are skipped. The sales decks have their
+  own template, so `deck()` leaves those slides out instead.
+- The cover always comes. Its headline figures are the first section's (Summary, Overview,
+  Department), so they are left out with it; the CEO cover's come from the picked departments.
+- Sales has Summary (number cards, observations), Targets and Pipeline (stages, tracker, deal
+  board), as tabs on the page too; Sales Head also has Sales and Team.
 
 ## Files
 

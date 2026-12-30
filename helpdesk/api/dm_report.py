@@ -53,6 +53,8 @@ from helpdesk.team_dashboard import send_backs, tally
 from helpdesk.work_calendar import done_by, period_cutoff
 from helpdesk.work_reminders import SKIP
 
+# the report's sections, as on the page; a download can hold just some of them
+SECTIONS = ("department", "clients", "team")
 # what a post type counts as; the team adds its own types, so they are matched by word
 # (`kind_of`), and anything else is a poster
 POSTER, REEL, VIDEO, WRITTEN = "poster", "reel", "video", "written"
@@ -144,20 +146,23 @@ def export_pdf(
     customer: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
+    sections: str | None = None,
 ):
     """The period as a slide deck; with `customer`, the picked client's Client report
-    for the period follows it (docs/dm-monthly-report.md#the-download)."""
+    for the period follows it (docs/dm-monthly-report.md#the-download). `sections`
+    ("department,team") keeps to those; the Client report belongs to "clients"."""
     require_access()
+    picked = slides.read_sections(sections, SECTIONS)
     first, last, custom = period = report_period(month, from_date, to_date)
     report = build(period)
-    deck = dm_deck(report)
+    deck = dm_deck(report, picked)
     filename = "digital-marketing-report-" + (
         f"{first}-to-{last}" if custom else report["month"]
     )
-    if customer:
+    if customer and deck.has("clients"):
         require_customer(customer)
         client = client_report.build(customer, first, last)
-        deck.section(*client_report.client_heads(client, first, last))
+        deck.part("clients").section(*client_report.client_heads(client, first, last))
         client_report.client_slides(deck, client, first, last)
         filename += f"-{frappe.scrub(customer)}"
     slides.send_deck(deck, _("Digital Marketing monthly report"), filename)
@@ -200,8 +205,9 @@ def money_text(amounts: list[dict], precision: int | None = None) -> str:
     )
 
 
-def dm_deck(report: dict) -> "slides.Deck":
-    """The month as slides (helpdesk/report_slides.py), every word written here."""
+def dm_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
+    """The month as slides (helpdesk/report_slides.py), every word written here; only
+    the `sections` when given."""
     d, t = report["department"], report["department"]["tasks"]
     before = d["previous"]
     month, last = report["label"], report["previous_label"]
@@ -209,6 +215,7 @@ def dm_deck(report: dict) -> "slides.Deck":
     deck = slides.Deck(
         f"{_('Digital Marketing monthly report')} · {month}",
         _("Confidential: internal management report") + " · " + month,
+        sections=sections,
     )
     tone = slides.TONE_COLORS
     kinds = kind_labels()
@@ -232,8 +239,11 @@ def dm_deck(report: dict) -> "slides.Deck":
             (_("Posts delivered"), delivered),
             (_("Tasks completed"), t["completed"]),
             (_("Department score"), "—" if d["score"] is None else d["score"]),
-        ],
+        ]
+        if deck.has("department")
+        else [],
     )
+    deck.part("department")
     deck.tiles(
         _("The department's work"),
         _("Clients, campaigns and tasks in {0}, with {1} under each figure.").format(
@@ -404,6 +414,7 @@ def dm_deck(report: dict) -> "slides.Deck":
             ),
         },
     )
+    deck.part("clients")
     deck.table(
         _("Clients"),
         _("Each client's posts, approvals, leads and spend in this period."),
@@ -473,6 +484,7 @@ def dm_deck(report: dict) -> "slides.Deck":
         )
     team = report["team"]
     rated = [r for r in team if r["performance"] is not None]
+    deck.part("team")
     deck.charts(
         _("The team"),
         _(
