@@ -180,30 +180,8 @@ endblock %} {% block head %}
   .site-nav a:hover,
   .site-nav .current,
   .menu a:hover,
-  .menu .sub .current {
+  .menu .current {
     color: var(--brand);
-  }
-  /* the website's About menu, open on hover and on keyboard focus */
-  .site-nav .has-sub {
-    position: relative;
-    display: flex;
-  }
-  .site-nav .sub {
-    position: absolute;
-    z-index: 2;
-    top: 100%;
-    left: 0;
-    display: grid;
-    width: 220px;
-    padding: 12px 24px;
-    background: var(--surface);
-    visibility: hidden;
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-  .site-nav .has-sub:is(:hover, :focus-within) .sub {
-    visibility: visible;
-    opacity: 1;
   }
   .menu {
     display: none;
@@ -697,7 +675,7 @@ endblock %} {% block head %}
     color: var(--brand);
   }
 
-  @media (max-width: 1080px) {
+  @media (max-width: 1180px) {
     .site-nav {
       display: none;
     }
@@ -734,9 +712,6 @@ endblock %} {% block head %}
     .menu nav a {
       display: block;
       border-top: 1px solid var(--line);
-    }
-    .menu .sub a {
-      padding-left: 20px;
     }
   }
   @media (max-width: 820px) {
@@ -944,17 +919,12 @@ endblock %} {% block head %}
 {% macro icon(name) %}<svg class="icon" aria-hidden="true">
   <use href="#i-{{ name }}" /></svg
 >{% endmacro %} {% set site = "https://teambackoffice.com" %} {% set nav =
-[(_("Home"), site ~ "/"), (_("About"), site ~ "/about.html"), (_("Services"),
-site ~ "/service.html"), (_("ERPNext"), site ~ "/erpnext.html"),
-(_("Portfolio"), site ~ "/project.html"), (_("Blogs"), site ~ "/blog.html"),
-(_("Contact"), site ~ "/contact.html")] %} {% macro nav_links() %}{% for label,
-href in nav %} {% if label == _("About") %}
-<div class="has-sub">
-  <a class="current" href="{{ href }}">{{ label }}</a>
-  <div class="sub">
-    <a class="current" href="/careers" aria-current="page">{{ _("Career") }}</a>
-  </div>
-</div>
+[(_("Home"), site ~ "/"), (_("About"), site ~ "/about.html"), (_("Career"),
+"/careers"), (_("Services"), site ~ "/service.html"), (_("ERPNext"), site ~
+"/erpnext.html"), (_("Portfolio"), site ~ "/project.html"), (_("Blogs"), site ~
+"/blog.html"), (_("Contact"), site ~ "/contact.html")] %} {% macro nav_links()
+%}{% for label, href in nav %} {% if href == "/careers" %}
+<a class="current" href="{{ href }}" aria-current="page">{{ label }}</a>
 {% else %}
 <a href="{{ href }}">{{ label }}</a>
 {% endif %} {% endfor %}{% endmacro %} {% macro facts(job, labelled=False) %}
