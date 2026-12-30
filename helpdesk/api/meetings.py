@@ -1422,6 +1422,34 @@ def approvals_waiting(user: str) -> int:
     )
 
 
+def is_meeting_approver(user: str) -> bool:
+    """Whether `user` approves meetings: the approver of a meeting type in use (or of one
+    of its branches), or of a meeting still waiting for them. The sidebar keeps their
+    Approvals in place, even with nothing waiting."""
+    Type = frappe.qb.DocType("HD Meeting Type")
+    Branch = frappe.qb.DocType("HD Meeting Type Branch")
+    in_use = Type.disabled == 0
+    return bool(
+        frappe.qb.from_(Type)
+        .select(Type.name)
+        .where(in_use & (Type.approver == user))
+        .limit(1)
+        .run()
+        or frappe.qb.from_(Branch)
+        .join(Type)
+        .on(Type.name == Branch.parent)
+        .select(Branch.name)
+        .where(
+            in_use
+            & (Branch.parenttype == "HD Meeting Type")
+            & (Branch.approver == user)
+        )
+        .limit(1)
+        .run()
+        or approvals_waiting(user)
+    )
+
+
 def _without_minutes(Meeting):
     """Meetings held, running, or past their start, that have no minutes yet."""
     Minutes = frappe.qb.DocType(MINUTES)

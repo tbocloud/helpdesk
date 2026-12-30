@@ -911,8 +911,12 @@ router.beforeEach(async (to, _, next) => {
   }
 
   const permissions = authStore.companyPermissions;
+  // the meetings waiting for my approval (the sidebar's Approvals): an approver's duty,
+  // so it opens whatever the role ticks or the walls hold back; the server lists only
+  // their own, and the page then shows only that card (docs/meetings.md)
+  const approvals = to.name === "Meetings" && to.query.view === "approvals";
   // a page the company role ticks opens past the department walls below
-  const ticked = routeTicked(permissions, String(to.name));
+  const ticked = approvals || routeTicked(permissions, String(to.name));
   // where a wall sends its people: the first of `names` open to them, else Home itself,
   // so a role that ticks neither can't be sent round in circles
   const land = (...names: string[]) => {
@@ -932,7 +936,11 @@ router.beforeEach(async (to, _, next) => {
       (redirectURL ? `?redirect-to=/helpdesk${redirectURL}` : "/helpdesk");
   } else if (!to.meta.public && !authStore.hasDeskAccess) {
     next({ name: "TicketsCustomer" });
-  } else if (!to.meta.public && !routeOpen(permissions, String(to.name))) {
+  } else if (
+    !to.meta.public &&
+    !approvals &&
+    !routeOpen(permissions, String(to.name))
+  ) {
     // the page isn't open to their role in the active company
     next({ name: "Home" });
   } else if (

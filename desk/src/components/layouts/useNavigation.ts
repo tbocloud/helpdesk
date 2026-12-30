@@ -120,12 +120,8 @@ export function useNavigation() {
 
   function isItemVisible(item: NavItem) {
     if (isCustomerPortal.value) return true;
+    if (item.approversOnly) return !!navCounts.data?.meeting_approver;
     const ticked = isTicked(item.id);
-    if (
-      item.onlyWithCount &&
-      !(item.countKey && Number(navCounts.data?.[item.countKey]) > 0)
-    )
-      return false;
     return (
       featureOpen(authStore.companyPermissions, item.id) &&
       (ticked || isPastWalls(item.to)) &&

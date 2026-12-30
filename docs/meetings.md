@@ -13,7 +13,8 @@ page shows those too.
   is on keeps it on: it used to fall back to every meeting, which read as Today showing the
   wrong meetings and its count flickering, 2026-12-23):
   - **Approvals** (first, amber, only while some wait or it is on): meetings waiting for
-    my approval (`approvals`; "Approvals in the sidebar" below).
+    my approval (`approvals`; "Approvals in the sidebar" below). An approver whose company
+    role doesn't open Meetings (or who is in the Content team) gets this card alone.
   - **All meetings**: every meeting, whatever its date or status (`all`).
   - **No MOM**: meetings held, running, or past their start time, not cancelled, that have
     no minutes yet (`no_mom`, `_without_minutes`). The card turns red while there are any,
@@ -120,12 +121,18 @@ when none is needed), `approval_by`, `approval_on`.
   permission query) among their own; its row reads **Approval needed** with **Approve or
   reject**, and the details show the approval panel. Everyone else sees **Awaiting approval ·
   name** and, in the details, the approver and where it stands ("Approved by …, date").
-- **Approvals in the sidebar**: while meetings wait for my approval (Pending, still
-  Scheduled, `approvals_waiting`), the sidebar shows **Approvals** under Work → My work with
-  their count (`get_nav_counts` → `meeting_approvals`; the item is `onlyWithCount`, so it is
-  hidden at 0). It opens the Meetings page on the **Approvals** card (`?view=approvals`, the
-  board's `approvals` view), shown first among the cards while it has any; each row there has
-  **Approve or reject**. The count refreshes as I move between pages.
+- **Approvals in the sidebar**: every meeting approver (a meeting type's or branch's
+  approver, the type not turned off, or the approver of a meeting still waiting:
+  `is_meeting_approver`) has **Approvals** under Work → My work, even with nothing waiting,
+  with the count of meetings waiting for their approval (Pending, still Scheduled,
+  `approvals_waiting`) as its badge (`get_nav_counts` → `meeting_approver`,
+  `meeting_approvals`; the item is `approversOnly`). It used to show only while something
+  waited, and only to people whose company role ticked All meetings, so approvers couldn't
+  find it (2026-12-30). Approving is their duty, so no company-role tick or department
+  wall hides it: the router opens the Meetings page on `?view=approvals` for anyone, and
+  the server lists only meetings waiting for them. It opens the page on the **Approvals**
+  card (the board's `approvals` view), shown first among the cards while it has any; each
+  row there has **Approve or reject**. The count refreshes as I move between pages.
 - **Start waits** while it is Pending (`_can_start`, `HD Meeting.start`: "Waiting for … to
   approve the meeting").
 - **Answer** (`answer_approval(meeting, response, reason)`): the approver, or a Meetings Admin

@@ -555,6 +555,7 @@ import TaskyState from "@/components/TaskyState.vue";
 import { useScreenSize } from "@/composables/screen";
 import CancelMeetingDialog from "@/components/meetings/CancelMeetingDialog.vue";
 import DeleteMeetingDialog from "@/components/meetings/DeleteMeetingDialog.vue";
+import { routeOpen, routeTicked } from "@/components/layouts/companyFeatures";
 import { useAuthStore } from "@/stores/auth";
 import MeetingDetailDialog from "@/components/meetings/MeetingDetailDialog.vue";
 import MeetingTimeTaken from "@/components/meetings/MeetingTimeTaken.vue";
@@ -696,16 +697,27 @@ const viewFromRoute = (): View | null => {
   const asked = route.query.view as View | undefined;
   return asked && VIEWS.includes(asked) ? asked : null;
 };
-const view = ref<View>(viewFromRoute() || "today");
+const auth = useAuthStore();
+// an approver whose role doesn't open Meetings (or the Content team, whose wall leaves it
+// out) reaches the page only by the sidebar's Approvals: they get that card alone
+const onlyApprovals = computed(() => {
+  const permissions = auth.companyPermissions;
+  return (
+    !routeOpen(permissions, "Meetings") ||
+    (auth.isContentTeam && !routeTicked(permissions, "Meetings"))
+  );
+});
+const view = ref<View>(
+  onlyApprovals.value ? "approvals" : viewFromRoute() || "today"
+);
 // ?view= picks the card (the sidebar's Approvals, a shared link)
 watch(
   () => route.query.view,
   () => {
-    const asked = viewFromRoute();
+    const asked = onlyApprovals.value ? "approvals" : viewFromRoute();
     if (asked && asked !== view.value) view.value = asked;
   }
 );
-const auth = useAuthStore();
 // a Meetings Admin sees every meeting: the page opens on the team's
 const scope = ref<"mine" | "team">(auth.isMeetingsAdmin ? "team" : "mine");
 const filters = reactive({
@@ -722,6 +734,7 @@ const filters = reactive({
  * used to fall back to every meeting, which read as Today showing the wrong ones).
  * The card goes in the address, so the sidebar shows where you are. */
 function selectView(next: View) {
+  if (onlyApprovals.value) next = "approvals";
   view.value = next;
   if (route.query.view !== next)
     router.replace({ query: { ...route.query, view: next } });
@@ -809,7 +822,9 @@ async function loadMore() {
 
 const counts = computed<Record<string, number>>(() => board.data?.counts ?? {});
 const cards = computed(() =>
-  counts.value.approvals || view.value === "approvals"
+  onlyApprovals.value
+    ? [approvalsCard]
+    : counts.value.approvals || view.value === "approvals"
     ? [approvalsCard, ...baseCards]
     : baseCards
 );
