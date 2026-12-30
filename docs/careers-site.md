@@ -21,8 +21,8 @@ account.
   (`summary_text`), its facts, and "Closes in N days" in its last week. "Apply now" opens the
   role at its form; "View details" opens it at the top.
 - **The website's Career links** (About → Career, the footer and `/career`) open this page. They
-  are in the website's own repository, `teambackoffice/teambackoffice-website`; this page's
-  menu repeats About → Career, so the two read as one site.
+  are in the website's own repository, `teambackoffice/teambackoffice-website`; in
+  this page's menu Career is an item of its own beside About, not inside it (owner, 2026-12-30).
 - On a wide screen the form sits beside the description; on a phone it is below, and an Apply
   bar stays at the bottom until the form is on screen. The CV box takes a click or a dropped
   file, and says at once when it isn't a PDF or Word file or is over 5 MB. What the browser
