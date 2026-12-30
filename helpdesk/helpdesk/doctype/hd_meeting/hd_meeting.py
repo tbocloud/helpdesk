@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import contextlib
+from collections.abc import Callable
 
 import frappe
 import requests
@@ -14,12 +15,13 @@ from frappe.utils import (
     format_datetime,
     get_datetime,
     get_fullname,
+    get_system_timezone,
     now_datetime,
     validate_email_address,
 )
 from frappe.utils.scheduler import get_scheduler_tick
 
-from helpdesk import teams_meetings
+from helpdesk import country_time, teams_meetings
 from helpdesk.automation import acting_user, credit
 from helpdesk.chat_notifications import helpdesk_url
 from helpdesk.divisions import company_or_own, record_company
@@ -392,32 +394,30 @@ class HDMeeting(Document):
         if the mail server refused it."""
         if not self.approver:
             return
-        message = _(
-            "{0} asks you to approve a meeting on {1}: {2}. Approve or reject it in TBO Support."
-        ).format(
-            get_fullname(self.scheduled_by) if self.scheduled_by else _("Someone"),
-            self.when_label(),
-            self.subject,
-        )
-        notify_users(
-            [self.approver],
-            self.doctype,
-            self.name,
-            message,
-            chat_or_email=False,
-            once=False,
-        )
+
+        def message(zone):
+            return _(
+                "{0} asks you to approve a meeting on {1}: {2}. Approve or reject it in TBO Support."
+            ).format(
+                get_fullname(self.scheduled_by) if self.scheduled_by else _("Someone"),
+                self.when_label(zone),
+                self.subject,
+            )
+
+        self.notify([self.approver], message)
         if self.send_approval_request(message):
             return
         self.send_email(
             [frappe.db.get_value("User", self.approver, "email")],
-            _("Approval needed: {0} on {1}").format(self.subject, self.when_label()),
+            lambda zone: _("Approval needed: {0} on {1}").format(
+                self.subject, self.when_label(zone)
+            ),
             message,
             "Meeting approval request not emailed",
             priority=APPROVAL_MAIL_PRIORITY,
         )
 
-    def send_approval_request(self, message: str) -> bool:
+    def send_approval_request(self, message: Callable[[str], str]) -> bool:
         """The approver's Outlook meeting request for the meeting's time ("Approval
         needed: …", `teams_meetings.create_approval_event`), in place of one sent
         before. False when Outlook isn't connected or refused it (logged), for the
@@ -427,12 +427,13 @@ class HDMeeting(Document):
         )
         if not teams_meetings.is_enabled():
             return False
+        [(zone, _approver)] = self.by_time_zone([self.approver])
         try:
             event_id = teams_meetings.create_approval_event(
                 self,
                 frappe.db.get_value("User", self.approver, "email") or self.approver,
                 get_fullname(self.approver),
-                self.email_body(message),
+                self.email_body(message(zone), zone=zone),
             )
         except teams_meetings.GraphError:
             self.log_error("Meeting approval request not sent to Outlook")
@@ -622,12 +623,74 @@ class HDMeeting(Document):
                 by,
             )
 
-    def when_label(self) -> str:
-        """Its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM"."""
+    def when_label(self, zone: str | None = None) -> str:
+        """Its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM", as the
+        clock reads in `zone` (the site's without one)."""
         return "{0} – {1}".format(
-            format_datetime(self.starts_on, DATE_TIME),
-            format_datetime(self.ends_on, TIME),
+            format_datetime(country_time.in_zone(self.starts_on, zone), DATE_TIME),
+            self.time_label(self.ends_on, zone),
         )
+
+    def time_label(self, value, zone: str | None = None) -> str:
+        """The time of `value` in `zone`: "3:30 PM", and whose time that is where people
+        could take it for another ("3:30 PM (United Arab Emirates time)")."""
+        at = format_datetime(country_time.in_zone(value, zone), TIME)
+        if all(country_time.same_clock(z, None, value) for z in (zone, self.time_zone)):
+            return at
+        return _("{0} ({1} time)").format(
+            at, country_time.label(zone or get_system_timezone())
+        )
+
+    def by_time_zone(self, people: list[str]) -> list[tuple[str, list[str]]]:
+        """`people` (users or emails) by the time zone each is told the meeting in: the
+        one picked for them, else their profile's, else the site's. Those whose clock
+        reads as the site's stay together."""
+        site = get_system_timezone()
+        picked = {a.email: a.time_zone for a in self.attendees if a.time_zone}
+        zones = {}
+        for user in frappe.get_all(
+            "User",
+            or_filters={
+                "name": ("in", people or [""]),
+                "email": ("in", people or [""]),
+            },
+            fields=["name", "email", "time_zone"],
+        ):
+            email = (user.email or "").lower()
+            zones[user.name] = zones[email] = picked.get(email) or user.time_zone
+        groups: dict[str, list[str]] = {}
+        for person in people:
+            zone = (
+                zones.get(person)
+                or zones.get(person.lower())
+                or picked.get(person.lower())
+            )
+            zone = country_time.listed(zone)
+            if country_time.same_clock(zone, site, self.starts_on):
+                zone = site
+            groups.setdefault(zone, []).append(person)
+        return list(groups.items())
+
+    def notify(
+        self,
+        users: list[str],
+        message: str | Callable[[str], str],
+        about_reference: bool = False,
+        **options,
+    ):
+        """A note in TBO Support (and on their phones) for `users`, each with the
+        meeting's time in their own country: `message` is given the time zone. It opens
+        the meeting, or its ticket or task with `about_reference`. `options` are
+        `notify_users`' own."""
+        about = about_reference and self.reference_doctype
+        for zone, group in self.by_time_zone(users):
+            notify_users(
+                group,
+                self.reference_doctype if about else self.doctype,
+                self.reference_name if about else self.name,
+                _said(message, zone),
+                **{"chat_or_email": False, "once": False, **options},
+            )
 
     def staff_users(self, attending_only: bool = False) -> list[str]:
         """The TBO staff invited, and whoever scheduled it; `attending_only` leaves out
@@ -653,42 +716,44 @@ class HDMeeting(Document):
         """Reminds the TBO staff in the meeting (the organizer has their own): a note in
         TBO Support and on their phones, and an email with the meeting's details and
         its Teams link, sent at once. The caller saves."""
-        at = format_datetime(self.starts_on, TIME)
-        message = _("Meeting at {0}: {1}").format(at, self.subject)
-        if self.join_url:
-            message += " " + _("Join: {0}").format(self.join_url)
+
+        def message(zone):
+            text = _("Meeting at {0}: {1}").format(
+                self.time_label(self.starts_on, zone), self.subject
+            )
+            if self.join_url:
+                text += " " + _("Join: {0}").format(self.join_url)
+            return text
+
         users = [
             u for u in self.staff_users(attending_only=True) if u != self.scheduled_by
         ]
-        notify_users(
-            users,
-            self.reference_doctype or self.doctype,
-            self.reference_name or self.name,
-            message,
-            chat_or_email=False,
-        )
+        self.notify(users, message, about_reference=True, once=True)
         self.send_email(
             frappe.get_all(
                 "User",
                 filters={"name": ("in", users or [""]), "enabled": 1},
                 pluck="email",
             ),
-            _("Reminder: {0} at {1}").format(self.subject, at),
-            _("Your meeting starts at {0}.").format(at),
+            *self.starts_at_words(),
             "Meeting reminder not emailed",
         )
         self.reminder_sent = 1
 
-    def remind_organizer_before(self):
-        """The caller saves."""
-        self.email_organizer(
-            _("Reminder: {0} at {1}").format(
-                self.subject, format_datetime(self.starts_on, TIME)
+    def starts_at_words(self) -> tuple[Callable[[str], str], Callable[[str], str]]:
+        """The subject and first line of a reminder before it starts."""
+        return (
+            lambda zone: _("Reminder: {0} at {1}").format(
+                self.subject, self.time_label(self.starts_on, zone)
             ),
-            _("Your meeting starts at {0}.").format(
-                format_datetime(self.starts_on, TIME)
+            lambda zone: _("Your meeting starts at {0}.").format(
+                self.time_label(self.starts_on, zone)
             ),
         )
+
+    def remind_organizer_before(self):
+        """The caller saves."""
+        self.email_organizer(*self.starts_at_words())
         self.organizer_reminder_sent = 1
 
     def remind_organizer_at_start(self):
@@ -704,33 +769,32 @@ class HDMeeting(Document):
 
     def remind_organizer_overrun(self):
         """The meeting passed its end without being stopped; the caller saves."""
-        end = format_datetime(self.ends_on, TIME)
         if self.status == IN_PROGRESS:
             subject = _("Still running: {0}").format(self.subject)
             intro = _(
                 "Your meeting was due to end at {0} and hasn't been stopped. "
                 "Press Stop in TBO Support once it is over."
-            ).format(end)
+            )
         else:
             subject = _("Not started: {0}").format(self.subject)
             intro = _(
                 "Your meeting was due to end at {0} and was never started. "
                 "Start it to write the minutes, or cancel it."
-            ).format(end)
-        self.email_organizer(subject, intro)
+            )
+        self.email_organizer(
+            subject, lambda zone: intro.format(self.time_label(self.ends_on, zone))
+        )
         self.overrun_reminder_sent = 1
 
-    def email_organizer(self, subject: str, intro: str):
+    def email_organizer(
+        self,
+        subject: str | Callable[[str], str],
+        intro: str | Callable[[str], str],
+    ):
         """An email to whoever scheduled the meeting, with a note in their panel."""
         if not self.scheduled_by:
             return
-        notify_users(
-            [self.scheduled_by],
-            self.doctype,
-            self.name,
-            subject,
-            chat_or_email=False,
-        )
+        self.notify([self.scheduled_by], subject, once=True)
         self.send_email(
             [frappe.db.get_value("User", self.scheduled_by, "email")],
             subject,
@@ -739,24 +803,27 @@ class HDMeeting(Document):
         )
 
     def notify_staff(
-        self, message: str, skip_user: str | None = None, deliver: bool = True
+        self,
+        message: str | Callable[[str], str],
+        skip_user: str | None = None,
+        deliver: bool = True,
     ):
         """A notification for the TBO staff in the meeting (but `skip_user`), opening
         its ticket or task, or the Meetings calendar for an internal meeting.
         `deliver=False` keeps it to TBO Support and their phones: the meeting email
         tells them instead."""
-        notify_users(
+        self.notify(
             [u for u in self.staff_users() if u != skip_user],
-            self.reference_doctype or self.doctype,
-            self.reference_name or self.name,
             message,
+            about_reference=True,
             chat_or_email=deliver,
+            once=True,
         )
 
     def email_attendees(
         self,
-        subject: str,
-        intro: str,
+        subject: str | Callable[[str], str],
+        intro: str | Callable[[str], str],
         skip_user: str | None = None,
         role: str | None = None,
         emails: list[str] | None = None,
@@ -784,8 +851,8 @@ class HDMeeting(Document):
     def send_email(
         self,
         recipients: list[str],
-        subject: str,
-        intro: str,
+        subject: str | Callable[[str], str],
+        intro: str | Callable[[str], str],
         error_title: str,
         extra_html: str = "",
         priority: int = 1,
@@ -795,27 +862,29 @@ class HDMeeting(Document):
         runs: the scheduler on Frappe Cloud runs every few minutes, which is too late
         for an invitation or a reminder. Mails made in one request go out in the order
         they were made; one the mail server refuses (its per-second or daily limit) is
-        tried again by the queue, highest `priority` first."""
+        tried again by the queue, highest `priority` first. Each reads the times in
+        their own country (`subject` and `intro` are given the time zone)."""
         recipients = [email for email in recipients if email]
-        if not recipients:
-            return
         try:
-            frappe.sendmail(
-                recipients=recipients,
-                subject=subject,
-                message=self.email_body(intro, extra_html),
-                reference_doctype=self.doctype,
-                reference_name=self.name,
-                now=True,
-                send_priority=priority,
-            )
+            for zone, group in self.by_time_zone(recipients):
+                frappe.sendmail(
+                    recipients=group,
+                    subject=_said(subject, zone),
+                    message=self.email_body(_said(intro, zone), extra_html, zone),
+                    reference_doctype=self.doctype,
+                    reference_name=self.name,
+                    now=True,
+                    send_priority=priority,
+                )
         except frappe.OutgoingEmailError:
             # no outgoing email account yet; the in-app notification is still there
             self.log_error(error_title)
 
-    def email_body(self, intro: str, extra_html: str = "") -> str:
+    def email_body(
+        self, intro: str, extra_html: str = "", zone: str | None = None
+    ) -> str:
         rows = [
-            (_("When"), self.when_label()),
+            (_("When"), self.when_label(zone)),
             (_("Type"), self.meeting_type),
             (_("Branch"), self.branch),
             (_("Approver"), self.approver and get_fullname(self.approver)),
@@ -854,6 +923,11 @@ class HDMeeting(Document):
         return bool(
             user and frappe.db.exists("HD Agent", {"user": user, "is_active": 1})
         )
+
+
+def _said(text: str | Callable[[str], str], zone: str) -> str:
+    """A message as people in `zone` read it."""
+    return text(zone) if callable(text) else text
 
 
 def is_unanswered(row) -> bool:

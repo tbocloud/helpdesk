@@ -155,7 +155,8 @@ hour already gone (`_not_in_the_past`, "A meeting can't be scheduled in the past
 picker starts at today and the form says so before Schedule; the server checks it too.
 `PAST_GRACE` (15 minutes, the same in the form) lets a start a few minutes back through, as the
 form opens on the current minute and takes a moment to fill in. A meeting already held can't be
-recorded afterwards. The end must come after the start, and the length be a real meeting's.
+recorded afterwards. The end must come after the start, and the length be a real meeting's. The times are read in
+the country picked under them ("Country times" below).
 Meetings about a ticket or task (`schedule_meeting`, `ScheduleMeetingDialog.vue`, "Later")
 follow the same rule. Then:
 
@@ -196,6 +197,35 @@ follow the same rule. Then:
   request, change and reminder emails carry it as "Join the meeting", the reminder note says
   "Join: …", and the meeting's details show **Join**. Hidden when **Add a Teams link** is
   ticked: a Teams meeting's link is the one Outlook makes.
+
+## Country times (2026-12-30)
+
+People in other countries are told a meeting in their own time (`helpdesk/country_time.py`,
+`components/meetings/countryTime.ts`).
+
+- **Stored** as before: `starts_on` and `ends_on` are the site's time, so the busy check, the
+  reminders and Outlook work as they did. The form turns the picked country's time into the
+  site's before it is sent (`toSite`).
+- **Country time** in both forms (a team meeting, and **Schedule for later** on a ticket or
+  task): whose clock the date and times are read off, the organizer's own at first. Kept on
+  `HD Meeting.time_zone`, so Edit opens in it. When it isn't the organizer's clock, the form
+  says their own time under it. The list (`get_country_times`) is Frappe's countries; one with
+  several time zones is there once for each: "United States (New York)".
+- **Each person's country**: under the people picked, with the meeting's time there. It starts
+  as the time zone of their profile (Settings → Preferences); another picked there is for this
+  meeting only (`HD Meeting Attendee.time_zone`; empty: their profile's). The site's time zone
+  is used for whoever has none.
+- **Notifications** (`HD Meeting.notify`, `send_email`, `by_time_zone`): every note, email and
+  reminder (invited, requested, approval, moved, changed, removed, cancelled, deleted, before
+  it starts, not stopped) says the time in the reader's own country, with the country's name
+  when it could be taken for another: "Wed 30 Dec 2026, 1:30 PM – 2:00 PM (United Arab Emirates
+  time)". Where everyone's clock is the site's, they read as before. A message that says a time
+  is therefore a function of the time zone. The minute they go out doesn't change.
+- **Teams invitations** are Outlook's, which shows each person their own time.
+- **Shown** in the reader's own time on the Meetings page, a meeting's details and the ticket's
+  or task's panel. The details give each person's time and country when they differ. The day
+  cards (Today, Upcoming), the Calendar, the MOM's PDF and the note on a ticket or task stay
+  on the site's time.
 
 ## Editing (`update_team_meeting`)
 

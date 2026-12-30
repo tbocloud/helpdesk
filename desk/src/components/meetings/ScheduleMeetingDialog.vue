@@ -91,7 +91,7 @@
             v-model="form.date"
             type="date"
             :label="__('Date')"
-            :min="dayjs().format('YYYY-MM-DD')"
+            :min="dayjs().tz(zone).format('YYYY-MM-DD')"
             required
           />
           <TextInput
@@ -109,10 +109,35 @@
           :options="durationOptions"
         />
       </div>
+      <!-- whose clock the time above is read off -->
+      <Combobox
+        v-if="mode === 'later'"
+        v-model="form.zone"
+        :label="__('Country time')"
+        :options="countryOptions"
+        :loading="countryTimes.loading"
+        :placeholder="countryName(myZone)"
+        :empty-text="__('No matching country')"
+      />
       <p v-if="inPast" role="alert" class="-mt-2 text-xs text-danger">
         {{
           __(
             "A meeting can't be scheduled in the past. Pick a time from now on, today or a later date."
+          )
+        }}
+      </p>
+      <p
+        v-else-if="
+          mode === 'later' && startsOn && !sameClock(startsOn, zone, myZone)
+        "
+        role="status"
+        class="-mt-2 text-xs tabular-nums text-ink-gray-7"
+      >
+        {{
+          __(
+            "Your time: {0} ({1})",
+            inZone(startsOn, myZone).format(`ddd D MMM, ${TIME}`),
+            countryName(myZone)
           )
         }}
       </p>
@@ -188,7 +213,7 @@
       <p class="text-p-xs text-ink-gray-5">
         {{
           __(
-            "Created in the Outlook calendar of {0}. Outlook emails the invitations with the Teams link, to customers too.",
+            "Created in the Outlook calendar of {0}. Outlook emails the invitations with the Teams link, to customers too, each in their own time zone.",
             defaults.data?.organizer || __("the organizer")
           )
         }}
@@ -236,6 +261,7 @@ import { insertIntoReply } from "@/pages/ticket/modalStates";
 import { __ } from "@/translation";
 import {
   Button,
+  Combobox,
   Dialog,
   FormControl,
   TabButtons,
@@ -253,6 +279,16 @@ import LucidePlus from "~icons/lucide/plus";
 import LucideReply from "~icons/lucide/reply";
 import LucideVideo from "~icons/lucide/video";
 import LucideX from "~icons/lucide/x";
+import {
+  countryName,
+  countryOptions,
+  countryTimes,
+  inZone,
+  myZone,
+  sameClock,
+  toSite,
+} from "./countryTime";
+import { TIME } from "./meetingBoard";
 
 interface Attendee {
   email: string;
@@ -302,6 +338,8 @@ const form = reactive({
   subject: "",
   date: today,
   time: "",
+  /** the country (its time zone) the time is picked in; empty: mine */
+  zone: "",
   duration: "30",
   agenda: "",
   attendees: [] as Attendee[],
@@ -332,9 +370,17 @@ const suggestions = computed<Attendee[]>(() =>
   )
 );
 
+const zone = computed(() => form.zone || myZone.value);
+/** the time picked, as the site's */
+const startsOn = computed(() =>
+  form.date && form.time
+    ? toSite(`${form.date} ${form.time}:00`, zone.value)
+    : ""
+);
+
 function nextSlot() {
   // the next full hour, or 10:00 the next working morning outside 8:00–19:00
-  const next = dayjs().add(1, "hour").startOf("hour");
+  const next = dayjs().tz(zone.value).add(1, "hour").startOf("hour");
   return next.hour() >= 19 || next.hour() < 8
     ? next.add(next.hour() >= 19 ? 1 : 0, "day").hour(10)
     : next;
@@ -400,9 +446,8 @@ const PAST_GRACE = 15;
 const inPast = computed(
   () =>
     mode.value === "later" &&
-    !!form.date &&
-    !!form.time &&
-    dayjs(`${form.date} ${form.time}`).isBefore(
+    !!startsOn.value &&
+    inZone(startsOn.value, zone.value).isBefore(
       dayjs().subtract(PAST_GRACE, "minute")
     )
 );
@@ -417,6 +462,8 @@ const canSubmit = computed(
 );
 
 function reset() {
+  form.zone = "";
+  countryTimes.fetch();
   const slot = nextSlot();
   mode.value = props.initialMode;
   form.date = slot.format("YYYY-MM-DD");
@@ -451,7 +498,8 @@ function submit() {
   }
   schedule.submit({
     ...common,
-    starts_on: `${form.date} ${form.time}:00`,
+    starts_on: startsOn.value,
+    time_zone: zone.value,
     agenda: form.agenda.trim(),
   });
 }

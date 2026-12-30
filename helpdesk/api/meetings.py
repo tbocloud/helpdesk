@@ -22,7 +22,7 @@ from frappe.utils import (
     nowdate,
 )
 
-from helpdesk import meeting_ai_minutes, teams_meetings
+from helpdesk import country_time, meeting_ai_minutes, teams_meetings
 from helpdesk.company_roles import require_record
 from helpdesk.divisions import can_see_division
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
@@ -52,7 +52,7 @@ from helpdesk.utils import (
     report_brand,
     send_report_pdf,
 )
-from helpdesk.work_reminders import _assignees, notify_users
+from helpdesk.work_reminders import _assignees
 
 PAST_MEETINGS = 5
 MAX_SUGGESTIONS = 10
@@ -173,12 +173,21 @@ def schedule_meeting(
     duration: int | str,
     attendees: str | list,
     agenda: str | None = None,
+    time_zone: str | None = None,
 ) -> dict:
-    """Creates the Teams meeting in Outlook (invitations go out) and records it."""
+    """Creates the Teams meeting in Outlook (invitations go out) and records it.
+    `starts_on` is the site's time; `time_zone` whose time it was picked in."""
     start = get_datetime(starts_on)
     _not_in_the_past(start)
     return _create_meeting(
-        reference_doctype, reference_name, subject, start, duration, attendees, agenda
+        reference_doctype,
+        reference_name,
+        subject,
+        start,
+        duration,
+        attendees,
+        agenda,
+        time_zone,
     )
 
 
@@ -205,7 +214,14 @@ def start_meeting_now(
 
 
 def _create_meeting(
-    reference_doctype, reference_name, subject, start, duration, attendees, agenda
+    reference_doctype,
+    reference_name,
+    subject,
+    start,
+    duration,
+    attendees,
+    agenda,
+    time_zone=None,
 ) -> dict:
     if not teams_meetings.is_enabled():
         frappe.throw(
@@ -228,6 +244,7 @@ def _create_meeting(
             "subject": (subject or "").strip() or _default_subject(reference),
             "starts_on": start,
             "ends_on": add_to_date(start, minutes=minutes),
+            "time_zone": country_time.checked(time_zone),
             "reference_doctype": reference.doctype,
             "reference_name": str(reference.name),
             # a task's meeting is for the task's project; a ticket has none
@@ -295,13 +312,17 @@ def cancel_meeting(meeting: str, reason: str | None = None) -> dict:
     else:
         me = frappe.session.user
         doc.notify_staff(
-            _("Meeting on {0} cancelled: {1}").format(doc.when_label(), doc.subject)
+            lambda zone: _("Meeting on {0} cancelled: {1}").format(
+                doc.when_label(zone), doc.subject
+            )
             + because,
             skip_user=me,
             deliver=False,
         )
         doc.email_attendees(
-            _("Meeting cancelled: {0} on {1}").format(doc.subject, doc.when_label()),
+            lambda zone: _("Meeting cancelled: {0} on {1}").format(
+                doc.subject, doc.when_label(zone)
+            ),
             _("{0} cancelled this meeting.").format(frappe.utils.get_fullname(me)),
             skip_user=me,
         )
@@ -343,15 +364,22 @@ def delete_meeting(meeting: str) -> dict:
         except teams_meetings.GraphError as e:
             frappe.throw(str(e), title=_("Meeting not deleted"))
     doc.withdraw_approval_request(_("The meeting was deleted."))
-    message = _("Meeting on {0} deleted: {1}").format(doc.when_label(), doc.subject)
+
+    def message(zone=None):
+        return _("Meeting on {0} deleted: {1}").format(
+            doc.when_label(zone), doc.subject
+        )
+
     if doc.reference_doctype:
-        doc.note_on_reference(message)
+        doc.note_on_reference(message())
         if live:
             # the note opens the ticket or task; an internal meeting's would open nothing
             doc.notify_staff(message, skip_user=me, deliver=False)
     if live:
         doc.email_attendees(
-            _("Meeting deleted: {0} on {1}").format(doc.subject, doc.when_label()),
+            lambda zone: _("Meeting deleted: {0} on {1}").format(
+                doc.subject, doc.when_label(zone)
+            ),
             _("{0} deleted this meeting.").format(frappe.utils.get_fullname(me)),
             skip_user=me,
         )
@@ -382,11 +410,16 @@ def get_meeting_people(
     starts_on: str, ends_on: str, meeting: str | None = None
 ) -> list[dict]:
     """The active employees to invite to a meeting at this time; `busy` is the meeting
-    one is already in then (they can't be added). `meeting` is one being changed."""
+    one is already in then (they can't be added). `meeting` is one being changed.
+    `time_zone` is their profile's (else the site's), whose time they are told it in."""
     start, end = _meeting_times(starts_on, ends_on)
     busy = people_in_meetings(start, end, exclude=meeting)
     return [
-        {**person, "busy": busy.get((person.email or "").lower())}
+        {
+            **person,
+            "time_zone": country_time.listed(person.time_zone),
+            "busy": busy.get((person.email or "").lower()),
+        }
         for person in _active_employees()
     ]
 
@@ -409,6 +442,8 @@ def schedule_team_meeting(
     meeting_link: str | None = None,
     branch: str | None = None,
     project: str | None = None,
+    time_zone: str | None = None,
+    attendee_time_zones: str | dict | None = None,
 ) -> dict:
     """An internal meeting, about no ticket or task, with active employees who are
     free then: `attendees` are assigned to it, `requested` are asked and accept or
@@ -421,7 +456,11 @@ def schedule_team_meeting(
     none is written; any other needs an agenda. A type with branches needs the
     `branch`; the type's (or branch's) approver is asked to approve it, and it can't
     start until they do. Every team meeting is for a `project`, which its timesheets
-    and the tasks from its minutes take."""
+    and the tasks from its minutes take.
+
+    `starts_on` and `ends_on` are the site's time, `time_zone` whose time they were
+    picked in. Everyone is told the time in their own country: their profile's time
+    zone, or the one in `attendee_time_zones` ({user: time zone})."""
     values, people, asked = _team_meeting_values(
         subject,
         starts_on,
@@ -439,6 +478,7 @@ def schedule_team_meeting(
     _not_in_the_past(values["starts_on"])
     branch, approver = _approval_route(meeting_type, branch)
     values["branch"] = branch
+    _set_time_zones(values, people, time_zone, attendee_time_zones)
     teams = bool(cint(teams_link))
     link = None if teams else _meeting_link(meeting_link)
     if teams and not teams_meetings.is_enabled():
@@ -493,6 +533,8 @@ def update_team_meeting(
     meeting_link: str | None = None,
     branch: str | None = None,
     project: str | None = None,
+    time_zone: str | None = None,
+    attendee_time_zones: str | dict | None = None,
 ) -> dict:
     """The organizer changes a team meeting that hasn't started, as it was scheduled
     (schedule_team_meeting). People added are invited, people removed are told, and
@@ -500,7 +542,7 @@ def update_team_meeting(
     Outlook, which sends the attendees the update, and keeps its Teams link. A new
     time, type or branch asks the approver again (the new one, if it changed). Without
     a `project` it keeps its own; one scheduled before projects were asked for must
-    pick one."""
+    pick one. Without the time zones it keeps those too."""
     doc = _changeable(meeting)
     require_record(doc, "edit")
     if doc.status != SCHEDULED:
@@ -525,6 +567,9 @@ def update_team_meeting(
     )
     branch, approver = _approval_route(meeting_type, branch)
     values["branch"] = branch
+    _set_time_zones(
+        values, people, time_zone or doc.time_zone, attendee_time_zones or {}
+    )
     if not doc.external_id:
         values["join_url"] = _meeting_link(meeting_link)
     before = {a.email: a for a in doc.attendees}
@@ -563,6 +608,8 @@ def update_team_meeting(
         # whoever stays keeps the minutes the organizer let them view
         if kept:
             row["can_view_minutes"] = kept.can_view_minutes
+            if attendee_time_zones is None:
+                row["time_zone"] = kept.time_zone
         # a requested person keeps their answer while they stay requested
         if kept and kept.role == row["role"]:
             row["response"] = kept.response
@@ -597,25 +644,35 @@ def update_team_meeting(
     who = frappe.utils.get_fullname(frappe.session.user)
     removed = [email for email in before if email not in now]
     if removed:
-        text = _("{0} removed you from the meeting on {1}: {2}").format(
-            who, doc.when_label(), doc.subject
-        )
-        _notify_emails(doc, removed, text)
+
+        def removed_text(zone):
+            return _("{0} removed you from the meeting on {1}: {2}").format(
+                who, doc.when_label(zone), doc.subject
+            )
+
+        _notify_emails(doc, removed, removed_text)
         doc.email_attendees(
-            _("Removed from meeting: {0}").format(doc.subject), text, emails=removed
+            _("Removed from meeting: {0}").format(doc.subject),
+            removed_text,
+            emails=removed,
         )
     told = {(p.email or "").lower() for p in new_people}
     stayed = [email for email in now if email not in told and email in before]
     if stayed and details_changed:
-        text = (
-            _("{0} moved the meeting to {1}: {2}")
-            if moved
-            else _("{0} changed the meeting on {1}: {2}")
-        ).format(who, doc.when_label(), doc.subject)
-        _notify_emails(doc, stayed, text)
+
+        def changed_text(zone):
+            return (
+                _("{0} moved the meeting to {1}: {2}")
+                if moved
+                else _("{0} changed the meeting on {1}: {2}")
+            ).format(who, doc.when_label(zone), doc.subject)
+
+        _notify_emails(doc, stayed, changed_text)
         doc.email_attendees(
-            _("Meeting changed: {0} on {1}").format(doc.subject, doc.when_label()),
-            text,
+            lambda zone: _("Meeting changed: {0} on {1}").format(
+                doc.subject, doc.when_label(zone)
+            ),
+            changed_text,
             emails=stayed,
         )
     return _meeting_detail(doc)
@@ -684,6 +741,15 @@ def _team_meeting_values(
         ],
     }
     return values, people, asked
+
+
+def _set_time_zones(values: dict, people: list[dict], time_zone, attendee_time_zones):
+    """Whose time a team meeting was picked in, and the time zone picked for each person
+    ({user: time zone}) where it isn't their profile's."""
+    values["time_zone"] = country_time.checked(time_zone)
+    picked = frappe.parse_json(attendee_time_zones or {})
+    for person, row in zip(people, values["attendees"]):
+        row["time_zone"] = country_time.checked(picked.get(person.user))
 
 
 def _check_meeting_project(project: str | None, own_project: str | None = None):
@@ -758,35 +824,31 @@ def _tell_invited(meeting, people: list[dict], asked: list[str]):
     """Tells each of `people` they were assigned to the meeting, or asked to attend."""
     me = frappe.session.user
     who = frappe.utils.get_fullname(me)
-    when = meeting.when_label()
     for role, users, message, subject_line in (
         (
             ASSIGNED,
             [p.user for p in people if p.user not in asked],
-            _("{0} assigned you to a meeting on {1}: {2}").format(
-                who, when, meeting.subject
+            lambda zone: _("{0} assigned you to a meeting on {1}: {2}").format(
+                who, meeting.when_label(zone), meeting.subject
             ),
-            _("Meeting assigned: {0} on {1}").format(meeting.subject, when),
+            lambda zone: _("Meeting assigned: {0} on {1}").format(
+                meeting.subject, meeting.when_label(zone)
+            ),
         ),
         (
             REQUESTED,
             [p.user for p in people if p.user in asked],
-            _(
+            lambda zone: _(
                 "{0} requested you to attend a meeting on {1}: {2}. Approve or reject it in TBO Support."
-            ).format(who, when, meeting.subject),
-            _("Meeting request: {0} on {1}").format(meeting.subject, when),
+            ).format(who, meeting.when_label(zone), meeting.subject),
+            lambda zone: _("Meeting request: {0} on {1}").format(
+                meeting.subject, meeting.when_label(zone)
+            ),
         ),
     ):
         if not users:
             continue
-        notify_users(
-            [u for u in users if u != me],
-            meeting.doctype,
-            meeting.name,
-            message,
-            chat_or_email=False,
-            once=False,
-        )
+        meeting.notify([u for u in users if u != me], message)
         emails = {(p.email or "").lower() for p in people if p.user in users}
         meeting.email_attendees(
             subject_line,
@@ -795,17 +857,10 @@ def _tell_invited(meeting, people: list[dict], asked: list[str]):
         )
 
 
-def _notify_emails(meeting, emails: list[str], message: str):
+def _notify_emails(meeting, emails: list[str], message):
     """A note in the panel for the staff among `emails`, but me."""
     users = frappe.get_all("User", filters={"email": ("in", emails)}, pluck="name")
-    notify_users(
-        [u for u in users if u != frappe.session.user],
-        meeting.doctype,
-        meeting.name,
-        message,
-        chat_or_email=False,
-        once=False,
-    )
+    meeting.notify([u for u in users if u != frappe.session.user], message)
 
 
 def _user_list(value) -> list[str]:
@@ -855,6 +910,7 @@ def _active_employees(users: list[str] | None = None) -> list[dict]:
             agent.agent_name.as_("full_name"),
             account.email,
             account.user_image.as_("image"),
+            account.time_zone,
         )
         .where((agent.is_active == 1) & (account.enabled == 1))
         .orderby(agent.agent_name)
@@ -1548,7 +1604,7 @@ def _board_rows(rows: list[dict]) -> list[dict]:
 
 def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
     """{meeting: [{email, full_name, role, response, answered_by_admin, image,
-    can_view_minutes}]}, in the order invited."""
+    can_view_minutes, time_zone, country}]}, in the order invited."""
     if not meetings:
         return {}
     rows = frappe.get_all(
@@ -1562,19 +1618,30 @@ def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
             "response",
             "answered_by_admin",
             "can_view_minutes",
+            "time_zone",
         ],
         order_by="idx asc",
     )
-    images = dict(
-        frappe.get_all(
+    accounts = {
+        user.email.lower(): user
+        for user in frappe.get_all(
             "User",
             filters={"email": ("in", list({r.email for r in rows}) or [""])},
-            fields=["email", "user_image"],
-            as_list=True,
+            fields=["email", "user_image", "time_zone"],
         )
-    )
+    }
+    zones = {
+        zone: {
+            "time_zone": country_time.listed(zone),
+            "country": country_time.label(zone),
+        }
+        for zone in {r.time_zone or None for r in rows}
+        | {user.time_zone or None for user in accounts.values()}
+        | {None}
+    }
     people: dict[str, list[dict]] = {}
     for row in rows:
+        account = accounts.get(row.email) or frappe._dict()
         people.setdefault(row.parent, []).append(
             {
                 "email": row.email,
@@ -1582,8 +1649,9 @@ def _people_of(meetings: list[str]) -> dict[str, list[dict]]:
                 "role": row.role or ASSIGNED,
                 "response": row.response or None,
                 "answered_by_admin": bool(row.answered_by_admin),
-                "image": images.get(row.email),
+                "image": account.user_image,
                 "can_view_minutes": bool(row.can_view_minutes),
+                **zones[row.time_zone or account.time_zone or None],
             }
         )
     return people
@@ -1702,6 +1770,9 @@ def _meeting_detail(doc) -> dict:
         "meeting_type": doc.meeting_type,
         "starts_on": str(get_datetime(doc.starts_on)),
         "ends_on": str(get_datetime(doc.ends_on)),
+        # whose time it was picked in
+        "time_zone": country_time.listed(doc.time_zone),
+        "country": country_time.label(doc.time_zone),
         "status": doc.status,
         "client": doc.client,
         "customer": doc.customer,
@@ -1793,13 +1864,9 @@ def respond_to_meeting(meeting: str, response: str) -> dict:
             if response == ACCEPTED
             else _("{0} rejected your meeting on {1}: {2}")
         )
-        notify_users(
+        doc.notify(
             [doc.scheduled_by],
-            doc.doctype,
-            doc.name,
-            text.format(who, doc.when_label(), doc.subject),
-            chat_or_email=False,
-            once=False,
+            lambda zone: text.format(who, doc.when_label(zone), doc.subject),
         )
     return _meeting_detail(doc)
 
@@ -1824,31 +1891,26 @@ def respond_as_admin(meeting: str, email: str, response: str) -> dict:
     doc.save(ignore_permissions=True)
     who = frappe.utils.get_fullname(frappe.session.user)
     name = row.full_name or email
-    when = doc.when_label()
     approved = response == ACCEPTED
     _notify_emails(
         doc,
         [email],
-        (
+        lambda zone: (
             _("{0} approved the meeting on {1} for you as Meetings Admin: {2}")
             if approved
             else _("{0} rejected the meeting on {1} for you as Meetings Admin: {2}")
-        ).format(who, when, doc.subject),
+        ).format(who, doc.when_label(zone), doc.subject),
     )
     if doc.scheduled_by and doc.scheduled_by != frappe.session.user:
-        notify_users(
+        doc.notify(
             [doc.scheduled_by],
-            doc.doctype,
-            doc.name,
-            (
+            lambda zone: (
                 _("{0} approved your meeting on {1} for {2} as Meetings Admin: {3}")
                 if approved
                 else _(
                     "{0} rejected your meeting on {1} for {2} as Meetings Admin: {3}"
                 )
-            ).format(who, when, name, doc.subject),
-            chat_or_email=False,
-            once=False,
+            ).format(who, doc.when_label(zone), name, doc.subject),
         )
     return _meeting_detail(doc)
 
@@ -1880,50 +1942,49 @@ def answer_approval(meeting: str, response: str, reason: str | None = None) -> d
     doc.save(ignore_permissions=True)
 
     who = frappe.utils.get_fullname(me)
-    when = doc.when_label()
-    if approved:
-        text = (
-            _("{0} approved your meeting on {1} as Meetings Admin: {2}")
-            if by_admin
-            else _("{0} approved your meeting on {1}: {2}")
-        ).format(who, when, doc.subject)
-    else:
-        text = (
+
+    def text(zone):
+        when = doc.when_label(zone)
+        if approved:
+            return (
+                _("{0} approved your meeting on {1} as Meetings Admin: {2}")
+                if by_admin
+                else _("{0} approved your meeting on {1}: {2}")
+            ).format(who, when, doc.subject)
+        return (
             _("{0} rejected your meeting on {1} as Meetings Admin: {2}. Reason: {3}")
             if by_admin
             else _("{0} rejected your meeting on {1}: {2}. Reason: {3}")
         ).format(who, when, doc.subject, reason)
+
     if doc.scheduled_by and doc.scheduled_by != me:
         doc.email_organizer(
-            (
+            lambda zone: (
                 _("Meeting approved: {0} on {1}")
                 if approved
                 else _("Meeting rejected: {0} on {1}")
-            ).format(doc.subject, when),
+            ).format(doc.subject, doc.when_label(zone)),
             text,
         )
     if by_admin and doc.approver:
         _notify_emails(
             doc,
             [frappe.db.get_value("User", doc.approver, "email")],
-            (
+            lambda zone: (
                 _("{0} approved the meeting on {1} for you as Meetings Admin: {2}")
                 if approved
                 else _("{0} rejected the meeting on {1} for you as Meetings Admin: {2}")
-            ).format(who, when, doc.subject),
+            ).format(who, doc.when_label(zone), doc.subject),
         )
     if not approved:
         # it is cancelled: everyone invited hears why (the organizer has heard)
-        notify_users(
-            [u for u in doc.staff_users() if u not in (me, doc.scheduled_by)],
-            doc.doctype,
-            doc.name,
-            text,
-            chat_or_email=False,
-            once=False,
+        doc.notify(
+            [u for u in doc.staff_users() if u not in (me, doc.scheduled_by)], text
         )
         doc.email_attendees(
-            _("Meeting rejected: {0} on {1}").format(doc.subject, when),
+            lambda zone: _("Meeting rejected: {0} on {1}").format(
+                doc.subject, doc.when_label(zone)
+            ),
             text,
             skip_user=me,
         )
@@ -2020,9 +2081,11 @@ def set_minutes_access(meeting: str, emails: str | list) -> dict:
         _notify_emails(
             doc,
             added,
-            _("{0} let you view the minutes of the meeting on {1}: {2}").format(
+            lambda zone: _(
+                "{0} let you view the minutes of the meeting on {1}: {2}"
+            ).format(
                 frappe.utils.get_fullname(frappe.session.user),
-                doc.when_label(),
+                doc.when_label(zone),
                 doc.subject,
             ),
         )

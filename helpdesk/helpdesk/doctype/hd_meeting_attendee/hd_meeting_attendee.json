@@ -10,7 +10,8 @@
 		"is_internal",
 		"response",
 		"answered_by_admin",
-		"can_view_minutes"
+		"can_view_minutes",
+		"time_zone"
 	],
 	"fields": [
 		{
@@ -66,11 +67,17 @@
 			"label": "Can View MOM",
 			"default": "0",
 			"description": "The organizer lets this person view the minutes of meeting; the people in the meeting see them anyway (docs/meetings.md)."
+		},
+		{
+			"fieldname": "time_zone",
+			"fieldtype": "Data",
+			"label": "Time Zone",
+			"description": "Whose time this person is told the meeting in; empty: the time zone of their own profile (docs/meetings.md)."
 		}
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-21 12:00:00.000000",
+	"modified": "2026-12-30 10:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

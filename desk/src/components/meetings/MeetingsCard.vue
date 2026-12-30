@@ -107,7 +107,7 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
-import { Button, createResource, dayjs } from "frappe-ui";
+import { Button, createResource, dayjsLocal } from "frappe-ui";
 import { computed, inject, ref, useId, watch } from "vue";
 import LucidePlus from "~icons/lucide/plus";
 import LucideVideo from "~icons/lucide/video";
@@ -178,13 +178,13 @@ const visible = computed(
 );
 
 function when(m: MeetingRow) {
-  const start = dayjs(m.starts_on);
-  const day = start.isSame(dayjs(), "day")
+  const start = dayjsLocal(m.starts_on);
+  const day = start.isSame(dayjsLocal(), "day")
     ? __("Today")
-    : start.isSame(dayjs().add(1, "day"), "day")
+    : start.isSame(dayjsLocal().add(1, "day"), "day")
     ? __("Tomorrow")
     : start.format("ddd D MMM YYYY");
-  return `${day}, ${start.format("h:mm A")} – ${dayjs(m.ends_on).format(
+  return `${day}, ${start.format("h:mm A")} – ${dayjsLocal(m.ends_on).format(
     "h:mm A"
   )}`;
 }
@@ -198,7 +198,7 @@ function replies(m: MeetingRow) {
 }
 
 function startsSoon(m: MeetingRow) {
-  return dayjs(m.starts_on).diff(dayjs(), "minute") <= SOON_MINUTES;
+  return dayjsLocal(m.starts_on).diff(dayjsLocal(), "minute") <= SOON_MINUTES;
 }
 
 function onChanged() {

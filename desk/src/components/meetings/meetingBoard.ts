@@ -1,5 +1,5 @@
 import { __ } from "@/translation";
-import { call, dayjs } from "frappe-ui";
+import { call, dayjsLocal } from "frappe-ui";
 
 // what the Meetings page and its dialogs share (docs/meetings.md)
 
@@ -21,6 +21,9 @@ export interface MeetingPerson {
   image: string | null;
   /** the organizer let them view the minutes (the people in the meeting see them anyway) */
   can_view_minutes: boolean;
+  /** whose time they are told the meeting in */
+  time_zone: string;
+  country: string;
 }
 
 export interface MeetingRow {
@@ -82,6 +85,9 @@ export interface MeetingLink {
 }
 
 export interface MeetingDetail extends MeetingRow {
+  /** whose time it was picked in */
+  time_zone: string;
+  country: string;
   agenda: string | null;
   /** the project its timesheets and the tasks from its minutes go to */
   project: string | null;
@@ -139,15 +145,16 @@ export function personTone(
 /** a time as people read it here: 3:30 PM, not 15:30 */
 export const TIME = "h:mm A";
 
+/** start to end, in the reader's own time zone (their profile's) */
 export function timeRange(m: { starts_on: string; ends_on: string }) {
-  return `${dayjs(m.starts_on).format(TIME)} – ${dayjs(m.ends_on).format(
-    TIME
-  )}`;
+  return `${dayjsLocal(m.starts_on).format(TIME)} – ${dayjsLocal(
+    m.ends_on
+  ).format(TIME)}`;
 }
 
 /** its date and time, start to end: "Wed 23 Dec 2026, 3:00 PM – 3:30 PM" */
 export function whenLabel(m: { starts_on: string; ends_on: string }) {
-  return `${dayjs(m.starts_on).format("ddd D MMM YYYY")}, ${timeRange(m)}`;
+  return `${dayLabel(m.starts_on)}, ${timeRange(m)}`;
 }
 
 /** 45 -> "45 min"; 80 -> "1 h 20 min" */
@@ -163,7 +170,7 @@ export function durationLabel(minutes: number) {
 /** a running meeting's clock since it started: "1:05:09" */
 export function elapsedClock(since: string, now: number) {
   const seconds = Math.max(
-    Math.floor((now - dayjs(since).valueOf()) / 1000),
+    Math.floor((now - dayjsLocal(since).valueOf()) / 1000),
     0
   );
   const h = Math.floor(seconds / 3600);
@@ -187,7 +194,7 @@ export function timeTaken(
   now: number
 ) {
   if (m.status === "In Progress" && m.started_at) {
-    const ran = Math.floor((now - dayjs(m.started_at).valueOf()) / 60000);
+    const ran = Math.floor((now - dayjsLocal(m.started_at).valueOf()) / 60000);
     return {
       running: true,
       ran,
@@ -199,7 +206,7 @@ export function timeTaken(
 }
 
 export function dayLabel(date: string) {
-  return dayjs(date).format("ddd D MMM YYYY");
+  return dayjsLocal(date).format("ddd D MMM YYYY");
 }
 
 /** a requested person's answer, in words; "as admin" when a Meetings Admin gave it */
