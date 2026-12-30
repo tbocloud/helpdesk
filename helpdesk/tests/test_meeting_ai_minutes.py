@@ -1,14 +1,17 @@
-"""A Teams meeting's MOM drafted by AI from its transcript (docs/meeting-ai-minutes.md):
-recording turned on, the transcript read and translated into a draft, the draft in the
-MOM dialog, and only the minutes kept."""
+"""A Teams meeting's MOM drafted by AI from what was said (docs/meeting-ai-minutes.md):
+recording turned on, the recording turned into text by Azure Speech (or Teams' own
+transcript read) and translated into a draft, the draft in the MOM dialog, and only the
+minutes kept."""
 
 import json
-from unittest.mock import patch
+import os
+import subprocess
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.utils import add_days, add_to_date, now_datetime
 
-from helpdesk import meeting_ai_minutes, teams_meetings
+from helpdesk import meeting_ai_minutes, meeting_speech, teams_meetings
 from helpdesk.api import meetings
 from helpdesk.test_utils import (
     enable_teams_meetings,
@@ -73,7 +76,8 @@ class AIMinutesCase(BoardCase):
         self.addCleanup(
             frappe.clear_document_cache, "HD Meeting Settings", "HD Meeting Settings"
         )
-        enable_teams_meetings(ai_minutes=1)
+        # these read Teams' own transcript; TestAzure* turn the recording into text
+        enable_teams_meetings(ai_minutes=1, speech_service="Teams transcript")
         for target, value in (
             ("create_event", {"external_id": "AAMk-1", "join_url": JOIN_URL}),
             ("record_automatically", ONLINE_ID),
@@ -135,19 +139,29 @@ class TestRecording(AIMinutesCase):
         calls = patch(
             "helpdesk.teams_meetings.requests.request",
             side_effect=[
+                # the organizer's Entra object ID, by their email
+                graph_response({"id": "obj-anu"}),
                 graph_response({"value": [{"id": ONLINE_ID}]}),
                 graph_response({}, 204),
             ],
         )
+        cached = teams_meetings.USER_ID_CACHE_KEY.format("anu@tbo.example")
+        frappe.cache.delete_value(cached)
+        self.addCleanup(frappe.cache.delete_value, cached)
         # the real function, not the setUp's stand-in
         with token, calls as request:
             self.assertEqual(RECORD_AUTOMATICALLY(meeting), ONLINE_ID)
-        find, change = request.call_args_list
+        lookup, find, change = request.call_args_list
+        self.assertIn("/users/anu%40tbo.example?$select=id", lookup.args[1])
         self.assertEqual(find.args[0], "GET")
-        self.assertIn("/users/anu%40tbo.example/onlineMeetings?$filter=", find.args[1])
+        self.assertIn("/users/obj-anu/onlineMeetings?$filter=", find.args[1])
         self.assertIn("JoinWebUrl%20eq%20'https%3A%2F%2Fteams", find.args[1])
         self.assertEqual(change.args[0], "PATCH")
-        self.assertTrue(change.args[1].endswith(f"/onlineMeetings/{ONLINE_ID}"))
+        self.assertTrue(
+            change.args[1].endswith(f"/users/obj-anu/onlineMeetings/{ONLINE_ID}")
+        )
+        # looked up once: the next call takes the ID from the cache
+        self.assertEqual(teams_meetings.user_path("anu@tbo.example"), "/users/obj-anu")
         self.assertEqual(
             change.kwargs["json"],
             {"recordAutomatically": True, "allowTranscription": True},
@@ -401,3 +415,402 @@ class TestPermissionsCheck(AIMinutesCase):
             result["missing_ai_permissions"],
             ["OnlineMeetings.ReadWrite.All", "OnlineMeetingTranscript.Read.All"],
         )
+
+
+# --- Azure Speech: the recording turned into text ---
+
+ENDPOINT = "https://centralindia.api.cognitive.microsoft.com"
+RECORDING = {
+    "id": "rec-1",
+    "createdDateTime": "2026-12-22T04:30:05Z",
+    "endDateTime": "2026-12-22T05:01:00Z",
+}
+# what Azure LLM Speech answers: Malayalam and English, voices numbered
+PHRASES = [
+    {
+        "offsetMilliseconds": 1200,
+        "durationMilliseconds": 4000,
+        "text": "ഇന്ന് നമ്മൾ ERP rollout-നെ പറ്റി സംസാരിക്കാം.",
+        "speaker": 1,
+        "locale": "ml-IN",
+    },
+    {
+        "offsetMilliseconds": 5200,
+        "durationMilliseconds": 3000,
+        "text": "Opening balances ready aano?",
+        "speaker": 1,
+        "locale": "ml-IN",
+    },
+    {
+        "offsetMilliseconds": 65000,
+        "durationMilliseconds": 6000,
+        "text": "ഇല്ല, bank statements Friday-ക്കുള്ളിൽ collect ചെയ്യാം.",
+        "speaker": 2,
+        "locale": "ml-IN",
+    },
+]
+
+
+class AzureCase(AIMinutesCase):
+    def setUp(self):
+        super().setUp()
+        enable_teams_meetings(
+            ai_minutes=1,
+            speech_service="Azure Speech",
+            azure_speech_endpoint=ENDPOINT + "/",
+            azure_speech_key="test-speech-key",
+            speech_phrases="Team Back Office\nERPNext",
+        )
+        self.files = []
+        self.addCleanup(self.forget_cached_text)
+
+    def forget_cached_text(self):
+        for name in frappe.get_all("HD Meeting", pluck="name"):
+            frappe.cache.delete_value(
+                meeting_ai_minutes.TRANSCRIPT_CACHE_KEY.format(name)
+            )
+
+    def download(self, meeting, recording_id, path):
+        self.files.append(path)
+        with open(path, "wb") as file:
+            file.write(b"mp4")
+
+    def convert(self, source, target):
+        self.files.append(target)
+        with open(target, "wb") as file:
+            file.write(b"flac")
+
+    def run_azure(
+        self,
+        found=(RECORDING,),
+        phrases=None,
+        speech_error=None,
+        answer=None,
+        ai_error=None,
+    ):
+        """A run of the job (queuing the meeting) and then the long job itself, with the
+        recordings Teams has, Azure's phrases and the AI's answer."""
+        recordings = patch.object(
+            teams_meetings, "recordings", return_value=list(found)
+        )
+        download = patch.object(
+            teams_meetings, "download_recording", side_effect=self.download
+        )
+        convert = patch.object(meeting_speech, "to_flac", side_effect=self.convert)
+        transcribe = patch.object(
+            meeting_speech,
+            "transcribe",
+            return_value=PHRASES if phrases is None else phrases,
+            side_effect=speech_error,
+        )
+        enqueue = patch.object(meeting_ai_minutes, "_enqueue")
+        ai = patch(
+            "helpdesk.ai_engine.call_haiku",
+            return_value={"response": AI_ANSWER if answer is None else answer},
+            side_effect=ai_error,
+        )
+        with recordings, download, convert, transcribe as heard, enqueue as queued, ai as call:
+            meeting_ai_minutes.draft_minutes()
+            for job in queued.call_args_list:
+                meeting_ai_minutes.transcribe_and_draft(meeting=job.args[0])
+        return frappe._dict(queued=queued, heard=heard, call=call)
+
+
+class TestAzureDraft(AzureCase):
+    def test_the_recording_becomes_an_english_draft(self):
+        name = self.held()
+
+        run = self.run_azure()
+
+        run.queued.assert_called_once_with(name)
+        # Azure hears the meeting's people and client besides the settings' words
+        kwargs = run.heard.call_args.kwargs
+        self.assertEqual(kwargs["speakers"], 2)
+        for phrase in ("Team Back Office", "ERPNext", ORGANISER[1], COLLEAGUE[1]):
+            self.assertIn(phrase, kwargs["phrases"])
+        sent = json.loads(run.call.call_args.args[1])
+        self.assertEqual(
+            sent["transcript"],
+            "[00:01] Speaker 1: ഇന്ന് നമ്മൾ ERP rollout-നെ പറ്റി സംസാരിക്കാം. Opening balances ready aano?\n"
+            "[01:05] Speaker 2: ഇല്ല, bank statements Friday-ക്കുള്ളിൽ collect ചെയ്യാം.",
+        )
+        self.assertIn("(to confirm)", run.call.call_args.args[0])
+        meeting = self.meeting(name)
+        self.assertEqual(meeting.ai_minutes_status, "Ready")
+        self.assertIn("recording", meeting.ai_minutes_note)
+        self.assertEqual(
+            meeting_ai_minutes.draft_for(meeting)["agenda"],
+            "Review the readiness of the ERP rollout.",
+        )
+        # held in Teams, never started here: completed with the recording's times
+        self.assertEqual(meeting.status, "Completed")
+        self.assertEqual(
+            meeting.started_at,
+            teams_meetings.system_time({"dateTime": "2026-12-22T04:30:05"}),
+        )
+        # nothing of the recording is left: its files, nor its text
+        self.assertTrue(self.files)
+        self.assertFalse([f for f in self.files if os.path.exists(f)])
+        self.assertIsNone(
+            frappe.cache.get_value(meeting_ai_minutes.TRANSCRIPT_CACHE_KEY.format(name))
+        )
+
+    def test_without_a_recording_yet_it_waits_then_gives_up_after_a_day(self):
+        name = self.held()
+
+        run = self.run_azure(found=())
+
+        run.queued.assert_not_called()
+        meeting = self.meeting(name)
+        self.assertFalse(meeting.ai_minutes_status)
+        self.assertIn("no recording", meeting.ai_minutes_note)
+
+        self.move(name, add_days(now_datetime(), -2), add_days(now_datetime(), -2))
+        self.run_azure(found=())
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Failed")
+
+    def test_a_refused_key_gives_up_and_says_why(self):
+        name = self.held()
+
+        self.run_azure(
+            speech_error=meeting_speech.SpeechError(
+                "Azure Speech refused the key (401).", status=401
+            )
+        )
+
+        meeting = self.meeting(name)
+        self.assertEqual(meeting.ai_minutes_status, "Failed")
+        self.assertIn("refused the key", meeting.ai_minutes_note)
+
+    def test_azure_busy_tries_again_next_run(self):
+        name = self.held()
+
+        self.run_azure(
+            speech_error=meeting_speech.SpeechError(
+                "Azure Speech is busy.", retryable=True, status=429
+            )
+        )
+        meeting = self.meeting(name)
+        self.assertFalse(meeting.ai_minutes_status)
+        self.assertIn("busy", meeting.ai_minutes_note)
+
+        self.run_azure()
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
+
+    def test_the_ai_failing_doesnt_pay_for_the_transcription_twice(self):
+        name = self.held()
+
+        first = self.run_azure(ai_error=RuntimeError("no model"))
+        meeting = self.meeting(name)
+        self.assertFalse(meeting.ai_minutes_status)
+        self.assertIn("try again", meeting.ai_minutes_note)
+        self.assertEqual(first.heard.call_count, 1)
+
+        second = self.run_azure()
+        second.heard.assert_not_called()
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
+
+    def test_a_silent_recording_drafts_nothing(self):
+        name = self.held()
+
+        run = self.run_azure(phrases=[{"text": "Hm.", "offsetMilliseconds": 0}])
+
+        run.call.assert_not_called()
+        meeting = self.meeting(name)
+        self.assertEqual(meeting.ai_minutes_status, "Failed")
+        self.assertIn("almost no speech", meeting.ai_minutes_note)
+
+    def test_a_meeting_held_twice_is_one_text_timed_from_the_first(self):
+        self.held()
+        later = {
+            "id": "rec-2",
+            "createdDateTime": "2026-12-22T04:40:05Z",
+            "endDateTime": "2026-12-22T05:01:00Z",
+        }
+
+        run = self.run_azure(found=(RECORDING, later), phrases=PHRASES[:1])
+
+        transcript = json.loads(run.call.call_args.args[1])["transcript"]
+        self.assertEqual(transcript.count("Speaker 1"), 2)
+        self.assertIn("[10:01] Speaker 1", transcript)
+
+    def test_a_lost_job_is_queued_again(self):
+        name = self.held()
+        frappe.db.set_value("HD Meeting", name, "ai_minutes_status", "Transcribing")
+
+        with patch.object(meeting_ai_minutes, "_enqueue") as queued, patch(
+            "frappe.utils.background_jobs.is_job_enqueued", return_value=False
+        ):
+            meeting_ai_minutes.draft_minutes()
+
+        queued.assert_called_once_with(name)
+
+
+class TestAzureSettings(AzureCase):
+    def test_while_trying_it_only_the_listed_organizers_are_recorded(self):
+        enable_teams_meetings(ai_minutes_only_for=f"someone@else.example, {OTHER[0]}")
+        self.held()
+        self.record_automatically.assert_not_called()
+
+        enable_teams_meetings(
+            ai_minutes_only_for=f"someone@else.example\n{ORGANISER[0].upper()}"
+        )
+        self.held(minutes_ago=90)
+        self.record_automatically.assert_called_once()
+
+    def test_the_endpoint_must_be_a_web_address(self):
+        with self.assertRaisesRegex(frappe.ValidationError, "https://"):
+            enable_teams_meetings(
+                azure_speech_endpoint="centralindia.api.cognitive.microsoft.com"
+            )
+
+    def test_test_connection_asks_for_the_recording_permission(self):
+        with patch.object(
+            teams_meetings, "check_connection", return_value={"mailbox": "a@b.example"}
+        ), patch.object(teams_meetings, "access_token", return_value="x"), patch.object(
+            teams_meetings, "token_roles", return_value=["Calendars.ReadWrite"]
+        ):
+            result = meetings.test_connection()
+
+        self.assertEqual(
+            result["missing_ai_permissions"],
+            ["OnlineMeetings.ReadWrite.All", "OnlineMeetingRecording.Read.All"],
+        )
+
+
+class TestSpeech(AzureCase):
+    def test_azure_is_asked_with_llm_speech_speakers_and_phrases(self):
+        audio = frappe.get_site_path("private", "files", "ai-mom-test.flac")
+        with open(audio, "wb") as file:
+            file.write(b"flac")
+        self.addCleanup(os.remove, audio)
+        settings = teams_meetings.get_settings()
+
+        with patch(
+            "helpdesk.meeting_speech.requests.post",
+            return_value=graph_response({"phrases": PHRASES}),
+        ) as post:
+            heard = meeting_speech.transcribe(
+                audio, settings, speakers=1, phrases=["ERPNext", " ", "ERPNext"]
+            )
+
+        self.assertEqual(heard, PHRASES)
+        self.assertEqual(
+            post.call_args.args[0], ENDPOINT + "/speechtotext/transcriptions:transcribe"
+        )
+        self.assertEqual(post.call_args.kwargs["params"], {"api-version": "2025-10-15"})
+        self.assertEqual(
+            post.call_args.kwargs["headers"],
+            {"Ocp-Apim-Subscription-Key": "test-speech-key"},
+        )
+        definition = json.loads(post.call_args.kwargs["files"]["definition"][1])
+        self.assertEqual(
+            definition["enhancedMode"], {"enabled": True, "task": "transcribe"}
+        )
+        # at least two voices told apart; Malayalam and English both detected
+        self.assertEqual(definition["diarization"], {"enabled": True, "maxSpeakers": 2})
+        self.assertNotIn("locales", definition)
+        self.assertEqual(definition["phraseList"], {"phrases": ["ERPNext"]})
+
+        enable_teams_meetings(speech_language="Malayalam (ml-IN)")
+        with patch(
+            "helpdesk.meeting_speech.requests.post",
+            return_value=graph_response({"phrases": []}),
+        ) as post:
+            meeting_speech.transcribe(audio, teams_meetings.get_settings(), speakers=4)
+        definition = json.loads(post.call_args.kwargs["files"]["definition"][1])
+        self.assertEqual(definition["locales"], ["ml-IN"])
+
+    def test_a_refusal_never_shows_the_key(self):
+        audio = frappe.get_site_path("private", "files", "ai-mom-test.flac")
+        with open(audio, "wb") as file:
+            file.write(b"flac")
+        self.addCleanup(os.remove, audio)
+
+        for status, retryable in ((401, False), (429, True), (500, True), (400, False)):
+            with patch(
+                "helpdesk.meeting_speech.requests.post",
+                return_value=graph_response(
+                    {"error": {"code": "Bad", "message": "nope"}}, status
+                ),
+            ), self.assertRaises(meeting_speech.SpeechError) as raised:
+                meeting_speech.transcribe(
+                    audio, teams_meetings.get_settings(), speakers=2
+                )
+            self.assertEqual(raised.exception.retryable, retryable)
+            self.assertNotIn("test-speech-key", str(raised.exception))
+
+    def test_ffmpeg_takes_out_mono_16khz_flac(self):
+        folder = frappe.get_site_path("private", "files")
+        video = os.path.join(folder, "ai-mom-test.mp4")
+        audio = os.path.join(folder, "ai-mom-test-out.flac")
+        self.addCleanup(
+            lambda: [os.remove(p) for p in (video, audio) if os.path.exists(p)]
+        )
+        # a second of stereo tone, as an MP4
+        subprocess.run(
+            [
+                meeting_speech.ffmpeg(),
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-ac",
+                "2",
+                "-c:a",
+                "aac",
+                video,
+            ],
+            check=True,
+        )
+
+        meeting_speech.to_flac(video, audio)
+
+        with open(audio, "rb") as file:
+            self.assertEqual(file.read(4), b"fLaC")
+        with self.assertRaises(meeting_speech.SpeechError):
+            meeting_speech.to_flac(audio + ".missing", audio)
+
+    def test_the_recording_streams_to_disk(self):
+        meeting = frappe._dict(organizer="anu@tbo.example", online_meeting_id=ONLINE_ID)
+        path = frappe.get_site_path("private", "files", "ai-mom-test.mp4")
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        response = MagicMock(status_code=200)
+        response.iter_content.return_value = [b"ab", b"cd"]
+        response.__enter__.return_value = response
+
+        # the object ID lookup refused: the organizer's email does instead
+        refused = patch(
+            "helpdesk.teams_meetings.requests.request",
+            return_value=graph_response({"error": {"code": "Forbidden"}}, 403),
+        )
+        with patch.object(teams_meetings, "access_token", return_value="t"), patch(
+            "helpdesk.teams_meetings.requests.get", return_value=response
+        ) as get, refused:
+            teams_meetings.download_recording(meeting, "rec-1", path)
+
+        self.assertTrue(
+            get.call_args.args[0].endswith(
+                f"/users/anu%40tbo.example/onlineMeetings/{ONLINE_ID}/recordings/rec-1/content"
+            )
+        )
+        self.assertTrue(get.call_args.kwargs["stream"])
+        with open(path, "rb") as file:
+            self.assertEqual(file.read(), b"abcd")
+
+        response.status_code = 403
+        response.json.return_value = {
+            "error": {"code": "Forbidden", "message": "No policy"}
+        }
+        with patch.object(
+            teams_meetings, "access_token", return_value="t"
+        ), patch.object(
+            teams_meetings, "token_roles", return_value=[teams_meetings.RECORDING_ROLE]
+        ), patch(
+            "helpdesk.teams_meetings.requests.get", return_value=response
+        ), refused:
+            with self.assertRaisesRegex(teams_meetings.GraphError, "access policy"):
+                teams_meetings.download_recording(meeting, "rec-1", path)

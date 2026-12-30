@@ -30,10 +30,20 @@ TIMEOUT = 20
 TOKEN_CACHE_KEY = "helpdesk:graph_token:{0}"
 TOKEN_EARLY_REFRESH_SECONDS = 120
 REQUIRED_ROLE = "Calendars.ReadWrite"
-# recording automatically and reading the transcript, for the AI MOM (docs/meeting-ai-minutes.md)
+# recording automatically, and reading the recording (Azure Speech) or the transcript
+# (Teams transcript), for the AI MOM (docs/meeting-ai-minutes.md)
 ONLINE_MEETINGS_ROLE = "OnlineMeetings.ReadWrite.All"
+RECORDING_ROLE = "OnlineMeetingRecording.Read.All"
 TRANSCRIPT_ROLE = "OnlineMeetingTranscript.Read.All"
-AI_MINUTES_ROLES = (ONLINE_MEETINGS_ROLE, TRANSCRIPT_ROLE)
+AI_MINUTES_ROLES = (ONLINE_MEETINGS_ROLE, RECORDING_ROLE, TRANSCRIPT_ROLE)
+AZURE_SPEECH = "Azure Speech"
+# a person's Entra object ID by their email, for the online meeting calls
+USER_READ_ROLE = "User.Read.All"
+USER_ID_CACHE_KEY = "helpdesk:graph_user_id:{0}"
+USER_ID_CACHE_SECONDS = 24 * 3600
+# a recording streamed to disk: a minute to connect, then up to ten for the file
+DOWNLOAD_TIMEOUT = (60, 600)
+DOWNLOAD_CHUNK = 1024 * 1024
 
 
 class GraphError(Exception):
@@ -298,10 +308,32 @@ def get_event(meeting) -> dict:
     )
 
 
+def user_path(mailbox: str) -> str:
+    """/users/{id} for Teams' online meeting calls, which Microsoft documents by the
+    person's Entra object ID: looked up by their email once a day (User.Read.All, which
+    offboarding already needs); the email itself when the lookup is refused."""
+    key = USER_ID_CACHE_KEY.format(mailbox.casefold())
+    user_id = frappe.cache.get_value(key)
+    if not user_id:
+        try:
+            user_id = graph(
+                "GET",
+                f"/users/{quote(mailbox)}?$select=id",
+                required_role=USER_READ_ROLE,
+            ).get("id")
+        except GraphError as e:
+            if e.is_global:
+                raise
+            user_id = None
+        if user_id:
+            frappe.cache.set_value(key, user_id, expires_in_sec=USER_ID_CACHE_SECONDS)
+    return f"/users/{quote(user_id or mailbox, safe='')}"
+
+
 def record_automatically(meeting) -> str:
     """Finds the Teams meeting behind the event by its join link and sets it to record
     and transcribe on its own, so nobody has to press Record; returns its ID."""
-    path = f"/users/{quote(meeting.organizer)}/onlineMeetings"
+    path = f"{user_path(meeting.organizer)}/onlineMeetings"
     found = graph(
         "GET",
         f"{path}?$filter=JoinWebUrl%20eq%20'{quote(meeting.join_url, safe='')}'",
@@ -319,11 +351,59 @@ def record_automatically(meeting) -> str:
     return online_id
 
 
+def recordings(meeting) -> list[dict]:
+    """The meeting's recordings (one per time it was held), oldest first: [{id,
+    createdDateTime, endDateTime}]."""
+    rows = graph_list(_recordings_path(meeting), RECORDING_ROLE)
+    rows.sort(key=lambda r: r.get("createdDateTime") or "")
+    return [
+        {
+            "id": row["id"],
+            "createdDateTime": row.get("createdDateTime"),
+            "endDateTime": row.get("endDateTime"),
+        }
+        for row in rows
+    ]
+
+
+def download_recording(meeting, recording_id: str, path: str):
+    """Streams the recording (an MP4) to `path`, never holding it in memory."""
+    token = access_token()
+    url = f"{GRAPH}{_recordings_path(meeting)}/{quote(recording_id, safe='')}/content"
+    with requests.get(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        stream=True,
+        timeout=DOWNLOAD_TIMEOUT,
+    ) as response:
+        if response.status_code >= 300:
+            error = _json(response).get("error") or {}
+            message = _("Microsoft Teams refused the recording: {0}").format(
+                error.get("message") or error.get("code") or response.status_code
+            )
+            hint = response.status_code == 403 and access_denied_hint(
+                token, RECORDING_ROLE
+            )
+            if hint:
+                message += " " + hint
+            raise GraphError(message, response.status_code, error.get("code") or "")
+        with open(path, "wb") as file:
+            for chunk in response.iter_content(DOWNLOAD_CHUNK):
+                file.write(chunk)
+
+
+def _recordings_path(meeting) -> str:
+    return (
+        f"{user_path(meeting.organizer)}/onlineMeetings/"
+        f"{quote(meeting.online_meeting_id, safe='')}/recordings"
+    )
+
+
 def transcripts(meeting) -> list[dict]:
     """The meeting's transcripts (one per time it was held), oldest first: [{id,
     createdDateTime, endDateTime, text}], the text as WebVTT."""
     path = (
-        f"/users/{quote(meeting.organizer)}/onlineMeetings/"
+        f"{user_path(meeting.organizer)}/onlineMeetings/"
         f"{quote(meeting.online_meeting_id, safe='')}/transcripts"
     )
     rows = graph_list(path, TRANSCRIPT_ROLE)
@@ -363,10 +443,18 @@ def graph_text(path: str, required_role: str) -> str:
     return response.text
 
 
+def ai_minutes_roles() -> tuple[str, ...]:
+    """The permissions the AI MOM needs: recording automatically, and reading the
+    recording (Azure Speech) or the transcript (Teams transcript)."""
+    if (get_settings().get("speech_service") or AZURE_SPEECH) == AZURE_SPEECH:
+        return (ONLINE_MEETINGS_ROLE, RECORDING_ROLE)
+    return (ONLINE_MEETINGS_ROLE, TRANSCRIPT_ROLE)
+
+
 def missing_ai_minutes_roles() -> list[str]:
     """The AI MOM's permissions the app's sign-in doesn't carry yet."""
     roles = token_roles(access_token())
-    return [role for role in AI_MINUTES_ROLES if role not in roles]
+    return [role for role in ai_minutes_roles() if role not in roles]
 
 
 def check_connection(mailbox: str) -> dict:

@@ -1,28 +1,36 @@
 # Copyright (c) 2026, Quark Cyber Systems FZC and contributors
 # For license information, please see license.txt
 
-"""The MOM of a Teams meeting, drafted by AI from its transcript (docs/meeting-ai-minutes.md).
+"""The MOM of a Teams meeting, drafted by AI from what was said (docs/meeting-ai-minutes.md).
 
-1. A Teams meeting made in TBO Support is set to record and transcribe on its own
-   (`prepare_recording`, from `HD Meeting.schedule_in_teams`).
+1. A Teams meeting made in TBO Support is set to record on its own (`prepare_recording`,
+   from `HD Meeting.schedule_in_teams`); while trying it out, only the listed organizers'.
 2. Every 15 minutes, `draft_minutes` looks at the Teams meetings that have ended, have no
-   minutes and no draft yet: it reads the transcript from Teams, and the AI ("Meeting
-   minutes" in AI models) translates it (mostly Malayalam) and writes the MOM in English.
-3. Only the draft is kept, on the meeting (`ai_minutes_draft`); the transcript is never
-   stored. The organizer is told, opens it in the MOM dialog (`get_minutes` gives the
-   draft), corrects it, picks each action item's project and saves it as the minutes.
+   minutes and no draft yet:
+   - Azure Speech (the default; Teams has no Malayalam): once Teams has the recording, a
+     long job (`transcribe_and_draft`) downloads it, takes out the sound and has Azure LLM
+     Speech turn it into text (`helpdesk.meeting_speech`);
+   - Teams transcript: reads Teams' own transcript.
+   The AI ("Meeting minutes" job) translates the text (mostly Malayalam) and writes the MOM
+   in English.
+3. Only the draft is kept, on the meeting (`ai_minutes_draft`): the recording's files are
+   deleted at once and the text is held in the cache only until the draft is written. The
+   organizer is told, opens it in the MOM dialog (`get_minutes` gives the draft), corrects
+   it, picks each action item's project and saves it as the minutes.
 
 Off until HD Meeting Settings → "Record Teams meetings and draft the MOM with AI" is on.
 """
 
 import json
+import os
 import re
+import tempfile
 
 import frappe
 from frappe import _
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
-from helpdesk import teams_meetings
+from helpdesk import meeting_speech, teams_meetings
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     CANCELLED,
     COMPLETED,
@@ -33,10 +41,17 @@ MINUTES = "HD Meeting Minutes"
 JOB = "minutes"
 READY = "Ready"
 FAILED = "Failed"
-# Teams writes the transcript a few minutes after the meeting; look from then
+TRANSCRIBING = "Transcribing"
+# Teams saves the recording and the transcript a few minutes after the meeting; look from then
 WAIT_AFTER_END_MINUTES = 10
-# and give up a day after it ended (no transcript: not recorded, or nobody spoke)
+# and give up a day after it ended (nothing to read: not recorded, or nobody spoke)
 GIVE_UP_AFTER_HOURS = 24
+# the long job: downloading an hour's recording and transcribing it takes minutes
+JOB_TIMEOUT_SECONDS = 3600
+# Azure's text, held until the draft is written, so a failed AI call doesn't pay for it twice
+TRANSCRIPT_CACHE_KEY = "helpdesk:ai_mom_transcript:{0}"
+# less said than this: nobody really spoke, and there is nothing to draft from
+MIN_TRANSCRIPT_CHARS = 40
 # meetings drafted per run, so one run stays short
 BATCH = 10
 # an hour's talk is about 60,000 characters; a much longer one is cut, its end kept out
@@ -45,7 +60,9 @@ SAVEPOINT = "ai_meeting_minutes"
 
 SYSTEM_PROMPT = """You write the Minutes of Meeting (MOM) of a meeting held on Microsoft Teams by TBO (Team Back Office: ERPNext implementation, mobile apps, websites, digital marketing), from the meeting's transcript.
 
-The transcript was made by Teams' speech-to-text. The people mostly speak Malayalam, written in Malayalam script, in Latin letters (Manglish), or mixed with English, and the speech-to-text makes mistakes. Work out what was said and write everything in clear, plain English. Never copy Malayalam into the MOM.
+The transcript was made by speech-to-text. The people mostly speak Malayalam, written in Malayalam script, in Latin letters (Manglish), or mixed with English, and the speech-to-text makes mistakes. Work out what was said and write everything in clear, plain English. Never copy Malayalam into the MOM.
+
+A line may start with the time it was said, as [mm:ss], and then who said it: a name, or a number (Speaker 1) when the voices were only told apart. Work out who a numbered speaker is from what they say and the people given; use a name only when it is clear.
 
 Answer with JSON only, in this shape:
 {"agenda": "...", "discussion_points": [{"discussion": "...", "outcome": "..."}], "action_items": [{"action": "...", "responsible": "...", "deadline": "YYYY-MM-DD or empty"}], "next_meeting": "..."}
@@ -55,7 +72,9 @@ Rules:
 - discussion_points: each topic discussed, in order, as a short sentence; outcome: what was decided or agreed, or empty when nothing was.
 - action_items: each thing someone agreed to do, starting with a verb. responsible: exactly one of the people's names given, or the client's name, or "Client" for someone on the client's side; empty when it isn't clear who. deadline: the date it is due as YYYY-MM-DD, worked out from the meeting date (for example "by Friday"); empty when none was said.
 - next_meeting: when the next meeting was agreed, in words (for example "Monday 4 January 2027, 11:00"); empty when none was.
-- Use only what was said in the meeting. Never invent names, dates, amounts or decisions. Leave out small talk and greetings.
+- discussion: when the transcript has times, end it with the time the topic came up, as (at mm:ss), so the organizer can check it against the recording. Never put times in action items.
+- Use only what was said in the meeting. Never invent names, dates, amounts or decisions; leave a field empty when it wasn't discussed. Leave out small talk and greetings.
+- A name, number, amount or date that isn't clear in the transcript: write it as best you can, followed by "(to confirm)".
 - Keep each sentence short. No Markdown."""
 
 
@@ -68,11 +87,33 @@ def is_enabled() -> bool:
     )
 
 
+def uses_azure() -> bool:
+    """Azure Speech turns the recording into text (the default), not Teams' transcript."""
+    service = teams_meetings.get_settings().get("speech_service")
+    return (service or teams_meetings.AZURE_SPEECH) == teams_meetings.AZURE_SPEECH
+
+
+def records(meeting) -> bool:
+    """Whether the meeting is recorded for the AI MOM: every Teams meeting, or while it is
+    tried out, only those organized or scheduled by the people listed in the settings."""
+    listed = {
+        email.casefold()
+        for email in re.split(
+            r"[\s,;]+", teams_meetings.get_settings().get("ai_minutes_only_for") or ""
+        )
+        if email
+    }
+    if not listed:
+        return True
+    people = {(meeting.get(f) or "").casefold() for f in ("organizer", "scheduled_by")}
+    return bool(listed & people)
+
+
 def prepare_recording(meeting):
     """Sets a new Teams meeting to record and transcribe on its own; the caller saves. A
     failure (a missing permission, say) never stops the meeting being made: it is noted
     on the meeting and logged, and that meeting gets no AI draft."""
-    if not is_enabled():
+    if not is_enabled() or not records(meeting):
         return
     try:
         meeting.online_meeting_id = teams_meetings.record_automatically(meeting)
@@ -91,9 +132,13 @@ def prepare_recording(meeting):
 
 
 def draft_minutes():
-    """Every 15 minutes: drafts the MOM of the Teams meetings that have ended."""
+    """Every 15 minutes: drafts the MOM of the Teams meetings that have ended (with Azure
+    Speech, hands each one with a recording to the long job)."""
     if not is_enabled():
         return
+    azure = uses_azure()
+    if azure:
+        _requeue_lost_jobs()
     now = now_datetime()
     Meeting = frappe.qb.DocType("HD Meeting")
     Minutes = frappe.qb.DocType(MINUTES)
@@ -113,14 +158,18 @@ def draft_minutes():
     for name in names:
         frappe.db.savepoint(SAVEPOINT)
         try:
-            draft_one(name)
+            if azure:
+                queue_transcription(name)
+            else:
+                draft_one(name)
         except teams_meetings.GraphError as e:
             frappe.db.rollback(save_point=SAVEPOINT)
             if e.is_global:
                 # sign-in, throttling or an outage: every other meeting would fail too
                 frappe.log_error(title=_("AI MOM: Teams unavailable"), message=str(e))
                 return
-            _give_up(name, _("Teams refused the transcript: {0}").format(e))
+            what = _("the recording") if azure else _("the transcript")
+            _give_up(name, _("Teams refused {0}: {1}").format(what, e))
         except Exception:
             # the AI failed (a key, a limit, an outage): try again next run, until the day is out
             frappe.db.rollback(save_point=SAVEPOINT)
@@ -144,42 +193,219 @@ def draft_one(name: str):
         )
         return
     draft = write_minutes(meeting, text)
+    _keep_draft(meeting, draft, _("the Teams transcript"), found)
+
+
+def _keep_draft(meeting, draft: dict, source: str, held: list[dict]):
+    """Stores the AI's draft on the meeting and tells the organizer. A meeting held in
+    Teams but never started here is marked Completed, with the times Teams gives for
+    `held` (its transcripts or recordings), and its people's time is logged."""
     values = {
         "ai_minutes_status": READY,
-        "ai_minutes_note": _("Drafted by AI from the Teams transcript on {0}.").format(
-            frappe.utils.format_datetime(now_datetime(), "d MMM yyyy, HH:mm")
+        "ai_minutes_note": _("Drafted by AI from {0} on {1}.").format(
+            source, frappe.utils.format_datetime(now_datetime(), "d MMM yyyy, HH:mm")
         ),
         "ai_minutes_draft": json.dumps(draft),
     }
-    # held in Teams but never started here: the transcript says it took place
     if meeting.status == SCHEDULED:
         values.update(
             status=COMPLETED,
-            started_at=_teams_time(found[0].get("createdDateTime"))
-            or meeting.starts_on,
-            completed_at=_teams_time(found[-1].get("endDateTime")) or meeting.ends_on,
+            started_at=_teams_time(held[0].get("createdDateTime")) or meeting.starts_on,
+            completed_at=_teams_time(held[-1].get("endDateTime")) or meeting.ends_on,
         )
-    frappe.db.set_value("HD Meeting", name, values, update_modified=False)
+    frappe.db.set_value("HD Meeting", meeting.name, values, update_modified=False)
     if values.get("status") == COMPLETED:
-        # completed from its transcript: its people's time is logged as if stopped here
-        frappe.get_doc("HD Meeting", name).log_timesheets()
+        # completed from Teams: its people's time is logged as if stopped here
+        frappe.get_doc("HD Meeting", meeting.name).log_timesheets()
     _tell_organizer(meeting)
+
+
+# --- 2b. Azure Speech: the recording, turned into text in a long job ---
+
+
+def queue_transcription(name: str):
+    """Once Teams has the meeting's recording, the long job takes it from here; until
+    then the meeting waits (and gives up a day after it ended)."""
+    meeting = frappe.get_doc("HD Meeting", name)
+    if not teams_meetings.recordings(meeting):
+        _maybe_give_up(
+            name,
+            _(
+                "Teams has no recording of this meeting: it wasn't recorded, or Teams is still saving it."
+            ),
+        )
+        return
+    frappe.db.set_value(
+        "HD Meeting",
+        name,
+        {
+            "ai_minutes_status": TRANSCRIBING,
+            "ai_minutes_note": _("Turning the recording into text."),
+        },
+        update_modified=False,
+    )
+    _enqueue(name)
+
+
+def _job_id(name: str) -> str:
+    return f"ai-mom-{name}"
+
+
+def _enqueue(name: str):
+    frappe.enqueue(
+        "helpdesk.meeting_ai_minutes.transcribe_and_draft",
+        queue="long",
+        timeout=JOB_TIMEOUT_SECONDS,
+        job_id=_job_id(name),
+        deduplicate=True,
+        enqueue_after_commit=True,
+        meeting=name,
+    )
+
+
+def _requeue_lost_jobs():
+    """A meeting left Transcribing with no job behind it (a worker restarted, the job
+    timed out): queued again, or given up a day after the meeting."""
+    from frappe.utils.background_jobs import is_job_enqueued
+
+    for name in frappe.get_all(
+        "HD Meeting",
+        filters={"ai_minutes_status": TRANSCRIBING},
+        pluck="name",
+        limit=BATCH,
+    ):
+        if is_job_enqueued(_job_id(name)):
+            continue
+        if _past_give_up(name):
+            _give_up(name, _("Turning the recording into text didn't finish."))
+        else:
+            _enqueue(name)
+
+
+def transcribe_and_draft(meeting: str):
+    """The long job: the meeting's recordings turned into text by Azure Speech, and the
+    MOM drafted from it. What may pass (Azure busy, Teams down, the AI failing) waits for
+    the next run, until the day is out; anything else gives up with the reason."""
+    name = meeting
+    if frappe.db.get_value("HD Meeting", name, "ai_minutes_status") != TRANSCRIBING:
+        return
+    frappe.db.savepoint(SAVEPOINT)
+    try:
+        draft_from_recording(name)
+    except teams_meetings.GraphError as e:
+        frappe.db.rollback(save_point=SAVEPOINT)
+        frappe.log_error(
+            title=_("AI MOM: Teams refused {0}").format(name), message=str(e)
+        )
+        if e.is_global:
+            _try_later(name, _("Teams couldn't be reached. It will try again."))
+        else:
+            _give_up(name, _("Teams refused the recording: {0}").format(e))
+    except meeting_speech.SpeechError as e:
+        frappe.db.rollback(save_point=SAVEPOINT)
+        frappe.log_error(
+            title=_("AI MOM: Azure Speech failed for {0}").format(name), message=str(e)
+        )
+        if e.retryable:
+            _try_later(name, str(e))
+        else:
+            _give_up(name, str(e))
+    except Exception:
+        frappe.db.rollback(save_point=SAVEPOINT)
+        frappe.log_error(title=_("AI MOM failed for {0}").format(name))
+        _try_later(name, _("The AI couldn't write the MOM. It will try again."))
+
+
+def draft_from_recording(name: str):
+    """Azure's text of the meeting's recordings (from the cache when a try before got that
+    far), then the AI's draft from it."""
+    meeting = frappe.get_doc("HD Meeting", name)
+    found = teams_meetings.recordings(meeting)
+    if not found:
+        _try_later(name, _("Teams has no recording of this meeting any more."))
+        return
+    key = TRANSCRIPT_CACHE_KEY.format(name)
+    text = frappe.cache.get_value(key)
+    if text is None:
+        text = transcribe_recordings(meeting, found)
+        frappe.cache.set_value(key, text, expires_in_sec=GIVE_UP_AFTER_HOURS * 3600)
+    if len(text.strip()) < MIN_TRANSCRIPT_CHARS:
+        frappe.cache.delete_value(key)
+        _give_up(
+            name,
+            _(
+                "The recording has almost no speech in it (silent, or the sound was poor), so no MOM was drafted."
+            ),
+        )
+        return
+    draft = write_minutes(meeting, text)
+    _keep_draft(meeting, draft, _("the meeting's recording"), found)
+    # only the MOM is kept
+    frappe.cache.delete_value(key)
+
+
+def transcribe_recordings(meeting, found: list[dict]) -> str:
+    """Each recording downloaded, its sound taken out and sent to Azure Speech, one at a
+    time; the files are deleted as soon as they are used. A meeting held more than once is
+    one text, its times counted from the first recording's start."""
+    settings = teams_meetings.get_settings()
+    people = meeting_people(meeting)
+    phrases = (settings.get("speech_phrases") or "").splitlines() + people
+    if meeting.client:
+        phrases.append(meeting.client)
+    first = _teams_time(found[0].get("createdDateTime"))
+    parts = []
+    with tempfile.TemporaryDirectory(prefix="ai-mom-") as folder:
+        for i, recording in enumerate(found):
+            video = os.path.join(folder, f"{i}.mp4")
+            audio = os.path.join(folder, f"{i}.flac")
+            teams_meetings.download_recording(meeting, recording["id"], video)
+            meeting_speech.to_flac(video, audio)
+            os.remove(video)
+            phrases_said = meeting_speech.transcribe(
+                audio, settings, speakers=len(people), phrases=phrases
+            )
+            os.remove(audio)
+            start = _teams_time(recording.get("createdDateTime"))
+            offset = (
+                int((start - first).total_seconds() * 1000) if start and first else 0
+            )
+            parts.append(meeting_speech.as_text(phrases_said, max(offset, 0)))
+    return "\n\n".join(p for p in parts if p)
+
+
+def _try_later(name: str, note: str):
+    """Back to waiting, for the next run to try again; given up a day after the meeting."""
+    if _past_give_up(name):
+        _give_up(name, note)
+        return
+    frappe.db.set_value(
+        "HD Meeting",
+        name,
+        {"ai_minutes_status": "", "ai_minutes_note": note},
+        update_modified=False,
+    )
+
+
+def meeting_people(meeting) -> list[str]:
+    """The names of whoever scheduled the meeting and the people in it."""
+    people = [
+        frappe.utils.get_fullname(meeting.scheduled_by) if meeting.scheduled_by else ""
+    ] + [a.full_name or a.email for a in meeting.attending()]
+    return [p for p in dict.fromkeys(people) if p]
 
 
 def write_minutes(meeting, transcript: str) -> dict:
     """The AI's MOM for the meeting, from its transcript, checked into the minutes' shape."""
     from helpdesk.ai_engine import call_haiku
 
-    people = [
-        frappe.utils.get_fullname(meeting.scheduled_by) if meeting.scheduled_by else ""
-    ] + [a.full_name or a.email for a in meeting.attending()]
     message = {
         "meeting": meeting.subject,
         "date": str(getdate(meeting.starts_on)),
         "weekday": getdate(meeting.starts_on).strftime("%A"),
         "client": meeting.client or "",
         "planned_agenda": meeting.agenda or "",
-        "people": [p for p in dict.fromkeys(people) if p],
+        "people": meeting_people(meeting),
         "transcript": transcript[:MAX_TRANSCRIPT_CHARS],
     }
     answer = call_haiku(SYSTEM_PROMPT, json.dumps(message, ensure_ascii=False), job=JOB)
@@ -263,10 +489,16 @@ def _teams_time(value: str | None):
     return teams_meetings.system_time({"dateTime": value.rstrip("Z")})
 
 
+def _past_give_up(name: str) -> bool:
+    ends_on = frappe.db.get_value("HD Meeting", name, "ends_on")
+    return now_datetime() >= add_to_date(
+        get_datetime(ends_on), hours=GIVE_UP_AFTER_HOURS
+    )
+
+
 def _maybe_give_up(name: str, note: str):
     """Waits for the next run, or gives up a day after the meeting ended."""
-    ends_on = frappe.db.get_value("HD Meeting", name, "ends_on")
-    if now_datetime() >= add_to_date(get_datetime(ends_on), hours=GIVE_UP_AFTER_HOURS):
+    if _past_give_up(name):
         _give_up(name, note)
     else:
         frappe.db.set_value(
