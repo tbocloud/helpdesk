@@ -22,7 +22,18 @@ permissions.
 ## What it shows
 
 Every figure is read for the picked month when the page opens; nothing is stored or made up. A
-figure a source can't give shows its reason, never 0.
+figure a source can't give is never 0: a card or chart with nothing to show is left out, on the
+page and the slides, and its tab names it with the reason (`missing`, "Nothing to show this
+month"; the owner, 2026-12-30).
+
+**Every number card opens what it counts** (`CARD_LINKS` in `ceoReport.ts`; the owner,
+2026-12-30): the Leads or Tickets list with the month's own filter where a list can show just
+those records, else the section of the department's report the figure is read from.
+
+**Someone who left is never named** (the owner, 2026-12-30): a disabled account or a deactivated
+agent (`only_active` in `helpdesk/utils.py`) is dropped from the top performers, champions, top
+sellers and people who need support, and the next person takes the place. Their work still
+counts in the totals, and the Scoreboard page itself still lists them.
 
 **Overview** tab:
 
@@ -83,7 +94,7 @@ month, as in the other reports.
   about them.
 - Each answer says its `month`, and the page shows only the picked month's: changing it drops
   the requests still on their way, so a slow old month can't land on the new one.
-- `charts` are worded by the server too; a slide draws its part's first one.
+- `charts` are worded by the server too; a slide draws the first one its part has figures for.
 - Not built, with no data to go by: goals for the year (only monthly sales targets are kept) and
   projects' past months (only today's status is kept).
 - Months only: the Sales Head report has no custom dates.

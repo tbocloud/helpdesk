@@ -27,7 +27,7 @@
     </div>
 
     <CeoPartState v-slot="{ data }" :request="request">
-      <CeoCards :cards="data.cards" />
+      <CeoCards :cards="data.cards" :month="data.month" />
       <PersonPodium
         v-if="data.top?.people.length"
         :people="places(data.top.people)"
@@ -42,6 +42,10 @@
           :color="color"
         />
       </div>
+      <p v-if="data.missing.length" class="text-xs text-ink-gray-6">
+        {{ __("Nothing to show this month:") }}
+        {{ data.missing.map(missingText).join(" · ") }}
+      </p>
       <SalesObservations
         v-if="data.notes.length"
         :title="__('What stands out')"
@@ -73,6 +77,9 @@ defineProps<{
   request: PartRequest;
 }>();
 const headingId = useId();
+
+const missingText = ({ label, reason }: CeoPart["missing"][number]) =>
+  reason ? `${label} (${reason.replace(/\.$/, "")})` : label;
 
 const places = (people: NonNullable<CeoPart["top"]>["people"]) =>
   people.map((p, i) => ({

@@ -39,6 +39,7 @@ from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.project_report_rules import OPEN_STATES
 from helpdesk.tasky.permissions import is_tasky_admin
+from helpdesk.utils import only_active
 
 # cash that covers fewer months of costs than this is a warning, then a danger
 COVER_WATCH, COVER_LOW = 3, 1
@@ -50,6 +51,8 @@ SLA_WATCH_PCT = 80
 POSTS_WATCH_PCT = 80
 # names listed in a sentence, projects listed one by one, and places on a podium
 NAMES = 3
+# what a card says when there is no figure to give; such a card is not shown
+NO_FIGURE = "—"
 # bars in a chart of clients, costs or departments; the rest of a longer list is left out
 BARS = 8
 GOOD, WATCH, BAD = "success", "warning", "danger"
@@ -78,7 +81,7 @@ def require_access():
 @frappe.whitelist()
 def get_part(part: str, month: str | None = None) -> dict:
     """One department's month (`month` "2026-12", this month when not given): {key, title,
-    available, reason, status, ring, cards, notes, charts, top, month, months}."""
+    available, reason, status, ring, cards, notes, charts, missing, top, month, months}."""
     require_access()
     if part not in PARTS:
         frappe.throw(_("Unknown part of the report."), frappe.ValidationError)
@@ -95,13 +98,14 @@ def get_scoreboard(month: str | None = None) -> dict:
     """The month's top performers, as the Scoreboard ranks them: `top` (the first three who
     did enough work to count), `departments` (the best of each one, from the same ranking,
     so the two never disagree) and `champions` (this year's, month by month, as kept when
-    each month closed). Only the best are named: nobody's low place is sent."""
+    each month closed). Only the best who still work here are named: nobody's low place is
+    sent, and someone who left gives their place to the next."""
     require_access()
     first = month_start(month)
     board = get_team_dashboard(period="month", day=str(first))
     ranked = [
         {k: person[k] for k in ("user", "name", "score", "department")}
-        for person in board["people"]
+        for person in only_active(board["people"])
         if person["eligible"]
     ]
     best = {}
@@ -115,7 +119,7 @@ def get_scoreboard(month: str | None = None) -> dict:
         "departments": list(best.values()),
         "champions": [
             {"month": h["start"][:7], **{k: h[k] for k in ("user", "name", "score")}}
-            for h in reversed(board["history"])
+            for h in only_active(board["history"][::-1])
             if h["period_type"] == "Month"
         ],
     }
@@ -150,6 +154,7 @@ def read_part(key: str, first) -> dict:
         "cards": [],
         "notes": [],
         "charts": [],
+        "missing": [],
         "top": None,
     }
     try:
@@ -161,7 +166,24 @@ def read_part(key: str, first) -> dict:
     except PartUnavailable as e:
         return unavailable(part, str(e))
     part["status"] = status_of(part["notes"])
-    return part
+    return only_figures(part)
+
+
+def only_figures(part: dict) -> dict:
+    """`part` without the cards and charts that have nothing to show this month, each named
+    in `missing` with its reason."""
+    cards = [c for c in part["cards"] if c["value"] != NO_FIGURE]
+    charts = [c for c in part["charts"] if c["rows"]]
+    missing = [
+        {"label": c["label"], "reason": c["sub"]}
+        for c in part["cards"]
+        if c["value"] == NO_FIGURE
+    ] + [
+        {"label": c["title"], "reason": c["empty"]}
+        for c in part["charts"]
+        if not c["rows"]
+    ]
+    return {**part, "cards": cards, "charts": charts, "missing": missing}
 
 
 class PartUnavailable(Exception):
@@ -197,7 +219,7 @@ def card(
     return {
         "key": key,
         "label": label,
-        "value": "—" if value is None else str(value),
+        "value": NO_FIGURE if value is None else str(value),
         "sub": sub,
         "hint": hint,
         "tone": tone,
@@ -246,7 +268,7 @@ def note(text: str, tone: str) -> dict:
 
 
 def percent(value) -> str:
-    return "—" if value is None else f"{value}%"
+    return NO_FIGURE if value is None else f"{value}%"
 
 
 def some(names: list[str]) -> str:
@@ -569,7 +591,7 @@ def sales(first) -> dict:
     if not s["won"]:
         notes.append(note(_("No deal was won this month."), WATCH))
     sellers = sorted(
-        (r for r in report["team"] if r["won"]),
+        (r for r in only_active(report["team"]) if r["won"]),
         key=lambda r: (-r["won"], r["full_name"]),
     )
     if sellers:
@@ -653,7 +675,7 @@ def lead_overview(first) -> dict:
 def people(first) -> dict:
     report = hr_report.get_report(month=str(first)[:7])
     s, before = report["summary"], report["previous"]
-    support, top = report["highlights"]["support"], report["highlights"]["top"]
+    support, top = (only_active(report["highlights"][k]) for k in ("support", "top"))
     level = slides.RATING_TONES.get(s["level"])
 
     def change(key, text=str):
@@ -1069,7 +1091,7 @@ def marketing(first) -> dict:
     sources = sorted(
         (
             (
-                _(r["value"]) if r.get("value") else _("No source"),
+                r.get("value") or _("No source"),
                 cint(r["new"]),
                 cint(r["won"]),
             )
@@ -1335,7 +1357,8 @@ def ceo_deck(parts: list[dict], month: str) -> "slides.Deck":
                 }
                 for c in p["cards"]
             ],
-            chart={
+            chart=p["charts"]
+            and {
                 "title": p["charts"][0]["title"],
                 "kind": "bars",
                 "data": slides.bar_chart(
