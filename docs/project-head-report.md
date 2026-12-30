@@ -130,7 +130,7 @@ still running, so a slow answer for the filters before never replaces the newer 
 
 ## Downloads
 
-Both buttons open **Choose sections** (`ChooseSectionsDialog.vue`), with the sections on the page
+Both buttons open **Choose sections** (`ChooseSectionsDialog.vue`, shared by the reports: `docs/sales-reports.md`), with the sections on the page
 ticked. It downloads the ticked ones of the report as filtered (`sections=summary,hours`,
 `rules.SECTIONS`; none is all, an unknown one is refused), or shows just those on the page: a
 **Picked** tab, kept in the address. A PDF without the Summary starts with a title slide. One

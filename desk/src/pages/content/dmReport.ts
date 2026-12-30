@@ -4,10 +4,31 @@
  */
 import type { DrillRow, Metric } from "@/components/drill";
 import type { Tone } from "@/components/tone";
+import type { ReportSection } from "@/pages/reports/reportSections";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import { ref } from "vue";
 import { formatCount, formatMoney } from "./boost";
+
+export type SectionKey = "department" | "clients" | "team";
+/** The report's sections, as helpdesk.api.dm_report.SECTIONS. */
+export const SECTIONS: ReportSection<SectionKey>[] = [
+  {
+    key: "department",
+    label: __("Department"),
+    about: __("Work, content, ads and leads"),
+  },
+  {
+    key: "clients",
+    label: __("Clients"),
+    about: __("Each client's posts, leads and ad spend"),
+  },
+  {
+    key: "team",
+    label: __("Team"),
+    about: __("Each person's tasks and performance"),
+  },
+];
 
 export type Kind = "poster" | "reel" | "video";
 export const KINDS: Kind[] = ["poster", "reel", "video"];

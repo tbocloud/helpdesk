@@ -1,7 +1,7 @@
 <template>
   <!-- an HR record laid out as the ERP desk's form: its tabs, sections and columns, with every
        field the person may read, shown, required or locked by the desk's own conditions -->
-  <div class="flex flex-col gap-4">
+  <div ref="form" class="flex flex-col gap-4">
     <FormControl
       v-if="answer.named_by_hand"
       v-model="doc.__newname"
@@ -39,7 +39,11 @@
       v-else-if="tabs.length > 1"
       v-model="tabIndex"
       :tabs="tabs.map((t) => ({ label: t.label }))"
-      class="rounded-xl border border-outline-gray-2 bg-surface-base"
+      :class="
+        ownCards
+          ? OWN_CARDS
+          : 'rounded-xl border border-outline-gray-2 bg-surface-base'
+      "
     >
       <!-- only the open tab's panel is drawn -->
       <template #tab-panel>
@@ -49,8 +53,12 @@
             :key="sectionKey(section)"
             :section="section"
             v-bind="sectionProps"
-            :start-open="!!$slots.section && extended(section)"
+            :start-open="
+              (!!$slots.section && extended(section)) ||
+              hasField(section, wanted)
+            "
             @set="set"
+            @show="show"
             @create="(field, into) => (setup = { field, into })"
           >
             <slot v-if="extended(section)" name="section" :section="section" />
@@ -88,9 +96,10 @@
 <script setup lang="ts">
 import { __ } from "@/translation";
 import { call, FormControl, Tabs } from "frappe-ui";
-import { computed, defineAsyncComponent, ref, useId } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, useId } from "vue";
 import HrRecordSection from "./HrRecordSection.vue";
 import {
+  drawsOwnCards,
   holds,
   isEmpty,
   isShown,
@@ -117,6 +126,12 @@ const props = defineProps<{
   extendedBy?: string;
 }>();
 
+// a tab whose content is cards of its own: the tabs sit in a strip above them, its top edge
+// the same as the other tabs' card so nothing moves between them
+const OWN_CARDS =
+  "gap-4 !overflow-visible [&>[role=tabpanel]]:overflow-visible [&>[role=tablist]]:rounded-xl [&>[role=tablist]]:border [&>[role=tablist]]:border-outline-gray-2 [&>[role=tablist]]:border-t-[3px] [&>[role=tablist]]:[border-top-color:var(--cc-blue)] [&>[role=tablist]]:bg-surface-base";
+
+const form = ref<HTMLElement | null>(null);
 const cardId = `hr-card-${useId()}`;
 
 const tabIndex = ref(0);
@@ -139,6 +154,36 @@ const activeTab = computed(
   () => tabs.value[Math.min(tabIndex.value, tabs.value.length - 1)]
 );
 
+const ownCards = computed(() =>
+  activeTab.value.sections.every((s) => drawsOwnCards(s, props.doc))
+);
+
+/** the field the profile asked for: its section opens even where the desk folds it */
+const wanted = ref("");
+/** Open the tab a field is on and put the cursor in it. */
+async function show(fieldname: string) {
+  const index = tabs.value.findIndex((t) =>
+    t.sections.some((s) => hasField(s, fieldname))
+  );
+  if (index < 0) return;
+  wanted.value = fieldname;
+  tabIndex.value = index;
+  await nextTick();
+  // the tabs draw the panel a few ticks later, before the next frame
+  requestAnimationFrame(() => {
+    const field = form.value?.querySelector<HTMLElement>(
+      `[data-field="${fieldname}"]`
+    );
+    field?.scrollIntoView({ block: "center" });
+    // a plain input carries data-field itself; other fields hold their control inside
+    const controls = "input, button, select, textarea";
+    const control = field?.matches(controls)
+      ? field
+      : field?.querySelector<HTMLElement>(controls);
+    control?.focus({ preventScroll: true });
+  });
+}
+
 const sectionProps = computed(() => ({
   answer: props.answer,
   doc: props.doc,
@@ -147,10 +192,11 @@ const sectionProps = computed(() => ({
 }));
 
 function extended(section: RecordSection) {
-  return (
-    !!props.extendedBy &&
-    section.columns.flat().some((f) => f.fieldname === props.extendedBy)
-  );
+  return !!props.extendedBy && hasField(section, props.extendedBy);
+}
+
+function hasField(section: RecordSection, fieldname: string) {
+  return section.columns.flat().some((f) => f.fieldname === fieldname);
 }
 
 function sectionKey(section: RecordSection) {

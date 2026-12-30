@@ -13,9 +13,12 @@
           size="md"
           variant="solid"
           :label="__('Download slides')"
-          :tooltip="__('Download this report as a slide deck (PDF)')"
+          :tooltip="
+            __('Choose the sections and download them as a slide deck (PDF)')
+          "
           :disabled="!data"
-          @click="download"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucidePresentation class="size-[18px]" aria-hidden="true"
@@ -43,6 +46,13 @@
               size="md"
               :aria-label="__('Salesperson')"
               :options="peopleOptions"
+            />
+          </div>
+          <div class="max-w-full overflow-x-auto">
+            <ViewTabs
+              v-model="section"
+              :aria-label="__('Sections')"
+              :options="sectionOptions"
             />
           </div>
           <p v-if="data" class="text-sm text-ink-gray-6">
@@ -78,7 +88,11 @@
           :class="report.loading.value ? 'opacity-60' : ''"
           :aria-busy="report.loading.value || report.pending.value"
         >
-          <SalesTiles :report="data" :owner="data.employee ?? undefined" />
+          <SalesTiles
+            v-if="shows('summary')"
+            :report="data"
+            :owner="data.employee ?? undefined"
+          />
           <div
             v-if="report.pending.value"
             class="flex flex-col gap-3"
@@ -92,46 +106,64 @@
             />
           </div>
           <SalesTargetsSection
-            v-if="!data.brief"
+            v-if="!data.brief && shows('targets')"
             :people="data.targets"
             :currency="data.currency"
             :error="data.errors.targets"
             :person-name="data.employee ? data.employee_name : undefined"
           />
           <SalesStagesSection
+            v-if="shows('pipeline')"
             :report="data"
             :owner="data.employee ?? undefined"
           />
           <SalesTrackerSection
-            v-if="!data.brief"
+            v-if="!data.brief && shows('pipeline')"
             :tracker="data.tracker"
             :error="data.errors.tracker"
             :show-owner="!data.employee"
           />
           <SalesObservations
-            v-if="!data.brief"
+            v-if="!data.brief && shows('summary')"
             :observations="data.observations"
           />
         </div>
       </div>
     </div>
+
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="EMPLOYEE_SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="download"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
+import ViewTabs from "@/components/ViewTabs.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
+import { sectionParams, useReportSections } from "./reportSections";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
 import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
 import SalesTiles from "./sales/SalesTiles.vue";
 import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
-import { monthLabel, type EmployeeReport } from "./sales/salesReport";
+import {
+  EMPLOYEE_SECTIONS,
+  monthLabel,
+  type EmployeeReport,
+  type SectionKey,
+} from "./sales/salesReport";
 import { useSalesReport } from "./sales/useSalesReport";
 
 const route = useRoute();
@@ -151,13 +183,26 @@ const report = useSalesReport<EmployeeReport>(
   () => ({ month: month.value, employee: employee.value || undefined })
 );
 const data = report.data;
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(EMPLOYEE_SECTIONS);
+const choosing = ref(false);
 
-watch([month, employee], () => {
+watch([month, employee, sectionQuery], () => {
   router.replace({
-    query: { month: month.value, employee: employee.value || undefined },
+    query: {
+      month: month.value,
+      employee: employee.value || undefined,
+      ...sectionQuery.value,
+    },
   });
-  report.load();
 });
+watch([month, employee], () => report.load());
 
 const monthOptions = computed(() =>
   (data.value?.months ?? [month.value]).map((m) => ({
@@ -178,8 +223,11 @@ const peopleOptions = computed(() => {
   ];
 });
 
-function download() {
-  const params = new URLSearchParams({ month: month.value });
+function download(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    month: month.value,
+    ...sectionParams(keys, EMPLOYEE_SECTIONS),
+  });
   if (employee.value) params.set("employee", employee.value);
   window.open(
     `/api/method/helpdesk.api.sales_report.export_employee_pdf?${params}`,

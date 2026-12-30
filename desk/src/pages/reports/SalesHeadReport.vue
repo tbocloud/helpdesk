@@ -13,9 +13,12 @@
           size="md"
           variant="solid"
           :label="__('Download slides')"
-          :tooltip="__('Download this report as a slide deck (PDF)')"
+          :tooltip="
+            __('Choose the sections and download them as a slide deck (PDF)')
+          "
           :disabled="!data"
-          @click="download"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucidePresentation class="size-[18px]" aria-hidden="true"
@@ -143,6 +146,15 @@
         </div>
       </div>
     </div>
+
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="HEAD_SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="download"
+    />
   </div>
 </template>
 
@@ -155,6 +167,8 @@ import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
+import { sectionParams, useReportSections } from "./reportSections";
 import SalesMoneySection from "./sales/SalesMoneySection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesOverdueSection from "./sales/SalesOverdueSection.vue";
@@ -163,18 +177,13 @@ import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
 import SalesTeamSection from "./sales/SalesTeamSection.vue";
 import SalesTiles from "./sales/SalesTiles.vue";
 import SalesTrackerSection from "./sales/SalesTrackerSection.vue";
-import { monthLabel, type HeadReport } from "./sales/salesReport";
+import {
+  HEAD_SECTIONS,
+  monthLabel,
+  type HeadReport,
+  type SectionKey,
+} from "./sales/salesReport";
 import { useSalesReport } from "./sales/useSalesReport";
-
-type Section = "all" | "summary" | "sales" | "targets" | "team" | "pipeline";
-const SECTIONS: Section[] = [
-  "all",
-  "summary",
-  "sales",
-  "targets",
-  "team",
-  "pipeline",
-];
 
 const route = useRoute();
 const router = useRouter();
@@ -188,24 +197,33 @@ const month = ref(
 const employee = ref(
   typeof route.query.employee === "string" ? route.query.employee : ""
 );
-const section = ref<Section>(
-  SECTIONS.includes(route.query.section as Section)
-    ? (route.query.section as Section)
-    : "all"
-);
 
 const report = useSalesReport<HeadReport>(
   "helpdesk.api.sales_report.get_head_report",
   () => ({ month: month.value, employee: employee.value || undefined })
 );
 const data = report.data;
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(HEAD_SECTIONS, {
+  counts: () => ({
+    targets: data.value?.targets?.length,
+    team: data.value?.team.length,
+  }),
+});
+const choosing = ref(false);
 
-watch([month, employee, section], () => {
+watch([month, employee, sectionQuery], () => {
   router.replace({
     query: {
       month: month.value,
       employee: employee.value || undefined,
-      section: section.value,
+      ...sectionQuery.value,
     },
   });
 });
@@ -226,24 +244,11 @@ const peopleOptions = computed(() => [
   })),
 ]);
 
-const sectionOptions = computed(() => [
-  { value: "all", label: __("All sections") },
-  { value: "summary", label: __("Summary") },
-  { value: "sales", label: __("Sales") },
-  {
-    value: "targets",
-    label: __("Targets"),
-    count: data.value?.targets?.length ?? null,
-  },
-  { value: "team", label: __("Team"), count: data.value?.team.length ?? null },
-  { value: "pipeline", label: __("Pipeline") },
-]);
-
-const shows = (key: Exclude<Section, "all">) =>
-  section.value === "all" || section.value === key;
-
-function download() {
-  const params = new URLSearchParams({ month: month.value });
+function download(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    month: month.value,
+    ...sectionParams(keys, HEAD_SECTIONS),
+  });
   if (employee.value) params.set("employee", employee.value);
   window.open(
     `/api/method/helpdesk.api.sales_report.export_head_pdf?${params}`,

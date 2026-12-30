@@ -13,8 +13,10 @@
           size="md"
           variant="solid"
           :label="__('Download PDF')"
+          :tooltip="__('Choose the sections and download them as a PDF')"
           :disabled="!data || !shown.length"
-          @click="downloadPdf"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -42,6 +44,13 @@
             :options="employeeOptions"
             :aria-label="__('Employee')"
           />
+          <div class="max-w-full overflow-x-auto">
+            <ViewTabs
+              v-model="section"
+              :aria-label="__('Sections')"
+              :options="sectionOptions"
+            />
+          </div>
           <p v-if="data?.erp.available" class="text-sm text-ink-gray-6">
             {{
               __("Balances as of {0}", dayjs(data.as_of).format("D MMM YYYY"))
@@ -84,11 +93,15 @@
             }}
           </p>
 
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div
+            v-if="shows('summary')"
+            class="grid grid-cols-1 gap-3 sm:grid-cols-3"
+          >
             <StatTile v-for="tile in tiles" :key="tile.label" v-bind="tile" />
           </div>
 
           <section
+            v-if="shows('taken') || shows('balances')"
             class="overflow-hidden rounded-xl border border-outline-gray-2 bg-surface-base"
             :aria-label="__('Leave by employee')"
           >
@@ -122,12 +135,16 @@
                     }}</span>
                   </span>
                   <span
+                    v-if="shows('taken')"
                     class="shrink-0 font-mono text-sm tabular-nums text-ink-gray-9"
                     >{{ numberText(p.taken) }}</span
                   >
                 </span>
-                <MonthLeaveLines :leaves="p.leaves" />
-                <span class="flex flex-wrap gap-1.5 text-xs text-ink-gray-7">
+                <MonthLeaveLines v-if="shows('taken')" :leaves="p.leaves" />
+                <span
+                  v-if="shows('balances')"
+                  class="flex flex-wrap gap-1.5 text-xs text-ink-gray-7"
+                >
                   <span
                     v-for="(left, type) in p.balance"
                     :key="type"
@@ -148,26 +165,30 @@
                     class="h-11 bg-surface-gray-1 text-left text-xs font-semibold uppercase tracking-[0.04em] text-ink-gray-6"
                   >
                     <th scope="col" class="pl-4 pr-3">{{ __("Employee") }}</th>
-                    <th scope="col" class="px-3">
-                      {{ __("Leave in {0}", monthLabel(data.month)) }}
-                    </th>
-                    <th scope="col" class="px-3 text-right">
-                      {{ __("Days") }}
-                    </th>
-                    <th scope="col" class="px-3 text-right">
-                      {{ __("Taken in {0}", data.month.slice(0, 4)) }}
-                    </th>
-                    <th
-                      v-for="type in data.leave_types"
-                      :key="type"
-                      scope="col"
-                      class="min-w-[6rem] px-3 text-right"
-                    >
-                      {{ __("{0} left", type) }}
-                    </th>
-                    <th scope="col" class="pl-3 pr-4 text-right">
-                      {{ __("Total left") }}
-                    </th>
+                    <template v-if="shows('taken')">
+                      <th scope="col" class="px-3">
+                        {{ __("Leave in {0}", monthLabel(data.month)) }}
+                      </th>
+                      <th scope="col" class="px-3 text-right">
+                        {{ __("Days") }}
+                      </th>
+                      <th scope="col" class="px-3 text-right">
+                        {{ __("Taken in {0}", data.month.slice(0, 4)) }}
+                      </th>
+                    </template>
+                    <template v-if="shows('balances')">
+                      <th
+                        v-for="type in data.leave_types"
+                        :key="type"
+                        scope="col"
+                        class="min-w-[6rem] px-3 text-right"
+                      >
+                        {{ __("{0} left", type) }}
+                      </th>
+                      <th scope="col" class="pl-3 pr-4 text-right">
+                        {{ __("Total left") }}
+                      </th>
+                    </template>
                   </tr>
                 </thead>
                 <tbody>
@@ -192,39 +213,43 @@
                         </span>
                       </span>
                     </th>
-                    <td class="px-3 py-3">
-                      <MonthLeaveLines :leaves="p.leaves" />
-                    </td>
-                    <td
-                      class="px-3 py-3 text-right font-mono font-semibold tabular-nums"
-                      :class="p.taken ? 'text-ink-gray-9' : 'text-ink-gray-6'"
-                    >
-                      {{ numberText(p.taken) }}
-                    </td>
-                    <td
-                      class="px-3 py-3 text-right font-mono tabular-nums text-ink-gray-7"
-                    >
-                      {{ numberText(p.taken_year) }}
-                    </td>
-                    <td
-                      v-for="type in data.leave_types"
-                      :key="type"
-                      class="px-3 py-3 text-right font-mono tabular-nums"
-                      :class="
-                        p.balance[type] < 0
-                          ? 'text-danger'
-                          : p.balance[type]
-                          ? 'text-ink-gray-9'
-                          : 'text-ink-gray-6'
-                      "
-                    >
-                      {{ numberText(p.balance[type]) }}
-                    </td>
-                    <td
-                      class="py-3 pl-3 pr-4 text-right font-mono font-semibold tabular-nums text-ink-gray-9"
-                    >
-                      {{ numberText(p.total_left) }}
-                    </td>
+                    <template v-if="shows('taken')">
+                      <td class="px-3 py-3">
+                        <MonthLeaveLines :leaves="p.leaves" />
+                      </td>
+                      <td
+                        class="px-3 py-3 text-right font-mono font-semibold tabular-nums"
+                        :class="p.taken ? 'text-ink-gray-9' : 'text-ink-gray-6'"
+                      >
+                        {{ numberText(p.taken) }}
+                      </td>
+                      <td
+                        class="px-3 py-3 text-right font-mono tabular-nums text-ink-gray-7"
+                      >
+                        {{ numberText(p.taken_year) }}
+                      </td>
+                    </template>
+                    <template v-if="shows('balances')">
+                      <td
+                        v-for="type in data.leave_types"
+                        :key="type"
+                        class="px-3 py-3 text-right font-mono tabular-nums"
+                        :class="
+                          p.balance[type] < 0
+                            ? 'text-danger'
+                            : p.balance[type]
+                            ? 'text-ink-gray-9'
+                            : 'text-ink-gray-6'
+                        "
+                      >
+                        {{ numberText(p.balance[type]) }}
+                      </td>
+                      <td
+                        class="py-3 pl-3 pr-4 text-right font-mono font-semibold tabular-nums text-ink-gray-9"
+                      >
+                        {{ numberText(p.total_left) }}
+                      </td>
+                    </template>
                   </tr>
                 </tbody>
               </table>
@@ -245,6 +270,15 @@
         </template>
       </div>
     </div>
+
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="SECTIONS"
+      :shown="shownSections"
+      @show="showSections"
+      @download="downloadPdf"
+    />
   </div>
 </template>
 
@@ -253,6 +287,7 @@ import LayoutHeader from "@/components/LayoutHeader.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import StatTile from "@/components/StatTile.vue";
 import TaskyState from "@/components/TaskyState.vue";
+import ViewTabs from "@/components/ViewTabs.vue";
 import { useScreenSize } from "@/composables/screen";
 import { monthLabel } from "@/pages/content/dmReport";
 import { __ } from "@/translation";
@@ -263,8 +298,34 @@ import { useRoute, useRouter } from "vue-router";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import { numberText, type LeaveReport } from "./hr-dashboard/hrDashboard";
 import MonthLeaveLines from "./hr-dashboard/MonthLeaveLines.vue";
+import {
+  sectionParams,
+  useReportSections,
+  type ReportSection,
+} from "./reportSections";
+
+type SectionKey = "summary" | "taken" | "balances";
+/** The sections, as helpdesk.api.hr_leave.REPORT_SECTIONS. */
+const SECTIONS: ReportSection<SectionKey>[] = [
+  {
+    key: "summary",
+    label: __("Summary"),
+    about: __("Employees, who took leave, and the days"),
+  },
+  {
+    key: "taken",
+    label: __("Leave taken"),
+    about: __("Each person's leave in the month and the year"),
+  },
+  {
+    key: "balances",
+    label: __("Balances"),
+    about: __("The days each person has left"),
+  },
+];
 
 const route = useRoute();
 const router = useRouter();
@@ -283,10 +344,23 @@ const report = createResource({
   auto: true,
 });
 const data = computed(() => report.data as LeaveReport | undefined);
+const {
+  section,
+  shown: shownSections,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS);
+const choosing = ref(false);
 
-watch([month, employee], () => {
+watch([month, employee, sectionQuery], () => {
   router.replace({
-    query: { month: month.value, employee: employee.value || undefined },
+    query: {
+      month: month.value,
+      employee: employee.value || undefined,
+      ...sectionQuery.value,
+    },
   });
 });
 watch(month, () => report.reload());
@@ -328,8 +402,11 @@ const tiles = computed(() => {
   ];
 });
 
-function downloadPdf() {
-  const params = new URLSearchParams({ month: month.value });
+function downloadPdf(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    month: month.value,
+    ...sectionParams(keys, SECTIONS),
+  });
   if (employee.value) params.set("employee", employee.value);
   window.open(
     `/api/method/helpdesk.api.hr_leave.export_leave_report?${params}`,

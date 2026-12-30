@@ -2,7 +2,22 @@
   <!-- an HR record's own page (docs/hr-dashboard.md, "A record's own page"): every field the
        person may read, laid out as the ERP desk's form, and what they may do to it there -->
   <div class="flex h-full flex-col">
-    <LayoutHeader :title="title" :subtitle="subtitle">
+    <!-- an employee's name heads their own panel below, so the header holds the way back -->
+    <LayoutHeader
+      :title="accounts ? undefined : title"
+      :subtitle="accounts ? undefined : subtitle"
+    >
+      <template v-if="accounts" #left-header>
+        <Button
+          variant="ghost"
+          :label="__('Back to {0}', listLabel)"
+          @click="back"
+        >
+          <template #prefix>
+            <LucideArrowLeft class="size-4" aria-hidden="true" />
+          </template>
+        </Button>
+      </template>
       <template #right-header>
         <Badge
           v-if="state"
@@ -68,6 +83,7 @@
     <div class="min-h-0 flex-1 overflow-y-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
         <Button
+          v-if="!accounts"
           class="w-fit"
           variant="ghost"
           :label="__('Back to {0}', listLabel)"
@@ -114,6 +130,14 @@
             <HrOfferAnswer :name="doc.name" />
             <HrOfferEmails :name="doc.name" />
           </template>
+          <HrEmployeeHero
+            v-if="accounts"
+            :key="doc.name"
+            :doc="doc"
+            :fields="fields"
+            :locked="!editable"
+            @photo="doc.image = $event"
+          />
           <!-- an Employee's Microsoft 365 and hub accounts, in their User Details (the
                section of user_id), else above the form -->
           <HrMicrosoft365Account
@@ -185,12 +209,13 @@ import { errorText } from "@/utils";
 import { useEventListener } from "@vueuse/core";
 import { Badge, Button, Dialog, Dropdown, toast } from "frappe-ui";
 import { computed, ref, watch } from "vue";
-import { onBeforeRouteLeave, useRouter } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from "vue-router";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideAward from "~icons/lucide/award";
 import LucideChevronDown from "~icons/lucide/chevron-down";
 import LucideEllipsis from "~icons/lucide/ellipsis";
 import HrDeleteDialog from "./HrDeleteDialog.vue";
+import HrEmployeeHero from "./HrEmployeeHero.vue";
 import HrHiringActions from "./HrHiringActions.vue";
 import HrMicrosoft365Account from "./HrMicrosoft365Account.vue";
 import HrOfferAnswer from "./HrOfferAnswer.vue";
@@ -360,13 +385,17 @@ const confirmText = computed(() =>
 
 // a change not saved isn't lost by leaving the page, but a deleted record has nothing to keep
 let deleted = false;
-onBeforeRouteLeave(
-  () =>
+function mayLeave() {
+  return (
     deleted ||
     !changed.value ||
     !editable.value ||
     window.confirm(__("Leave without saving your changes?"))
-);
+  );
+}
+onBeforeRouteLeave(mayLeave);
+// to another record on this same page (an employee's manager)
+onBeforeRouteUpdate(mayLeave);
 useEventListener(window, "beforeunload", (event: BeforeUnloadEvent) => {
   if (changed.value && editable.value && !deleted) event.preventDefault();
 });

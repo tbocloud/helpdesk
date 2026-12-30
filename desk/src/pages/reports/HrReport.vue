@@ -12,13 +12,10 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="
-            filtered
-              ? __('Download the report as filtered here, as a PDF')
-              : __('Download this report as a PDF')
-          "
+          :tooltip="__('Choose the sections and download them as a PDF')"
           :disabled="!data"
-          @click="downloadPdf"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -183,6 +180,15 @@
       </div>
     </div>
 
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="downloadPdf"
+    />
+
     <SlideOver
       v-model:open="drillOpen"
       :title="drill?.title ?? ''"
@@ -226,6 +232,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import HrLeaveSection from "./hr/HrLeaveSection.vue";
 import HrMetricsSection from "./hr/HrMetricsSection.vue";
 import HrOverviewSection, {
@@ -238,6 +245,7 @@ import {
   AFFORDABILITY,
   LEVEL_LABELS,
   LEVEL_TONES,
+  SECTIONS,
   monthLabel,
   moneyText,
   numberText,
@@ -248,19 +256,10 @@ import {
   type Person,
   type ProjectRow,
   type ReviewDrill,
+  type SectionKey,
   customPeriod,
 } from "./hr/hrReport";
-
-const SECTIONS = [
-  "all",
-  "overview",
-  "people",
-  "leave",
-  "timeliness",
-  "metrics",
-  "review",
-] as const;
-type Section = typeof SECTIONS[number];
+import { sectionParams, useReportSections } from "./reportSections";
 
 const route = useRoute();
 const router = useRouter();
@@ -290,12 +289,6 @@ const rangeReady = computed(
     isDate(customTo.value) &&
     customFrom.value <= customTo.value
 );
-const section = ref<Section>(
-  SECTIONS.includes(route.query.section as Section)
-    ? (route.query.section as Section)
-    : "all"
-);
-
 // "" is everyone: a select can't hold null
 const department = ref(String(route.query.department ?? ""));
 const employee = ref(String(route.query.employee ?? ""));
@@ -319,9 +312,23 @@ const report = createResource({
   auto: true,
 });
 const data = computed(() => report.data as HrReport | undefined);
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS, {
+  counts: () => ({
+    people: data.value?.people.length,
+    leave: data.value?.leaves.length,
+  }),
+});
+const choosing = ref(false);
 watch(data, (d) => (customPeriod.value = Boolean(d?.custom)));
 
-watch([month, customFrom, customTo, section, department, employee], () => {
+watch([month, customFrom, customTo, sectionQuery, department, employee], () => {
   router.replace({
     query: {
       month: month.value,
@@ -330,7 +337,7 @@ watch([month, customFrom, customTo, section, department, employee], () => {
         : {}),
       ...(department.value ? { department: department.value } : {}),
       ...(employee.value ? { employee: employee.value } : {}),
-      section: section.value,
+      ...sectionQuery.value,
     },
   });
 });
@@ -372,27 +379,6 @@ const monthOptions = computed(() => [
   ),
   { label: __("Custom dates"), value: CUSTOM },
 ]);
-
-const sectionOptions = computed(() => [
-  { value: "all", label: __("All sections") },
-  { value: "overview", label: __("Overview") },
-  {
-    value: "people",
-    label: __("Employees"),
-    count: data.value?.people.length ?? null,
-  },
-  {
-    value: "leave",
-    label: __("Leave"),
-    count: data.value?.leaves.length ?? null,
-  },
-  { value: "timeliness", label: __("Timeliness") },
-  { value: "metrics", label: __("Metrics") },
-  { value: "review", label: __("Review") },
-]);
-
-const shows = (key: Exclude<Section, "all">) =>
-  section.value === "all" || section.value === key;
 
 // --- drill-downs: the rows behind a number, in the side panel ---
 
@@ -913,8 +899,11 @@ function openPerson(user: string) {
   });
 }
 
-function downloadPdf() {
-  const params = new URLSearchParams(filterParams());
+function downloadPdf(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    ...filterParams(),
+    ...sectionParams(keys, SECTIONS),
+  });
   window.open(
     `/api/method/helpdesk.api.hr_report.export_pdf?${params}`,
     "_blank"

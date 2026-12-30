@@ -82,6 +82,35 @@ class TestTodaysCalls(FrappeTestCase):
         self.crm.lead_answers["get_member_calls"] = OLDER_ERP
         self.assertFalse(api.get_member_calls("shahana@tbo.example")["available"])
 
+    def test_a_members_past_days_are_read_for_the_watcher(self):
+        days = [{"date": "2026-10-29", "size": 40, "called": 32, "connected": 9}]
+        self.crm.lead_answers["get_member_call_history"] = {"days": days}
+        history = api.get_member_call_history(
+            " shahana@tbo.example ", "GrowthX", "2026-10-23", "2026-10-29", "1"
+        )
+        self.assertTrue(history["available"])
+        self.assertEqual(history["days"], days)
+        [(post, params)] = self.calls("get_member_call_history")
+        self.assertFalse(post)
+        asked = {
+            "user": "shahana@tbo.example",
+            "department": "GrowthX",
+            "from_date": "2026-10-23",
+            "to_date": "2026-10-29",
+            "with_calls": 1,
+            "acting_user": BDE,
+        }
+        self.assertEqual({key: params[key] for key in asked}, asked)
+
+    def test_past_days_say_who_may_see_them_and_when_the_erp_site_is_older(self):
+        asked = ("shahana@tbo.example", "GrowthX", "2026-10-23", "2026-10-29")
+        self.crm.lead_answers["get_member_call_history"] = CRMError("x", 403, "no")
+        with self.assertRaises(LeadsForbiddenError) as raised:
+            api.get_member_call_history(*asked)
+        self.assertIn("viewers", str(raised.exception))
+        self.crm.lead_answers["get_member_call_history"] = OLDER_ERP
+        self.assertEqual(api.get_member_call_history(*asked), {"available": False})
+
     def test_the_product_a_call_is_for_reaches_the_person(self):
         call = queue_call(
             "a",

@@ -13,8 +13,11 @@
           size="md"
           variant="solid"
           :label="__('Download slides')"
-          :tooltip="__('Download this report as a slide deck (PDF)')"
-          @click="download"
+          :tooltip="
+            __('Choose the sections and download them as a slide deck (PDF)')
+          "
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucidePresentation class="size-[18px]" aria-hidden="true"
@@ -44,7 +47,7 @@
           </div>
         </div>
 
-        <template v-if="section === 'all'">
+        <template v-if="section === 'all' || section === 'picked'">
           <section class="flex flex-col gap-3" :aria-labelledby="headingId">
             <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
               {{ __("How each department is doing") }}
@@ -53,9 +56,9 @@
               class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
             >
               <StatTile
-                v-for="p in parts"
+                v-for="p in shownParts"
                 :key="p.key"
-                :label="p.title"
+                :label="p.label"
                 :value="statusText(p.resource)"
                 :sub="firstPoint(p.resource)"
                 :icon="p.icon"
@@ -80,10 +83,9 @@
           />
         </template>
 
-        <template v-for="p in parts" :key="p.key">
+        <template v-for="p in shownParts" :key="p.key">
           <CeoPartSection
-            v-if="section === 'all' || section === p.key"
-            :title="p.title"
+            :title="p.label"
             :link="p.link(month)"
             :link-label="p.linkLabel"
             :part="p.resource.data"
@@ -98,6 +100,15 @@
         </template>
       </div>
     </div>
+
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="PARTS"
+      :shown="shown"
+      @show="showSections"
+      @download="download"
+    />
   </div>
 </template>
 
@@ -116,11 +127,11 @@ import {
   type CeoPart,
   type PartKey,
 } from "./ceo/ceoReport";
+import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import CeoPartSection from "./ceo/CeoPartSection.vue";
+import { sectionParams, useReportSections } from "./reportSections";
 import SalesObservations from "./sales/SalesObservations.vue";
 import { monthLabel, type Observation } from "./sales/salesReport";
-
-type Section = "all" | PartKey;
 
 const route = useRoute();
 const router = useRouter();
@@ -131,11 +142,17 @@ const month = ref(
     ? String(route.query.month)
     : dayjs().format("YYYY-MM")
 );
-const section = ref<Section>(
-  PARTS.some((p) => p.key === route.query.section)
-    ? (route.query.section as PartKey)
-    : "all"
-);
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(PARTS, {
+  allLabel: __("Whole business"),
+});
+const choosing = ref(false);
 
 // one request a department, side by side, so a slow one never holds up the rest
 const parts = PARTS.map((part) => ({
@@ -152,8 +169,8 @@ const parts = PARTS.map((part) => ({
   },
 }));
 
-watch([month, section], () => {
-  router.replace({ query: { month: month.value, section: section.value } });
+watch([month, sectionQuery], () => {
+  router.replace({ query: { month: month.value, ...sectionQuery.value } });
 });
 watch(month, () => parts.forEach((p) => p.resource.reload()));
 
@@ -162,21 +179,17 @@ const monthOptions = computed(() =>
     parts.find((p) => p.resource.data)?.resource.data?.months ?? [month.value]
   ).map((m) => ({ label: monthLabel(m), value: m }))
 );
-const sectionOptions = [
-  { value: "all", label: __("Whole business") },
-  ...PARTS.map((p) => ({ value: p.key, label: p.title })),
-];
-
 type Part = typeof parts[number];
 
 function notesOf(part: Part): Observation[] {
   if (part.resource.error) return [];
   return (part.resource.data?.notes ?? []).map((n) => ({
     ...n,
-    source: part.title,
+    source: part.label,
   }));
 }
-const notes = computed(() => parts.flatMap(notesOf));
+const shownParts = computed(() => parts.filter((p) => shows(p.key)));
+const notes = computed(() => shownParts.value.flatMap(notesOf));
 const attention = computed(() => [
   ...notes.value.filter((n) => n.tone === "danger"),
   ...notes.value.filter((n) => n.tone === "warning"),
@@ -206,10 +219,11 @@ function firstPoint({ data, error }: Part["resource"]) {
   );
 }
 
-function download() {
+function download(keys: PartKey[]) {
   window.open(
     `/api/method/helpdesk.api.ceo_report.export_pdf?${new URLSearchParams({
       month: month.value,
+      ...sectionParams(keys, PARTS),
     })}`,
     "_blank"
   );

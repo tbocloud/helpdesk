@@ -500,7 +500,7 @@
                   </div>
                 </div>
                 <div
-                  class="grid grid-cols-3 gap-1 rounded-lg bg-surface-gray-2 p-1"
+                  class="grid grid-cols-4 gap-1 rounded-lg bg-surface-gray-2 p-1"
                   role="group"
                   :aria-label="__('What to do')"
                 >
@@ -540,11 +540,17 @@
                 @saved="replaceDepartment"
               />
               <AssignTakeBack
-                v-else
+                v-else-if="tab === 'back'"
                 :key="`back|${current.department}`"
                 :department="current"
                 :people="pickedMembers"
                 @changed="plans.reload()"
+              />
+              <AssignHistory
+                v-else
+                :key="`history|${current.department}`"
+                :department="current.department"
+                :people="pickedMembers"
               />
             </template>
           </section>
@@ -591,6 +597,7 @@ import LucideTriangleAlert from "~icons/lucide/triangle-alert";
 import LucideUsers from "~icons/lucide/users";
 import AssignDailyPlan from "./AssignDailyPlan.vue";
 import AssignGiveNow from "./AssignGiveNow.vue";
+import AssignHistory from "./AssignHistory.vue";
 import AssignTakeBack from "./AssignTakeBack.vue";
 import MemberLeadsDialog from "./MemberLeadsDialog.vue";
 import {
@@ -607,12 +614,13 @@ import {
   type PlanMember,
 } from "./callPlans";
 
-type Tab = "give" | "plan" | "back";
+type Tab = "give" | "plan" | "back" | "history";
 
 const TABS: { label: string; value: Tab }[] = [
   { label: __("Give now"), value: "give" },
   { label: __("Daily plan"), value: "plan" },
   { label: __("Take back"), value: "back" },
+  { label: __("History"), value: "history" },
 ];
 const TAB_HINTS: Record<Tab, string> = {
   give: __("Assign leads right now. They own them at once."),
@@ -620,6 +628,7 @@ const TAB_HINTS: Record<Tab, string> = {
     "Set how many calls they get in each slot, and from which districts."
   ),
   back: __("Return leads they own to the pool, for others to get."),
+  history: __("The leads they were given each day, and how many they called."),
 };
 // a status says what it is in words too: the pill's text, not only its colour
 const PILL: Record<PlanKind, string> = {
@@ -719,7 +728,7 @@ function pickDepartment(name: string) {
 /** The panel's tab, in the URL so a reload keeps it. */
 const tab = computed<Tab>({
   get: () =>
-    (["give", "plan", "back"] as Tab[]).includes(route.query.tab as Tab)
+    TABS.some((option) => option.value === route.query.tab)
       ? (route.query.tab as Tab)
       : "give",
   set: (value) => router.replace({ query: { ...route.query, tab: value } }),

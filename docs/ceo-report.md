@@ -56,7 +56,9 @@ month, as in the other reports.
   Smart, answers `available: false` with the reason, never 0.
 - The server words the cards and notes, because the slides show the same ones
   (`export_pdf`, `ceo_deck`: cover, departments, needs attention, going well, one slide a
-  department with a bar chart under its cards).
+  department with a bar chart under its cards). `sections` keeps to the departments picked in
+  *Choose sections* (`docs/sales-reports.md`); only those are read, and the cover and notes are
+  about them.
 - Months only: the Sales Head report has no custom dates.
 - Files: `helpdesk/api/ceo_report.py`, `desk/src/pages/reports/CeoReport.vue`,
   `desk/src/pages/reports/ceo/`, `helpdesk/tests/test_ceo_report.py`. The notes are drawn by

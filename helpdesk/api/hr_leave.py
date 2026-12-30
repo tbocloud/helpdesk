@@ -49,6 +49,8 @@ from helpdesk.work_hours import is_working_day
 
 # how far past a month the Leave calendar reads, for what its leave runs into
 CALENDAR_MARGIN = 92
+# the monthly leave report's sections, as on the page; a download can hold just some
+REPORT_SECTIONS = ("summary", "taken", "balances")
 
 
 @frappe.whitelist()
@@ -136,13 +138,18 @@ def get_leave_report(month: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def export_leave_report(month: str | None = None, employee: str | None = None):
+def export_leave_report(
+    month: str | None = None, employee: str | None = None, sections: str | None = None
+):
+    """The report as slides, for one `employee` when given; `sections`
+    ("summary,taken") keeps to those."""
     require_access(*HR_PAGES)
+    picked = slides.read_sections(sections, REPORT_SECTIONS)
     report = leave_report(month_start(month))
     if employee:
         report["people"] = [p for p in report["people"] if p["key"] == employee]
     slides.send_deck(
-        leave_deck(report),
+        leave_deck(report, picked),
         _("Monthly leave report"),
         f"leave-report-{report['month']}"
         + (
@@ -208,19 +215,29 @@ def report_rows(staff: dict, month: dict, year: dict) -> list[dict]:
     return sorted(rows, key=lambda r: r["name"].lower())
 
 
-def leave_deck(report: dict) -> "slides.Deck":
-    """The report as slides: the month's figures, then the employees' table."""
+def leave_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
+    """The report as slides: the month's figures, then the employees' table; only the
+    `sections` when given. The leave taken and the balances are columns of one table."""
     month = month_label(f"{report['month']}-01")
     as_of = formatdate(report["as_of"], "d MMM yyyy")
     people = report["people"]
     known = report["erp"]["available"]
-    deck = slides.Deck(f"{_('Monthly leave report')} · {month}", month)
+    deck = slides.Deck(
+        f"{_('Monthly leave report')} · {month}", month, sections=sections
+    )
+    taken, balances = deck.has("taken"), deck.has("balances")
+    if taken and balances:
+        about = _(
+            "Leave taken in {0} and the balance left on {1}, for each employee."
+        ).format(month, as_of)
+    elif balances:
+        about = _("The balance left on {0}, for each employee.").format(as_of)
+    else:
+        about = _("Leave taken in {0}, for each employee.").format(month)
     deck.cover(
         _("Monthly leave report"),
         month,
-        _("Leave taken in {0} and the balance left on {1}, for each employee.").format(
-            month, as_of
-        ),
+        about,
         [
             (_("Employees"), len(people)),
             (_("Took leave"), sum(1 for p in people if p["taken"]) if known else "—"),
@@ -228,35 +245,50 @@ def leave_deck(report: dict) -> "slides.Deck":
                 _("Days taken"),
                 tidy(sum(p["taken"] or 0 for p in people)) if known else "—",
             ),
-        ],
+        ]
+        if deck.has("summary")
+        else [],
     )
+    if not (taken or balances):
+        return deck
     year = report["month"][:4]
+    taken_columns = [
+        {"key": "taken", "label": _("Taken in {0}").format(month), "width": "26%"},
+        {"key": "taken_year", "label": _("Taken in {0}").format(year), "num": True},
+    ]
+    balance_columns = [
+        *(
+            {"key": f"left:{t}", "label": _("{0} left").format(t), "num": True}
+            for t in report["leave_types"]
+        ),
+        {"key": "total_left", "label": _("Total left"), "num": True},
+    ]
+    if not known:
+        note = report["erp"]["reason"]
+    elif balances:
+        note = _(
+            "Days, as the ERP site counts them (without holidays). Left on {0}."
+        ).format(as_of)
+    else:
+        note = _("Days, as the ERP site counts them (without holidays).")
     deck.table(
         _("Leave by employee"),
-        _("Days, as the ERP site counts them (without holidays). Left on {0}.").format(
-            as_of
-        )
-        if known
-        else report["erp"]["reason"],
+        note,
         [
             {"key": "name", "label": _("Employee"), "width": "22%"},
-            {"key": "taken", "label": _("Taken in {0}").format(month), "width": "26%"},
-            {"key": "taken_year", "label": _("Taken in {0}").format(year), "num": True},
-            *(
-                {"key": f"left:{t}", "label": _("{0} left").format(t), "num": True}
-                for t in report["leave_types"]
-            ),
-            {"key": "total_left", "label": _("Total left"), "num": True},
+            *(taken_columns if taken else []),
+            *(balance_columns if balances else []),
         ],
-        [deck_row(p) for p in people],
+        [deck_row(p, report["leave_types"]) for p in people],
         _("No employee to show."),
         size=8,
     )
     return deck
 
 
-def deck_row(p: dict) -> dict:
-    """An employee's table row: the month's leave under its days, one leave a line."""
+def deck_row(p: dict, leave_types: list[str]) -> dict:
+    """An employee's table row: the month's leave under its days, one leave a line. A
+    leave type they have no allocation of is None, which the slide shows as a dash."""
     row = {
         "name": p["name"],
         "_sub_name": p["department"] or _("No department"),
@@ -268,8 +300,9 @@ def deck_row(p: dict) -> dict:
         "taken_year": p["taken_year"],
         "total_left": p["total_left"],
     }
-    for leave_type, days in p["balance"].items():
-        row[f"left:{leave_type}"] = tidy(days)
+    for leave_type in leave_types:
+        days = p["balance"].get(leave_type)
+        row[f"left:{leave_type}"] = None if days is None else tidy(days)
     return row
 
 

@@ -76,6 +76,9 @@ LOST_SHARE = 30
 NAMES = 5
 # `employee` for everyone's month in one report
 EVERYONE = "all"
+# each report's sections, as on its page; a download can hold just some of them
+HEAD_SECTIONS = ("summary", "sales", "targets", "team", "pipeline")
+EMPLOYEE_SECTIONS = ("summary", "targets", "pipeline")
 
 
 class SalesReportForbiddenError(frappe.PermissionError):
@@ -171,24 +174,34 @@ def get_head_report(
 
 
 @frappe.whitelist()
-def export_employee_pdf(month: str, employee: str | None = None):
+def export_employee_pdf(
+    month: str, employee: str | None = None, sections: str | None = None
+):
+    """The Sales report as slides; `sections` ("summary,targets") keeps to those."""
     require_leads()
+    picked = slides.read_sections(sections, EMPLOYEE_SECTIONS)
     report = get_employee_report(month, employee)
     send_pdf(
         report,
         _("Sales report: {0}").format(report["employee_name"]),
         f"sales-report-{report['employee'] or EVERYONE}-{report['month']}",
+        picked,
     )
 
 
 @frappe.whitelist()
-def export_head_pdf(month: str, employee: str | None = None):
+def export_head_pdf(
+    month: str, employee: str | None = None, sections: str | None = None
+):
+    """The Sales Head report as slides, the team's or `employee`'s; `sections`
+    ("summary,team") keeps to those."""
+    picked = slides.read_sections(sections, HEAD_SECTIONS)
     report = get_head_report(month, employee)
     title, filename = _("Sales Head report"), "sales-head-report"
     if report["employee"]:
         title = _("Sales Head report: {0}").format(report["employee_name"])
         filename += f"-{report['employee']}"
-    send_pdf(report, title, f"{filename}-{report['month']}")
+    send_pdf(report, title, f"{filename}-{report['month']}", picked)
 
 
 # ---------------------------------------------------------------------- the reports --
@@ -907,10 +920,10 @@ GOOD_STEP = 50
 FAIR_STEP = 20
 
 
-def send_pdf(report: dict, title: str, filename: str):
+def send_pdf(report: dict, title: str, filename: str, sections: set[str]):
     send_report_pdf(
         "helpdesk/templates/sales_report_pdf.html",
-        {"title": title, "report": report, "deck": deck(report, title)},
+        {"title": title, "report": report, "deck": deck(report, title, sections)},
         filename,
         pdf_options=slides.SLIDE_OPTIONS,
     )
@@ -921,26 +934,33 @@ def for_everyone(report: dict) -> bool:
     return not report.get("employee")
 
 
-def deck(report: dict, title: str) -> dict:
+def deck(report: dict, title: str, sections: set[str] | None = None) -> dict:
     """What the slides show, worded and laid out here: the template's formatter could
-    split a translated string, and its WebKit can't measure a chart."""
+    split a translated string, and its WebKit can't measure a chart. The slides of a
+    section left out of `sections` are missing; without any, all are there."""
     month = month_label(report["first"])
     head = report["kind"] == "head"
+    picked = sections or set(HEAD_SECTIONS if head else EMPLOYEE_SECTIONS)
+    cover = cover_slide(report, month)
     result = {
         "head": head,
         "everyone": for_everyone(report),
         "eyebrow": f"{title} · {month}",
         "who": _("Sales team") if for_everyone(report) else report["employee_name"],
         "errors": report["errors"],
-        "cover": cover_slide(report, month),
-        "glance": glance_slide(report, month),
-        "stages": stages_slide(report),
-        "targets": targets_slide(report),
-        "board": board_slide(report),
-        "notes": notes_slide(report),
+        "cover": cover if "summary" in picked else {**cover, "tiles": []},
     }
-    if head:
+    if "summary" in picked:
+        result["glance"] = glance_slide(report, month)
+        result["notes"] = notes_slide(report)
+    if "pipeline" in picked:
+        result["stages"] = stages_slide(report)
+        result["board"] = board_slide(report)
+    if "targets" in picked:
+        result["targets"] = targets_slide(report)
+    if head and "sales" in picked:
         result["sales"] = sales_slide(report)
+    if head and "team" in picked:
         result["team_pages"] = slides.pages(team_cards(report), TEAM_CARDS)
     return result
 

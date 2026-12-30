@@ -292,6 +292,29 @@ class TestDmReport(FrappeTestCase):
         for heading in ("Team performance", "Highlights", "Content calendar"):
             self.assertIn(heading, html)
 
+    def test_the_pdf_holds_only_the_picked_sections(self):
+        self.post("Picked deck post", True)
+
+        def deck(sections):
+            with patch.object(dm_report.slides, "send_deck") as send:
+                run_as_user(
+                    HEAD,
+                    lambda: dm_report.export_pdf(
+                        str(self.first)[:7], CUSTOMER, sections=sections
+                    ),
+                )
+            return send.call_args.args[0]
+
+        team = deck("team")
+        self.assertEqual(team.slides[0]["hero"], [])
+        self.assertEqual(
+            {s["title"] for s in team.slides[1:]}, {"The team", "Team performance"}
+        )
+        # the picked client's own report comes with the clients
+        titles = [s["title"] for s in deck("clients").slides]
+        self.assertIn(CUSTOMER, titles)
+        self.assertNotIn("The team", titles)
+
     def range_report(self, start: int, end: int) -> dict:
         """The report for days `start` to `end` of last month, as the head sees it."""
         return run_as_user(

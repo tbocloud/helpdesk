@@ -1,12 +1,12 @@
 <template>
   <section
     :aria-label="__('Your hours today')"
-    class="rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3"
+    class="flex min-h-8 items-center rounded-lg border border-outline-gray-2 bg-surface-base px-3 py-0.5"
     :style="{ '--accent': accent }"
   >
     <div
       v-if="day.error && !data"
-      class="flex min-h-10 flex-wrap items-center justify-between gap-2 text-p-sm text-ink-gray-6"
+      class="flex flex-1 flex-wrap items-center justify-between gap-2 text-p-sm text-ink-gray-6"
       role="alert"
     >
       {{ errorText(day.error, __("Couldn't load your hours today.")) }}
@@ -15,16 +15,16 @@
 
     <div
       v-else-if="!data"
-      class="flex min-h-10 items-center gap-6"
+      class="flex flex-1 items-center gap-4"
       :aria-label="__('Loading')"
     >
-      <div class="h-5 w-32 animate-pulse rounded bg-surface-gray-3" />
-      <div class="h-3 flex-1 animate-pulse rounded-full bg-surface-gray-3" />
+      <div class="h-3.5 w-32 animate-pulse rounded bg-surface-gray-3" />
+      <div class="h-2 flex-1 animate-pulse rounded-full bg-surface-gray-3" />
     </div>
 
     <p
       v-else-if="!data.working"
-      class="flex min-h-10 items-center gap-2.5 text-p-sm text-ink-gray-6"
+      class="flex items-center gap-2 text-p-sm text-ink-gray-6"
     >
       <LucideMoon class="size-4 shrink-0" aria-hidden="true" />
       <span>
@@ -37,97 +37,90 @@
       </span>
     </p>
 
-    <div v-else class="flex flex-wrap items-center gap-x-6 gap-y-2.5">
-      <div class="w-52 shrink-0">
-        <p class="text-xs text-ink-gray-6">{{ __("Logged today") }}</p>
-        <p class="whitespace-nowrap font-mono tabular-nums text-ink-gray-9">
-          <span class="text-xl font-semibold">{{ duration(data.logged) }}</span>
-          <span class="text-sm text-ink-gray-6">
-            / {{ duration(data.target) }}</span
-          >
-        </p>
-      </div>
+    <div
+      v-else
+      class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 py-1 text-xs tabular-nums text-ink-gray-6"
+    >
+      <p class="whitespace-nowrap">
+        {{ __("Logged today") }}
+        <span class="ml-1 text-sm font-semibold text-ink-gray-9">{{
+          duration(data.logged)
+        }}</span>
+        / {{ duration(data.target) }}
+      </p>
 
-      <div class="flex min-w-0 flex-[1_1_300px] gap-1.5">
-        <div class="min-w-0" :style="{ flex: `${data.target} 1 0` }">
-          <div class="relative">
+      <!-- on a phone the bar takes its own line, under the figures -->
+      <div
+        class="order-last flex w-full min-w-0 items-center gap-2 sm:order-none sm:w-auto sm:flex-[1_1_180px]"
+      >
+        <span class="whitespace-nowrap">{{ clock(data.starts_at) }}</span>
+        <div class="relative min-w-0" :style="{ flex: `${data.target} 1 0` }">
+          <div
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="Math.round(share(data.logged))"
+            :aria-valuetext="
+              __(
+                '{0} of {1} logged',
+                duration(data.logged),
+                duration(data.target)
+              )
+            "
+            :aria-label="__('Hours logged today')"
+            class="flex h-2 overflow-hidden rounded-full bg-surface-gray-4"
+          >
             <div
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              :aria-valuenow="Math.round(share(data.logged))"
-              :aria-valuetext="
-                __(
-                  '{0} of {1} logged',
-                  duration(data.logged),
-                  duration(data.target)
-                )
-              "
-              :aria-label="__('Hours logged today')"
-              class="flex h-3 overflow-hidden rounded-full bg-surface-gray-4"
-            >
-              <div
-                class="shrink-0"
-                :class="done ? 'bg-success' : 'bg-brand'"
-                :style="{ width: `${share(data.logged)}%` }"
-              />
-              <div
-                class="bg-brand opacity-40"
-                :style="{ width: `${share(data.on_timers)}%` }"
-              />
-            </div>
-            <!-- the hours that keep pace with the day by now -->
+              class="shrink-0"
+              :class="done ? 'bg-success' : 'bg-brand'"
+              :style="{ width: `${share(data.logged)}%` }"
+            />
             <div
-              v-if="data.pace > 0 && !data.ended && !done"
-              class="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-surface-gray-10"
-              :style="{ left: `${share(data.pace)}%` }"
-              :title="__('{0} keeps pace by now', duration(data.pace))"
-              aria-hidden="true"
+              class="bg-brand opacity-40"
+              :style="{ width: `${share(data.on_timers)}%` }"
             />
           </div>
+          <!-- the hours that keep pace with the day by now -->
           <div
-            class="mt-1.5 flex justify-between text-xs tabular-nums text-ink-gray-6"
-          >
-            <span>{{ clock(data.starts_at) }}</span>
-            <span>{{ clock(data.ends_at) }}</span>
-          </div>
+            v-if="data.pace > 0 && !data.ended && !done"
+            class="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-surface-gray-10"
+            :style="{ left: `${share(data.pace)}%` }"
+            :title="__('{0} keeps pace by now', duration(data.pace))"
+            aria-hidden="true"
+          />
         </div>
         <!-- hours past the full day, as their own piece on the same scale -->
-        <div
-          v-if="extra > 0"
-          class="min-w-fit"
-          :style="{ flex: `${extra} 1 0` }"
-        >
-          <div class="h-3 rounded-full bg-info" aria-hidden="true" />
-          <p class="mt-1.5 whitespace-nowrap text-xs tabular-nums text-info">
+        <template v-if="extra > 0">
+          <div
+            class="h-2 min-w-2 rounded-full bg-info"
+            :style="{ flex: `${extra} 1 0` }"
+            aria-hidden="true"
+          />
+          <span class="whitespace-nowrap text-info">
             +{{ duration(extra) }}
-          </p>
-        </div>
+          </span>
+        </template>
+        <span v-else class="whitespace-nowrap">{{ clock(data.ends_at) }}</span>
       </div>
 
-      <div class="w-48 shrink-0">
-        <p
-          class="flex items-center gap-1.5 text-sm font-semibold"
+      <p class="flex items-center gap-1.5 whitespace-nowrap">
+        <component
+          :is="status.icon"
+          class="size-3.5 shrink-0"
           :class="status.class"
-        >
-          <component
-            :is="status.icon"
-            class="size-4 shrink-0"
-            aria-hidden="true"
-          />
-          {{ status.label }}
-        </p>
-        <p
-          class="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-ink-gray-6"
-        >
-          <span
-            v-if="data.on_timers > 0"
-            class="mx-[3px] size-2.5 shrink-0 rounded-sm bg-brand opacity-40"
-            aria-hidden="true"
-          />
-          {{ detail }}
-        </p>
-      </div>
+          aria-hidden="true"
+        />
+        <span class="font-semibold" :class="status.class">{{
+          status.label
+        }}</span>
+        <span aria-hidden="true">·</span>
+        <span
+          v-if="data.on_timers > 0"
+          class="size-2 shrink-0 rounded-sm bg-brand opacity-40"
+          aria-hidden="true"
+        />
+        {{ detail }}
+      </p>
     </div>
   </section>
 </template>

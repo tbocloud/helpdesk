@@ -8,8 +8,36 @@ import type { LeadRow as ListedLead, MoneySplit } from "@/pages/leads/leads";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import type { RouteLocationRaw } from "vue-router";
+import type { ReportSection } from "../reportSections";
 
 export { monthLabel } from "@/pages/content/dmReport";
+
+export type SectionKey = "summary" | "sales" | "targets" | "team" | "pipeline";
+/** The Sales Head report's sections, as helpdesk.api.sales_report.HEAD_SECTIONS. */
+export const HEAD_SECTIONS: ReportSection<SectionKey>[] = [
+  {
+    key: "summary",
+    label: __("Summary"),
+    about: __("Key numbers, follow-ups and observations"),
+  },
+  { key: "sales", label: __("Sales"), about: __("What was invoiced and paid") },
+  {
+    key: "targets",
+    label: __("Targets"),
+    about: __("Each target against what was reached"),
+  },
+  { key: "team", label: __("Team"), about: __("Each salesperson's month") },
+  {
+    key: "pipeline",
+    label: __("Pipeline"),
+    about: __("Leads by stage, meetings and proposals"),
+  },
+];
+
+/** The Sales report's, as helpdesk.api.sales_report.EMPLOYEE_SECTIONS. */
+export const EMPLOYEE_SECTIONS = HEAD_SECTIONS.filter((s) =>
+  ["summary", "targets", "pipeline"].includes(s.key)
+);
 
 export interface Summary {
   total: number;

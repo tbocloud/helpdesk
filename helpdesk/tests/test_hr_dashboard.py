@@ -1,3 +1,5 @@
+import base64
+import io
 from datetime import date
 from unittest.mock import patch
 
@@ -20,6 +22,7 @@ from helpdesk.api import (
     hr_experience,
     hr_hiring,
     hr_leave,
+    hr_letter_settings,
     hr_offer_email,
     hr_offer_letters,
 )
@@ -50,6 +53,7 @@ from helpdesk.test_utils import (
     make_hr_data,
     make_hrms_journey_rows,
     make_hrms_rows,
+    make_image_bytes,
     make_project,
     make_timesheet,
     render_deck,
@@ -333,6 +337,34 @@ class TestHrDashboard(FrappeTestCase):
         self.assertIn(WORKER, html)
         self.assertNotIn("Omid Other", html)
         self.assertIn("30 Jun – 1 Jul · Casual Leave (1 day)", html)
+
+    def test_the_monthly_leave_report_pdf_holds_only_the_picked_sections(self):
+        self.leave_report_erp()
+
+        def deck(sections):
+            with patch.object(hr_leave.slides, "send_deck") as send:
+                run_as_user(
+                    HR,
+                    lambda: hr_leave.export_leave_report("2025-06", sections=sections),
+                )
+            return send.call_args.args[0]
+
+        balances = deck("balances").slides
+        self.assertEqual(balances[0]["hero"], [])
+        self.assertEqual(
+            [c["key"] for c in balances[1]["columns"]],
+            ["name", "left:Casual Leave", "left:Sick Leave", "total_left"],
+        )
+        # Omid has no sick leave allocation: a dash, not a missing value
+        omid = next(r for r in balances[1]["rows"] if r["name"] == "Omid Other")
+        self.assertIsNone(omid["left:Sick Leave"])
+        taken = deck("summary,taken").slides
+        self.assertEqual(len(taken[0]["hero"]), 3)
+        self.assertEqual(
+            [c["key"] for c in taken[1]["columns"]], ["name", "taken", "taken_year"]
+        )
+        # the figures are the cover's
+        self.assertEqual(len(deck("summary").slides), 1)
 
     def test_the_monthly_leave_report_without_the_erp(self):
         self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
@@ -1727,6 +1759,80 @@ class TestHrDashboard(FrappeTestCase):
         ):
             with self.assertRaises(frappe.PermissionError):
                 run_as_user(OUTSIDER, lambda: method(**args))
+
+    def test_the_certificate_carries_hrs_signature_and_seal(self):
+        from PIL import Image
+
+        def picture(data):
+            return Image.open(io.BytesIO(base64.b64decode(data.split(",")[1])))
+
+        def as_hr(method, *args, **values):
+            return run_as_user(HR, lambda: method(*args, **values))
+
+        save = hr_letter_settings.save_image
+        png = base64.b64encode(make_image_bytes("PNG")).decode()
+        jpg = base64.b64encode(make_image_bytes("JPEG", "red")).decode()
+        gif = base64.b64encode(make_image_bytes("GIF")).decode()
+        svg = base64.b64encode(b"<svg onload='alert(1)'/>").decode()
+        for image, content in (
+            ("signature", gif),
+            ("signature", svg),
+            ("signature", "not base64"),
+            ("modified_by", png),
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                as_hr(save, image, content)
+        large = io.BytesIO()
+        Image.new("RGB", (3000, 1500)).save(large, format="PNG")
+        saved = as_hr(save, "seal", base64.b64encode(large.getvalue()).decode())
+        self.assertEqual(picture(saved["seal"]).size, (800, 400))
+        self.assertEqual(saved["signature"], "")
+
+        name = "HR-EMP-SIGNED"
+        self.crm.lead_answers["get_hr_doc"] = lambda **_asked: {
+            "doc": {
+                "name": name,
+                "employee_name": "Asha Rao",
+                "designation": "Accountant",
+                "status": "Left",
+                "date_of_joining": "2024-01-04",
+                "relieving_date": "2026-12-24",
+            },
+            "permissions": {"save": True},
+        }
+        when = {"name": name, "issued_on": "2026-12-29"}
+        as_hr(save, "seal", "")
+        self.assertFalse(as_hr(hr_experience.get_certificate, name)["can_sign"])
+        as_hr(save, "signature", png)
+        images = as_hr(save, "seal", jpg)
+        self.assertEqual(picture(images["seal"]).format, "PNG")
+        self.assertEqual(as_hr(hr_letter_settings.get_settings), images)
+        self.assertTrue(as_hr(hr_experience.get_certificate, name)["can_sign"])
+
+        # as the page's requests say it
+        for signed, shown in (("1", True), ("0", False)):
+            html = as_hr(hr_experience.preview_certificate, **when, signed=signed)
+            for image in images.values():
+                self.assertEqual(image in html, shown)
+        with patch(
+            "helpdesk.api.hr_experience.document_file",
+            side_effect=lambda html, title: (f"{title}.pdf", html.encode()),
+        ):
+            as_hr(hr_experience.certificate_pdf, **when, signed="1")
+        self.assertIn(images["signature"].encode(), frappe.response.filecontent)
+
+        # someone who only looks gets it unsigned
+        with patch("helpdesk.api.hr_experience.allows", return_value=False):
+            html = as_hr(hr_experience.preview_certificate, **when, signed="1")
+            self.assertNotIn(images["signature"], html)
+            self.assertFalse(as_hr(hr_experience.get_certificate, name)["can_sign"])
+
+        for method in (
+            hr_letter_settings.get_settings,
+            lambda: save("signature", png),
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(WORKER, method)
 
     def test_letter_numbers_count_apart_and_again_each_year(self):
         def issue(letter, name, year, created="2026-01-01"):

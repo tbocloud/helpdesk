@@ -16,7 +16,7 @@
       >
         <img
           v-if="picture && broken !== modelValue"
-          :src="fileLink"
+          :src="link"
           :alt="label"
           class="size-20 rounded-lg border border-outline-gray-2 object-cover"
           @error="broken = modelValue"
@@ -68,16 +68,12 @@
 
 <script setup lang="ts">
 import { __ } from "@/translation";
-import { errorText } from "@/utils";
-import { Button, createResource } from "frappe-ui";
+import { Button } from "frappe-ui";
 import { computed, ref } from "vue";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideUpload from "~icons/lucide/upload";
-import { fileLink } from "./hrRecord";
-
-const MAX_BYTES = 10 * 1024 * 1024;
-// the pictures the hub opens in the browser (leads.py PHOTO_TYPES)
-const PICTURES = "image/jpeg,image/png,image/webp";
+import { fileLink, fileNameOf } from "./hrRecord";
+import { PICTURES, useHrFile } from "./useHrFile";
 
 const props = defineProps<{
   modelValue: string | null;
@@ -95,49 +91,15 @@ const emit = defineEmits<{
 }>();
 
 const picker = ref<HTMLInputElement | null>(null);
-const error = ref("");
 const picture = computed(() => props.fieldtype === "Attach Image");
 /** the picture that couldn't be shown: its name shows instead */
 const broken = ref<string | null>(null);
 
-const fileName = computed(() =>
-  decodeURIComponent((props.modelValue ?? "").split("/").pop() ?? "")
+const fileName = computed(() => fileNameOf(props.modelValue ?? ""));
+const link = computed(() => fileLink(props.modelValue ?? ""));
+
+const { error, upload, send } = useHrFile(
+  () => props,
+  (url) => emit("update:modelValue", url)
 );
-const link = computed(() => fileLink(props.modelValue ?? "", fileName.value));
-
-const upload = createResource({
-  url: "helpdesk.api.hr_actions.attach_hr_file",
-  onSuccess(data: { file_url: string }) {
-    emit("update:modelValue", data.file_url);
-  },
-  onError(e: unknown) {
-    error.value = errorText(e, __("The ERP site didn't take the file."));
-  },
-});
-
-function send(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  error.value = "";
-  if (!file) return;
-  if (file.size > MAX_BYTES) {
-    error.value = __("A file can be at most 10 MB.");
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = () => {
-    upload.submit({
-      doctype: props.doctype,
-      name: props.name || undefined,
-      fieldname: props.fieldname,
-      filename: file.name,
-      content_base64: String(reader.result).split(",")[1] ?? "",
-    });
-  };
-  reader.onerror = () => {
-    error.value = __("Couldn't read that file.");
-  };
-  reader.readAsDataURL(file);
-}
 </script>

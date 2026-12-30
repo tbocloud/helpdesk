@@ -5,8 +5,46 @@
 import type { Metric } from "@/components/drill";
 import { __ } from "@/translation";
 import type { ReviewCard } from "../ReviewCards.vue";
+import type { ReportSection } from "../reportSections";
 import { dayjs } from "frappe-ui";
 import { formatCount, formatMoney } from "@/pages/content/boost";
+
+export type SectionKey =
+  | "summary"
+  | "receivables"
+  | "billing"
+  | "costs"
+  | "cash"
+  | "review";
+/** The report's sections, as helpdesk.api.finance_report.SECTIONS. */
+export const SECTIONS: ReportSection<SectionKey>[] = [
+  { key: "summary", label: __("Summary"), about: __("The period's totals") },
+  {
+    key: "receivables",
+    label: __("Receivables"),
+    about: __("Who owes what, and expected collections"),
+  },
+  {
+    key: "billing",
+    label: __("Quotes & invoices"),
+    about: __("Quotations and invoices raised"),
+  },
+  {
+    key: "costs",
+    label: __("Payroll & expenses"),
+    about: __("Salaries, spending and unpaid supplier bills"),
+  },
+  {
+    key: "cash",
+    label: __("Cash flow"),
+    about: __("Money in and out, and account balances"),
+  },
+  {
+    key: "review",
+    label: __("Review"),
+    about: __("This period against the one before"),
+  },
+];
 
 export type Bucket = "not_due" | "0_30" | "31_60" | "61_90" | "90_plus";
 export const BUCKETS: Bucket[] = [

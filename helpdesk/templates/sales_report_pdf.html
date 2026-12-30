@@ -571,6 +571,7 @@
     <div class="cover-by">{{ _("Prepared by")|e }} <b>{{ generated_by|e }}</b> &nbsp;·&nbsp; {{ _("Generated {0}").format(generated_on)|e }}</div>
     <div class="cover-key">{% for label, tone in c.key %}<span class="k"><span class="dot {{ tone }}-fill"></span>{{ label|e }}</span>{% endfor %}</div>
   </div>
+  {% if c.tiles %}
   <div class="cover-panel">
     {% for t in c.tiles %}
     <div class="cover-tile" style="top: {{ 22 + loop.index0 * 112 }}px; left: {{ 22 if loop.index0 is even else 198 }}px">
@@ -591,9 +592,11 @@
     </div>
     {% endfor %}
   </div>
+  {% endif %}
   </div>
 </div>
 
+{% if deck.glance %}
 <!-- at a glance -->
 {% set g = deck.glance %}
 {% call slide(g.title, g.lede) %}
@@ -687,7 +690,9 @@
   </tr>
 </table>
 {% endcall %}
+{% endif %}
 
+{% if deck.stages %}
 <!-- leads by stage -->
 {% set st = deck.stages %}
 {% call slide(_("Leads by stage"), st.lede) %}
@@ -747,8 +752,9 @@
   </tr>
 </table>
 {% endcall %}
+{% endif %}
 
-{% if deck.head %}
+{% if deck.sales %}
 <!-- the money -->
 {% set sv = deck.sales %}
 {% call slide(_("Sales value"), sv.lede) %}
@@ -822,7 +828,9 @@
   </tr>
 </table>
 {% endcall %}
+{% endif %}
 
+{% if deck.team_pages %}
 <!-- each salesperson's month -->
 {% for page in deck.team_pages %}
 {% call slide(_("Team performance"), _("One card per salesperson, most invoiced first.")) %}
@@ -870,6 +878,7 @@
 {% endfor %}
 {% endif %}
 
+{% if deck.targets %}
 <!-- targets against what was reached -->
 {% set tg = deck.targets %}
 {% for page in (tg.pages or [None]) %}
@@ -926,7 +935,9 @@
 {% endif %}
 {% endcall %}
 {% endfor %}
+{% endif %}
 
+{% if deck.board %}
 <!-- the deal board -->
 {% set bd = deck.board %}
 {% for page in bd.pages %}
@@ -970,7 +981,9 @@
 {% endif %}
 {% endcall %}
 {% endfor %}
+{% endif %}
 
+{% if deck.notes %}
 <!-- what the numbers say -->
 {% set nt = deck.notes %}
 {% for page in nt.pages %}
@@ -1005,6 +1018,7 @@
 {% endif %}
 {% endcall %}
 {% endfor %}
+{% endif %}
 
 {% if brand.letter_head_footer %}
 <!-- the closing slide -->

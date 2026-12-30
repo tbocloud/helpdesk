@@ -69,11 +69,13 @@ def get_part(part: str, month: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def export_pdf(month: str | None = None):
-    """Every part as slides, for the same month as the page."""
+def export_pdf(month: str | None = None, sections: str | None = None):
+    """Every part as slides, for the same month as the page; `sections`
+    ("finance,sales") keeps to those."""
     require_access()
+    picked = slides.read_sections(sections, PARTS)
     first = month_start(month)
-    parts = [read_part(key, first) for key in PARTS]
+    parts = [read_part(key, first) for key in PARTS if key in picked]
     slides.send_deck(
         ceo_deck(parts, month_label(first)),
         _("CEO report"),
@@ -794,7 +796,9 @@ def ceo_deck(parts: list[dict], month: str) -> "slides.Deck":
     deck.cover(
         title,
         month,
-        _("Finance, sales, people, projects and support on a few pages."),
+        _("Finance, sales, people, projects and support on a few pages.")
+        if len(parts) == len(PARTS)
+        else " · ".join(p["title"] for p in parts),
         hero,
     )
     labels = tone_labels()

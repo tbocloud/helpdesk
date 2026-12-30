@@ -15,13 +15,14 @@
           :tooltip="
             client
               ? __(
-                  'Download this report, with {0}\'s Client report, as a PDF',
+                  'Choose the sections and download them, with {0}\'s Client report, as a PDF',
                   [client]
                 )
-              : __('Download this report as a PDF')
+              : __('Choose the sections and download them as a PDF')
           "
           :disabled="!data"
-          @click="downloadPdf"
+          aria-haspopup="dialog"
+          @click="choosing = true"
         >
           <template #prefix
             ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -148,6 +149,15 @@
       </div>
     </div>
 
+    <ChooseSectionsDialog
+      v-model:open="choosing"
+      kind="pdf"
+      :sections="SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="downloadPdf"
+    />
+
     <SlideOver
       v-model:open="drillOpen"
       :title="drill?.title ?? ''"
@@ -178,6 +188,11 @@ import { metricSummary, tileMetric, type Metric } from "@/components/drill";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SlideOver from "@/components/SlideOver.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
+import ChooseSectionsDialog from "@/pages/reports/ChooseSectionsDialog.vue";
+import {
+  sectionParams,
+  useReportSections,
+} from "@/pages/reports/reportSections";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, FormControl } from "frappe-ui";
@@ -192,13 +207,12 @@ import {
   buildDrill,
   customPeriod,
   monthLabel,
+  SECTIONS,
   type DmReport,
   type Drill,
   type DrillSpec,
+  type SectionKey,
 } from "./dmReport";
-
-type Section = "all" | "department" | "clients" | "team";
-const SECTIONS: Section[] = ["all", "department", "clients", "team"];
 
 const route = useRoute();
 const router = useRouter();
@@ -235,12 +249,6 @@ function periodParams(): Record<string, string> {
     ? { from_date: customFrom.value, to_date: customTo.value }
     : { month: month.value };
 }
-const section = ref<Section>(
-  SECTIONS.includes(route.query.section as Section)
-    ? (route.query.section as Section)
-    : "all"
-);
-
 // one client, or "" for all of them (Section 2 only, with the client's Meta insights;
 // Sections 1 and 3 stay department-wide)
 const client = ref(String(route.query.client ?? ""));
@@ -251,16 +259,30 @@ const report = createResource({
   auto: true,
 });
 const data = computed(() => report.data as DmReport | undefined);
+const {
+  section,
+  shown,
+  shows,
+  showSections,
+  tabs: sectionOptions,
+  sectionQuery,
+} = useReportSections(SECTIONS, {
+  counts: () => ({
+    clients: data.value ? shownClients.value.length : null,
+    team: data.value?.team.length,
+  }),
+});
+const choosing = ref(false);
 watch(data, (d) => (customPeriod.value = Boolean(d?.custom)));
 
-watch([month, customFrom, customTo, section, client], () => {
+watch([month, customFrom, customTo, sectionQuery, client], () => {
   router.replace({
     query: {
       month: month.value,
       ...(month.value === CUSTOM
         ? { from: customFrom.value, to: customTo.value }
         : {}),
-      section: section.value,
+      ...sectionQuery.value,
       ...(client.value ? { client: client.value } : {}),
     },
   });
@@ -315,22 +337,11 @@ const monthOptions = computed(() => [
   { label: __("Custom dates"), value: CUSTOM },
 ]);
 
-const sectionOptions = computed(() => [
-  { value: "all", label: __("All sections") },
-  { value: "department", label: __("Department") },
-  {
-    value: "clients",
-    label: __("Clients"),
-    count: data.value ? shownClients.value.length : null,
-  },
-  { value: "team", label: __("Team"), count: data.value?.team.length ?? null },
-]);
-
-const shows = (key: Exclude<Section, "all">) =>
-  section.value === "all" || section.value === key;
-
-function downloadPdf() {
-  const params = new URLSearchParams(periodParams());
+function downloadPdf(keys: SectionKey[]) {
+  const params = new URLSearchParams({
+    ...periodParams(),
+    ...sectionParams(keys, SECTIONS),
+  });
   if (client.value) params.set("customer", client.value);
   window.open(
     `/api/method/helpdesk.api.dm_report.export_pdf?${params}`,

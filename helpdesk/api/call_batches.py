@@ -1,6 +1,6 @@
 """Today's calls: the batch of leads a salesperson must call in the current time slot
 (docs/leads.md, "Today's calls"). Thin proxies to TBO Smart's hub leads API
-(`get_my_calls`, `get_member_calls`, `get_next_batch`, `record_call_outcome`, `get_call_batches_report`, and the
+(`get_my_calls`, `get_member_calls`, `get_member_call_history`, `get_next_batch`, `record_call_outcome`, `get_call_batches_report`, and the
 managers' call plans `get_call_plans`, `save_call_plan`); the ERP site decides the batches, the
 rules and the outcomes."""
 
@@ -74,6 +74,35 @@ def get_member_calls(user: str) -> dict:
     )
     if result is None:
         return {"available": False, "enabled": False}
+    return {"available": True, **result}
+
+
+@frappe.whitelist()
+def get_member_call_history(
+    user: str,
+    department: str,
+    from_date: str,
+    to_date: str,
+    with_calls: int | str = 0,
+) -> dict:
+    """The leads handed to a member of `department` on past days and how many they called
+    (TBO Smart's `get_member_call_history`): `totals` and `days`, newest first, and with
+    `with_calls` each lead with how its call went. The ERP site checks who may see it and how
+    long the period may be. `available` is false while the ERP site is older than this."""
+    require_leads()
+    result = call_if_deployed(
+        "get_member_call_history",
+        user=(user or "").strip(),
+        department=department,
+        from_date=str(getdate(from_date)),
+        to_date=str(getdate(to_date)),
+        with_calls=cint(with_calls),
+        permission_message=_(
+            "Only managers, department heads and viewers can see someone's calls."
+        ),
+    )
+    if result is None:
+        return {"available": False}
     return {"available": True, **result}
 
 

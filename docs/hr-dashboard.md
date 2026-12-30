@@ -315,15 +315,21 @@ table's record ID opens it (the small icon beside it still opens the record on t
   defaults, and rows can be removed. A Link field to a small setup record keeps **New
   <doctype>** (`HrRecordDialog.vue`, the same form in a dialog, then picked). A doctype named by
   hand asks its name first.
-- **An Employee's photo and profile** (asked for on 2026-12-27). HRMS draws its Profile tab with
-  a Vue component of the desk (`hrms.employee_profile`), which the hub showed as an empty text
-  box. The hub draws its own there (`HrEmployeeProfile.vue`): the photo, job details (with the
-  manager's name) and contact details, only those the person may read; they are changed on the
-  other tabs. Any other `Vue Component` field, and a section or tab left with nothing to show (a
-  new employee's Profile), is left out. The **photo** can be attached there and among the
-  Details, then saved with the record: a JPG, PNG or WebP (`HrAttachField.vue` shows an Attach
-  Image field's picture). It needs TBO Smart's API v1.59: the desk hides the field, and an older
-  one neither sends nor saves it, so the photo doesn't show.
+- **An Employee's photo and profile** (asked for on 2026-12-27, redesigned on 2026-12-30). A
+  saved employee's page opens with the dark `bg-hero` panel (`HrEmployeeHero.vue`), over every
+  tab: the photo, name, status, designation, **Send email** (company email, else personal),
+  employee ID, department, branch and time with us (to the relieving date once Left). The page
+  header then holds only the way back and the actions. HRMS draws its Profile tab with a Vue
+  component of the desk (`hrms.employee_profile`); the hub draws its own there
+  (`HrEmployeeProfile.vue`): cards for the job details, the manager (a link to their page) and
+  contact, only what the person may read. A field still empty that they may change shows
+  **Add**, which opens its tab with the cursor in it. Any other `Vue Component` field, and a
+  section or tab left with nothing to show (a new employee's Profile), is left out. The
+  **photo** is changed or removed with the camera button on it, or among the Details, then saved
+  with the record: a JPG, PNG or WebP (`useHrFile.ts` sends it, for the panel and
+  `HrAttachField.vue`, which shows an Attach Image field's picture). It needs TBO Smart's API
+  v1.59: the desk hides the field, and an older one neither sends nor saves it, so the photo
+  doesn't show. Going to another record with unsaved changes asks first, as leaving does.
 - **What can be done** follows `permissions` and `workflow` from the ERP site: **Save** a new
   record or a changed draft, **Submit** a saved draft, **Update** a submitted record's fields
   allowed on submit; under ⋯ **Cancel** (asks first), **Amend** a cancelled one (a new draft
@@ -707,6 +713,9 @@ on 2026-12-19: one month's leave for every employee, in one table.
 - **Download PDF** (`hr_leave.export_leave_report`, with `employee` when one is picked): the
   reports' 16:9 slide deck (`helpdesk/report_slides.py`): a cover with the three figures, then
   the table, eight employees a slide, each one's leave dates under their days.
+- **Sections**: Summary (the three figures), Leave taken and Balances (the table's columns), as
+  tabs and in *Choose sections* (`docs/sales-reports.md`; `hr_leave.REPORT_SECTIONS`). In the
+  PDF the Summary is the cover's figures.
 
 ## Work anniversary notices
 
@@ -787,6 +796,24 @@ the offer and appointment letters).
   company mailbox closes when they leave. The attached PDFs are the record of what was issued;
   the hub keeps only the serial number. Both need edit access here and to the Employee there.
 
+#### HR's signature and the company seal
+
+Asked for on 2026-12-30. **Settings → Letter signature** (`LetterSignature.vue`,
+`helpdesk/api/hr_letter_settings.py`) holds one signature and one seal, a PNG or JPG each. They
+print side by side in the space above **HR Department** on the experience certificate: in the
+preview, the PDF, the saved copy and the email.
+
+- Admins, Agent Managers and HR Managers (`can_onboard`) set them. The certificate's page links
+  there with **Add signature and seal**.
+- **Include signature and seal** on the certificate is ticked to start with; without it the space
+  stays blank to sign by hand. Only those who can edit in HR's steps (`hr-steps`), who can save and
+  send the certificate, get them printed; the server leaves them out for anyone else.
+- They are kept as data URIs in the Single **HD HR Letter Settings**, not as Files, so a signature
+  has no address to open and moving files to the bucket doesn't touch it. The upload is turned
+  upright, made at most 800 px and saved again as a PNG, which drops a photo's metadata.
+- A PDF holds its own copy, so changing or removing an image leaves what was issued as it was.
+  Issuing a certificate again uses the images set then.
+
 ### Letters' serial numbers
 
 Asked for on 2026-12-29. An appointment letter is numbered `TBO/AL/26/0001` and an experience
@@ -822,8 +849,9 @@ an applicant's interviews and open offer, a job offer filled from the applicant,
 letter (only what is filled in, nothing run), an accountant's duties, not ready before its duties
 are written, its text edited for one offer, and its PDF; the appointment letter for each role,
 edited and sent only once the offer is accepted; the experience certificate only for someone who
-left, saved on their record and emailed; their serial numbers, counted apart and again each year; a
-new interview refused without an interviewer;
+left, saved on their record and emailed, with HR's signature and seal when asked and allowed;
+who sets those, and what they may be; the letters' serial numbers, counted apart and again each
+year; a new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
 (the hub account made from the record: `test_employee_onboarding.py`);

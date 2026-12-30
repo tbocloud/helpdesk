@@ -29,6 +29,7 @@ import LucideTrophy from "~icons/lucide/trophy";
 import LucideUserPlus from "~icons/lucide/user-plus";
 import LucideUsers from "~icons/lucide/users";
 import LucideWallet from "~icons/lucide/wallet";
+import type { ReportSection } from "../reportSections";
 import type { Observation } from "../sales/salesReport";
 
 export type PartKey = "finance" | "sales" | "people" | "projects" | "support";
@@ -58,37 +59,39 @@ export interface CeoPart {
 }
 
 /** The parts in the page's order, each with the report its figures come from. */
-export const PARTS: {
-  key: PartKey;
-  title: string;
+export const PARTS: (ReportSection<PartKey> & {
   icon: Component;
   linkLabel: string;
   link: (month: string) => RouteLocationRaw;
-}[] = [
+})[] = [
   {
     key: "finance",
-    title: __("Finance"),
+    label: __("Finance"),
+    about: __("Invoices, collections, costs and cash"),
     icon: LucideLandmark,
     linkLabel: __("Open Finance report"),
     link: (month) => ({ name: "FinanceReport", query: { month } }),
   },
   {
     key: "sales",
-    title: __("Sales"),
+    label: __("Sales"),
+    about: __("Leads, meetings, proposals and wins"),
     icon: LucideTrendingUp,
     linkLabel: __("Open Sales Head report"),
     link: (month) => ({ name: "SalesHeadReport", query: { month } }),
   },
   {
     key: "people",
-    title: __("People (HR)"),
+    label: __("People (HR)"),
+    about: __("Performance, hours and leave"),
     icon: LucideUsers,
     linkLabel: __("Open HR report"),
     link: (month) => ({ name: "HrReport", query: { month } }),
   },
   {
     key: "projects",
-    title: __("Projects"),
+    label: __("Projects"),
+    about: __("Progress, delays and payments"),
     icon: LucideFolderKanban,
     linkLabel: __("Open Project report"),
     link: (month) => ({
@@ -102,7 +105,8 @@ export const PARTS: {
   },
   {
     key: "support",
-    title: __("Support"),
+    label: __("Support"),
+    about: __("Tickets and SLA"),
     icon: LucideTicket,
     linkLabel: __("Open tickets"),
     link: () => ({ name: "TicketsAgent" }),

@@ -108,6 +108,26 @@
                   </dd>
                 </div>
               </dl>
+              <Checkbox
+                v-if="start.data.can_sign"
+                :label="__('Include signature and seal')"
+                :model-value="signed"
+                @update:model-value="(on: boolean) => (signed = !!on)"
+              />
+              <Button
+                v-if="start.data.can_set_signature"
+                class="w-fit"
+                :label="
+                  start.data.can_sign
+                    ? __('Change signature or seal')
+                    : __('Add signature and seal')
+                "
+                @click="openSignature"
+              >
+                <template #prefix>
+                  <LucideSignature class="size-4" aria-hidden="true" />
+                </template>
+              </Button>
               <p class="text-p-sm text-ink-gray-6">
                 {{
                   __(
@@ -132,7 +152,7 @@
       v-model:open="sendOpen"
       :name="name"
       :draft="start.data!.draft"
-      :values="{ issued_on: issuedOn, title }"
+      :values="letterValues"
       kind="experience"
       @sent="draw"
     />
@@ -141,15 +161,27 @@
 
 <script setup lang="ts">
 import LayoutHeader from "@/components/LayoutHeader.vue";
+import {
+  setActiveSettingsTab,
+  showSettingsModal,
+} from "@/components/Settings/settingsModal";
 import { useGoBack } from "@/composables/goBack";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
-import { Button, createResource, dayjs, FormControl, toast } from "frappe-ui";
+import {
+  Button,
+  Checkbox,
+  createResource,
+  dayjs,
+  FormControl,
+  toast,
+} from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import LucideArrowLeft from "~icons/lucide/arrow-left";
 import LucideDownload from "~icons/lucide/download";
 import LucidePaperclip from "~icons/lucide/paperclip";
 import LucideSend from "~icons/lucide/send";
+import LucideSignature from "~icons/lucide/signature";
 import HrLetterPreview from "./HrLetterPreview.vue";
 import HrSendOfferDialog from "./HrSendOfferDialog.vue";
 import type { EmailDraft } from "./hrOffer";
@@ -163,6 +195,9 @@ type Certificate = {
   title: string;
   issued_on: string;
   can_save: boolean;
+  /** there is a signature or seal, and they may use it */
+  can_sign: boolean;
+  can_set_signature: boolean;
   draft: EmailDraft;
 };
 
@@ -178,11 +213,14 @@ const TITLES = [
 
 const issuedOn = ref("");
 const title = ref("");
+const signed = ref(true);
 const start = createResource<Certificate>({
   url: "helpdesk.api.hr_experience.get_certificate",
   params: { name: props.name },
   auto: true,
   onSuccess(data: Certificate) {
+    // read again after a change of signature, which keeps what was typed
+    if (issuedOn.value) return draw();
     issuedOn.value = data.issued_on;
     title.value = data.title;
   },
@@ -198,11 +236,12 @@ const facts = computed(() => {
   ];
 });
 
-const values = () => ({
-  name: props.name,
+const letterValues = computed(() => ({
   issued_on: issuedOn.value,
   title: title.value,
-});
+  signed: start.data?.can_sign && signed.value ? "1" : "0",
+}));
+const values = () => ({ name: props.name, ...letterValues.value });
 const preview = createResource<string>({
   url: "helpdesk.api.hr_experience.preview_certificate",
   makeParams: values,
@@ -213,7 +252,15 @@ function draw() {
   // a failure shows above the certificate
   preview.fetch().catch(() => {});
 }
-watch([issuedOn, title], () => issuedOn.value && draw());
+watch([issuedOn, title, signed], () => issuedOn.value && draw());
+
+function openSignature() {
+  setActiveSettingsTab("Letter signature");
+  showSettingsModal.value = true;
+}
+watch(showSettingsModal, (open) => {
+  if (!open && start.data) start.reload();
+});
 
 const saving = createResource({
   url: "helpdesk.api.hr_experience.save_certificate",
