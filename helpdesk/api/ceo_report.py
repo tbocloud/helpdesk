@@ -1,19 +1,31 @@
-"""The CEO report (docs/ceo-report.md): one month of the whole business on a page. Finance,
-sales, people, projects and support, each with its number cards against the month before,
-what needs a decision and what is going well, and the same as slides.
+"""The CEO report (docs/ceo-report.md): one month of the whole business on a page. Sales,
+accounts, HR, projects, support and marketing, each with one headline figure, its number
+cards against the month before and its charts; the Scoreboard's top performers; and the
+departments as slides.
 
 It counts nothing of its own that another report already counts: each part asks that
 report (`get_report`, `get_head_report`), so its access rules hold and its figures are the
 same. The page reads the parts side by side; one the ERP site refuses, or that is slow,
 never holds up the rest, and says why instead of showing 0."""
 
+from collections import Counter
+
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Count
-from frappe.utils import cint, flt, get_last_day, getdate
+from frappe.query_builder.functions import Count, Date
+from frappe.utils import cint, flt, formatdate, get_last_day, getdate
 
+from helpdesk import customer_health
 from helpdesk import report_slides as slides
-from helpdesk.api import finance_report, hr_report, project_report, sales_report
+from helpdesk.api import (
+    dm_report,
+    finance_report,
+    hr_recruitment,
+    hr_report,
+    leads,
+    project_report,
+    sales_report,
+)
 from helpdesk.api.dashboard import HelpdeskDashboard
 from helpdesk.api.dm_report import (
     month_label,
@@ -22,6 +34,7 @@ from helpdesk.api.dm_report import (
     pct,
     previous_period,
 )
+from helpdesk.api.team_dashboard import get_team_dashboard
 from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.project_report_rules import OPEN_STATES
@@ -33,8 +46,12 @@ COVER_WATCH, COVER_LOW = 3, 1
 ONE_CLIENT_PCT = 40
 # tickets resolved within SLA under this need a look
 SLA_WATCH_PCT = 80
-# names listed in a sentence, and projects listed one by one
+# posts published on time under this need a look
+POSTS_WATCH_PCT = 80
+# names listed in a sentence, projects listed one by one, and places on a podium
 NAMES = 3
+# bars in a chart of clients, costs or departments; the rest of a longer list is left out
+BARS = 8
 GOOD, WATCH, BAD = "success", "warning", "danger"
 
 
@@ -61,11 +78,47 @@ def require_access():
 @frappe.whitelist()
 def get_part(part: str, month: str | None = None) -> dict:
     """One department's month (`month` "2026-12", this month when not given): {key, title,
-    available, reason, status, cards, notes, months}."""
+    available, reason, status, ring, cards, notes, charts, top, month, months}."""
     require_access()
     if part not in PARTS:
         frappe.throw(_("Unknown part of the report."), frappe.ValidationError)
-    return {**read_part(part, month_start(month)), "months": offered_months()}
+    first = month_start(month)
+    return {
+        **read_part(part, first),
+        "month": str(first)[:7],
+        "months": offered_months(),
+    }
+
+
+@frappe.whitelist()
+def get_scoreboard(month: str | None = None) -> dict:
+    """The month's top performers, as the Scoreboard ranks them: `top` (the first three who
+    did enough work to count), `departments` (the best of each one, from the same ranking,
+    so the two never disagree) and `champions` (this year's, month by month, as kept when
+    each month closed). Only the best are named: nobody's low place is sent."""
+    require_access()
+    first = month_start(month)
+    board = get_team_dashboard(period="month", day=str(first))
+    ranked = [
+        {k: person[k] for k in ("user", "name", "score", "department")}
+        for person in board["people"]
+        if person["eligible"]
+    ]
+    best = {}
+    for person in ranked:
+        if person["department"]:
+            best.setdefault(person["department"], person)
+    return {
+        "month": str(first)[:7],
+        "closed": board["period"]["closed"],
+        "top": ranked[:NAMES],
+        "departments": list(best.values()),
+        "champions": [
+            {"month": h["start"][:7], **{k: h[k] for k in ("user", "name", "score")}}
+            for h in reversed(board["history"])
+            if h["period_type"] == "Month"
+        ],
+    }
 
 
 @frappe.whitelist()
@@ -93,12 +146,14 @@ def read_part(key: str, first) -> dict:
         "available": True,
         "reason": None,
         "status": None,
+        "ring": None,
         "cards": [],
         "notes": [],
-        "chart": None,
+        "charts": [],
+        "top": None,
     }
     try:
-        part["cards"], part["notes"], part["chart"] = PARTS[key](getdate(first))
+        part.update(PARTS[key](getdate(first)))
     except (LeadsError, frappe.PermissionError) as e:
         # frappe.throw queued the message for a toast; the part shows it in place
         frappe.clear_last_message()
@@ -111,6 +166,16 @@ def read_part(key: str, first) -> dict:
 
 class PartUnavailable(Exception):
     """The report behind a part has no figures, with the reason to show."""
+
+
+def asked(read) -> tuple:
+    """(`read()`'s answer, None), or (None, why) when that report refuses: for a figure a
+    part can do without."""
+    try:
+        return read(), None
+    except (LeadsError, frappe.PermissionError) as e:
+        frappe.clear_last_message()
+        return None, str(e)
 
 
 def unavailable(part: dict, reason: str) -> dict:
@@ -138,17 +203,41 @@ def card(
         "tone": tone,
         "delta": round(flt(now) - flt(before), 2) if changed else None,
         "delta_text": _("{0} last month").format(text(before)) if changed else None,
+        "now": flt(now) if changed else None,
+        "before": flt(before) if changed else None,
+        "before_text": text(before) if changed else None,
     }
 
 
-def chart(title: str, rows: list[tuple], text=str) -> dict:
-    """The bars under a department's cards on its slide, from (label, value) rows; a row
-    of nothing is left out."""
+def ring(value, label: str) -> dict | None:
+    """A department's headline figure out of 100, drawn as a ring; None without one."""
+    return (
+        None
+        if value is None
+        else {"percent": round(min(max(flt(value), 0), 100)), "label": label}
+    )
+
+
+def chart(key, title, rows: list[tuple], text=str, kind="bars", empty="", note=""):
+    """A chart under a department's cards, from (label, value, tone) rows; blue without a
+    tone. A row of nothing is left out. `kind` is "bars", or "donut" for the parts of one
+    whole. `empty` says why there is nothing to draw. The slide shows a part's first one."""
     return {
+        "key": key,
         "title": title,
+        "kind": kind,
         "rows": [
-            (label, value, text(value)) for label, value in rows if flt(value) > 0
+            {
+                "label": row[0],
+                "value": flt(row[1]),
+                "text": text(row[1]),
+                "tone": row[2] if len(row) > 2 else "info",
+            }
+            for row in rows
+            if flt(row[1]) > 0
         ],
+        "empty": empty or _("Nothing to count this month."),
+        "note": note,
     }
 
 
@@ -167,7 +256,7 @@ def some(names: list[str]) -> str:
     return _("{0} and {1} more").format(listed, rest) if rest > 0 else listed
 
 
-def finance(first) -> tuple[list, list, dict]:
+def finance(first) -> dict:
     report = finance_report.get_report(month=str(first)[:7])
     if not report["available"]:
         raise PartUnavailable(report["message"])
@@ -336,19 +425,67 @@ def finance(first) -> tuple[list, list, dict]:
                 GOOD,
             )
         )
-    bars = chart(
-        _("Money this month"),
-        [
-            (_("Invoiced"), s["invoiced"]),
-            (_("Collected"), s["collected"]),
-            (_("Payroll and expenses"), costs),
-        ],
-        m,
-    )
-    return cards, notes, bars
+    labels = finance_report.bucket_labels()
+    clients = sorted(report["receivables"], key=lambda r: -flt(r["invoiced"]))
+    spent = [
+        (_("Payroll"), s["payroll"]),
+        *(
+            (c["category"], c["amount"])
+            for c in (report.get("expenses") or {}).get("by_category") or []
+        ),
+    ]
+    charts = [
+        chart(
+            "money",
+            _("Money this month"),
+            [
+                (_("Invoiced"), s["invoiced"]),
+                (_("Collected"), s["collected"]),
+                (_("Payroll and expenses"), costs),
+            ],
+            m,
+        ),
+        chart(
+            "owed",
+            _("Money owed, by how late it is"),
+            [
+                (
+                    labels[key],
+                    sum(flt((r["buckets"] or {}).get(key)) for r in clients),
+                    finance_report.BUCKET_TONES.get(key, BAD),
+                )
+                for key in finance_report.BUCKETS
+            ],
+            m,
+            empty=_("No client owes anything."),
+        ),
+        chart(
+            "clients",
+            _("Top clients by invoicing"),
+            [
+                (finance_report.client_name(r), r["invoiced"], GOOD)
+                for r in clients[:BARS]
+            ],
+            m,
+            empty=_("Nothing was invoiced this month."),
+        ),
+        chart(
+            "spent",
+            _("Where the money went"),
+            sorted(spent, key=lambda row: -flt(row[1]))[:BARS],
+            m,
+            empty=_("No costs are recorded for this month yet."),
+        ),
+    ]
+    return {
+        "ring": ring(collected, _("of invoicing collected")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+    }
 
 
-def sales(first) -> tuple[list, list, dict]:
+def sales(first) -> dict:
     report = sales_report.get_head_report(month=str(first)[:7], brief=1)
     s, before, deals = report["summary"], report["previous"] or {}, report["money"]
     win_rate = pct(s["won"], s["won"] + s["lost_month"])
@@ -431,8 +568,12 @@ def sales(first) -> tuple[list, list, dict]:
         )
     if not s["won"]:
         notes.append(note(_("No deal was won this month."), WATCH))
-    best = max(report["team"], key=lambda r: r["won"], default=None)
-    if best and best["won"]:
+    sellers = sorted(
+        (r for r in report["team"] if r["won"]),
+        key=lambda r: (-r["won"], r["full_name"]),
+    )
+    if sellers:
+        best = sellers[0]
         notes.append(
             note(
                 _("{0} won the most deals: {1}.").format(
@@ -441,20 +582,75 @@ def sales(first) -> tuple[list, list, dict]:
                 GOOD,
             )
         )
-    bars = chart(
-        _("From new lead to won"),
-        [
-            (_("New leads"), s["new"]),
-            (_("Meetings held"), s["meetings"]),
-            (_("Proposals sent"), s["proposals"]),
-            (_("Deals won"), s["won"]),
-        ],
-        n,
-    )
-    return cards, notes, bars
+    overview = lead_overview(first)
+    charts = [
+        chart(
+            "funnel",
+            _("From new lead to won"),
+            [
+                (_("New leads"), s["new"]),
+                (_("Meetings held"), s["meetings"]),
+                (_("Proposals sent"), s["proposals"]),
+                (_("Deals won"), s["won"], GOOD),
+            ],
+            n,
+        ),
+        chart(
+            "stages",
+            _("Pipeline by stage"),
+            [
+                (_(row["stage"]), row["count"])
+                for row in report["pipeline"]
+                if row["type"] in sales_report.WORKING_TYPES
+            ],
+            n,
+            empty=_("No leads are being worked."),
+        ),
+        chart(
+            "lost",
+            _("Why deals were lost"),
+            [
+                (
+                    _(row["reason"]) if row["reason"] else _("No reason given"),
+                    row["count"],
+                    BAD,
+                )
+                for row in (overview.get("lost_reasons") or [])[:BARS]
+            ],
+            n,
+            empty=_("No deal was lost this month."),
+        ),
+    ]
+    return {
+        "ring": ring(win_rate, _("of deals decided were won")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+        "top": {
+            "title": _("Top sellers"),
+            "about": _("The most deals won in the month."),
+            "people": [
+                {
+                    "user": r["user"],
+                    "name": r["full_name"],
+                    "value": n(r["won"]),
+                    "sub": _("deal won") if r["won"] == 1 else _("deals won"),
+                }
+                for r in sellers[:NAMES]
+            ],
+        },
+    }
 
 
-def people(first) -> tuple[list, list, dict]:
+def lead_overview(first) -> dict:
+    """The month's leads on the ERP site, the read the Sales Head report starts from (kept
+    for a few minutes, so asking again is free). Its reader must see that report."""
+    leads.require_leads()
+    sales_report.require_head()
+    return sales_report.read_overview(sales_report.month_bounds(first), None, 0)
+
+
+def people(first) -> dict:
     report = hr_report.get_report(month=str(first)[:7])
     s, before = report["summary"], report["previous"]
     support, top = report["highlights"]["support"], report["highlights"]["top"]
@@ -535,18 +731,76 @@ def people(first) -> tuple[list, list, dict]:
         notes.append(
             note(_("Top performers: {0}.").format(some([p["name"] for p in top])), GOOD)
         )
-    bars = chart(
-        _("The month's tasks"),
+    hours, leave = Counter(), Counter()
+    for person in report["people"]:
+        hours[person["department"] or _("No department")] += flt(person["hours"])
+    for person in report["leaves"]:
+        for taken in person["leaves"]:
+            leave[taken["leave_type"] or _("No type")] += flt(taken["days"])
+    charts = [
+        chart(
+            "tasks",
+            _("The month's tasks"),
+            [
+                (_("Done on time"), s["on_time"], GOOD),
+                (_("Done late"), s["late"], WATCH),
+                (_("Still overdue"), s["overdue"], BAD),
+            ],
+            kind="donut",
+        ),
+        chart(
+            "departments",
+            _("People by department"),
+            [
+                (d["department"] or _("No department"), d["count"])
+                for d in report["by_department"][:BARS]
+            ],
+        ),
+        chart(
+            "hours",
+            _("Hours logged by department"),
+            hours.most_common(BARS),
+            lambda h: _("{0} h").format(hr_report.tidy(h)),
+            empty=_("No hours were logged this month."),
+        ),
+        chart(
+            "leave_types",
+            _("Leave by type"),
+            leave.most_common(BARS),
+            lambda d: _("{0} days").format(hr_report.tidy(d)),
+            empty=_("Nobody took leave this month."),
+        ),
+        hiring(first),
+    ]
+    return {
+        "ring": ring(s["score"], _("average performance score")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+    }
+
+
+def hiring(first) -> dict:
+    """The month's recruitment, from application to joining."""
+    report, reason = asked(lambda: hr_recruitment.get_report(month=str(first)[:7]))
+    s = (report or {}).get("summary") or {}
+    return chart(
+        "hiring",
+        _("Hiring"),
         [
-            (_("Done on time"), s["on_time"]),
-            (_("Done late"), s["late"]),
-            (_("Still overdue"), s["overdue"]),
+            (_("Applicants"), s.get("applicants")),
+            (_("Interviews"), s.get("interviews")),
+            (_("Offers made"), s.get("offers")),
+            (_("Joined"), s.get("joined"), GOOD),
         ],
+        empty=reason
+        or report.get("error")
+        or report.get("missing")
+        or _("No hiring this month."),
     )
-    return cards, notes, bars
 
 
-def projects(first) -> tuple[list, list, dict]:
+def projects(first) -> dict:
     report = project_report.get_report(
         from_date=str(first), to_date=str(get_last_day(first))
     )
@@ -620,18 +874,38 @@ def projects(first) -> tuple[list, list, dict]:
         )
     if running and not s["delayed"]:
         notes.append(note(_("No open project is past its end date."), GOOD))
-    bars = chart(
-        _("Projects by status"),
-        [
-            (label, s[state])
-            for state, label in project_report.state_labels().items()
-            if state != "cancelled"
-        ],
-    )
-    return cards, notes, bars
+    tones = {"pending": "neutral", "delayed": BAD, "on_hold": WATCH, "completed": GOOD}
+    late = sorted((r for r in rows if r["days_late"]), key=lambda r: -r["days_late"])
+    charts = [
+        chart(
+            "states",
+            _("Projects by status"),
+            [
+                (label, s[state], tones.get(state, "info"))
+                for state, label in project_report.state_labels().items()
+                if state != "cancelled"
+            ],
+            kind="donut",
+            empty=_("No project ran in this month."),
+            note=_("As of today, whichever month is picked."),
+        ),
+        chart(
+            "late",
+            _("Most delayed projects"),
+            [(r["project_name"], r["days_late"], BAD) for r in late[:BARS]],
+            lambda d: _("{0} days").format(d),
+            empty=_("No open project is past its end date."),
+        ),
+    ]
+    return {
+        "ring": ring(s["open_completion_pct"], _("average progress")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+    }
 
 
-def support(first) -> tuple[list, list, dict]:
+def support(first) -> dict:
     """The tickets, counted as the ticket dashboard counts them, for whole months."""
     before_first, before_last = previous_period(first, get_last_day(first), False)
     now = ticket_month(first, get_last_day(first))
@@ -698,11 +972,217 @@ def support(first) -> tuple[list, list, dict]:
                 GOOD,
             )
         )
-    bars = chart(
-        _("Tickets this month"),
-        [(_("New tickets"), now["created"]), (_("Resolved"), now["resolved"])],
+    charts = [
+        chart(
+            "tickets",
+            _("Tickets this month"),
+            [
+                (_("New tickets"), now["created"]),
+                (_("Resolved"), now["resolved"], GOOD),
+            ],
+        ),
+        chart("weeks", _("New tickets by week"), tickets_by_week(first)),
+        chart("types", _("New tickets by type"), tickets_by_type(first)[:BARS]),
+        health_chart(),
+    ]
+    return {
+        "ring": ring(met, _("resolved within SLA")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+    }
+
+
+def tickets_by(field, first) -> list[tuple]:
+    """(value, count) of the month's new tickets by `field(ticket)`, in the same scope as
+    the cards."""
+    board = ticket_board(first, get_last_day(first))
+    value = field(board.ticket)
+    query = (
+        frappe.qb.from_(board.ticket)
+        .select(value, Count(board.ticket.name))
+        .where(board.ticket.creation >= board.from_date)
+        .where(board.ticket.creation < board.to_date_next)
+        .groupby(value)
     )
-    return cards, notes, bars
+    for condition in board.qb_conds:
+        query = query.where(condition)
+    return list(query.run())
+
+
+def tickets_by_type(first) -> list[tuple]:
+    counts = tickets_by(lambda ticket: ticket.ticket_type, first)
+    return sorted(
+        ((kind or _("No type"), count) for kind, count in counts),
+        key=lambda row: -row[1],
+    )
+
+
+def tickets_by_week(first) -> list[tuple]:
+    """The month in sevens from the 1st, each with its new tickets."""
+    counts = dict(tickets_by(lambda ticket: Date(ticket.creation), first))
+    last, rows = getdate(get_last_day(first)), []
+    for start in range(1, last.day + 1, 7):
+        days = [
+            first.replace(day=d) for d in range(start, min(start + 6, last.day) + 1)
+        ]
+        rows.append(
+            (
+                f"{days[0].day}–{formatdate(days[-1], 'd MMM')}",
+                sum(counts.get(day, 0) for day in days),
+            )
+        )
+    return rows
+
+
+def health_chart() -> dict:
+    """The customers by health, as the customer pages judge it now: those the person may
+    read, without the ones there is nothing to judge on."""
+    health = customer_health.all_health()
+    counts = Counter(
+        health[name]["status"] for name in customer_health.readable(health)
+    )
+    unjudged = counts[customer_health.NO_DATA]
+    return chart(
+        "health",
+        _("Customer health"),
+        [
+            (_("Healthy"), counts[customer_health.HEALTHY], GOOD),
+            (_("Watch"), counts[customer_health.WATCH], WATCH),
+            (_("At risk"), counts[customer_health.AT_RISK], BAD),
+        ],
+        kind="donut",
+        empty=_("No customer has enough activity to judge yet."),
+        note=_("As of today. {0} customers have nothing to judge yet.").format(unjudged)
+        if unjudged
+        else _("As of today."),
+    )
+
+
+def marketing(first) -> dict:
+    """The leads by where they came from (TBO's own), and the posts the Digital team
+    published for clients. Each has its own readers, so one can be missing."""
+    overview, no_leads = asked(lambda: lead_overview(first))
+    report, no_posts = asked(lambda: dm_report.get_report(month=str(first)[:7]))
+    if overview is None and report is None:
+        raise PartUnavailable(no_leads)
+    sources = sorted(
+        (
+            (
+                _(r["value"]) if r.get("value") else _("No source"),
+                cint(r["new"]),
+                cint(r["won"]),
+            )
+            for r in (overview or {}).get("by_source") or []
+        ),
+        key=lambda row: (-row[1], -row[2], row[0]),
+    )
+    department = (report or {}).get("department") or {}
+    posts = department.get("posts") or {}
+    before = (department.get("previous") or {}).get("posts") or {}
+    on_time = posts.get("on_time_pct")
+
+    def change(key, text=str):
+        return {"now": posts.get(key), "before": before.get(key), "text": text}
+
+    cards = [
+        card(
+            "source_leads",
+            _("New leads"),
+            None if overview is None else slides.number(sum(r[1] for r in sources)),
+            no_leads or "",
+            _("Leads that came in during the month, from every source."),
+        ),
+        card(
+            "best_source",
+            _("Best source"),
+            sources[0][0] if sources and sources[0][1] else None,
+            _("{0} new, {1} won").format(*sources[0][1:])
+            if sources and sources[0][1]
+            else no_leads or _("no new leads yet"),
+            _("The source most of the month's new leads came from."),
+        ),
+        card(
+            "published",
+            _("Client posts published"),
+            posts.get("published"),
+            _("{0} planned").format(posts["posts"]) if posts else no_posts or "",
+            _("Posts the Digital team planned for clients in the month and published."),
+            **change("published"),
+        ),
+        card(
+            "posts_on_time",
+            _("Posts published on time"),
+            percent(on_time),
+            _("{0} missed").format(posts["missed"]) if posts else no_posts or "",
+            _("Of the month's published posts, the share out by their posting time."),
+            tone=None
+            if on_time is None
+            else WATCH
+            if on_time < POSTS_WATCH_PCT
+            else GOOD,
+            **change("on_time_pct", percent),
+        ),
+    ]
+    notes = []
+    if on_time is not None and on_time < POSTS_WATCH_PCT:
+        notes.append(
+            note(
+                _("Only {0} of published posts went out on time.").format(
+                    percent(on_time)
+                ),
+                WATCH,
+            )
+        )
+    if posts.get("missed"):
+        notes.append(
+            note(_("{0} planned posts were missed.").format(posts["missed"]), WATCH)
+        )
+    winner = max(sources, key=lambda r: r[2], default=None)
+    if winner and winner[2]:
+        notes.append(
+            note(
+                _("{0} brought the most deals won: {1}.").format(winner[0], winner[2]),
+                GOOD,
+            )
+        )
+    charts = [
+        chart(
+            "sources",
+            _("New leads by source"),
+            [row[:2] for row in sources[:BARS]],
+            slides.number,
+            empty=no_leads or _("No new leads this month."),
+        ),
+        chart(
+            "source_wins",
+            _("Deals won by source"),
+            [
+                (label, won, GOOD)
+                for label, _new, won in sorted(sources, key=lambda r: -r[2])[:BARS]
+            ],
+            slides.number,
+            empty=no_leads or _("No deal was won this month."),
+        ),
+        chart(
+            "posts",
+            _("Client posts"),
+            [
+                (_("On time"), posts.get("on_time"), GOOD),
+                (_("Late"), posts.get("published", 0) - posts.get("on_time", 0), WATCH),
+                (_("Missed"), posts.get("missed"), BAD),
+                (_("Still to come"), posts.get("upcoming"), "neutral"),
+            ],
+            kind="donut",
+            empty=no_posts or _("No posts were planned this month."),
+        ),
+    ]
+    return {
+        "ring": ring(on_time, _("of published posts were on time")),
+        "cards": cards,
+        "notes": notes,
+        "charts": charts,
+    }
 
 
 def ticket_scope() -> dict:
@@ -715,10 +1195,14 @@ def ticket_scope() -> dict:
     return {"division": company} if company else {"agent": user}
 
 
-def ticket_month(first, last) -> dict:
-    board = HelpdeskDashboard(
+def ticket_board(first, last) -> HelpdeskDashboard:
+    return HelpdeskDashboard(
         frappe._dict(from_date=str(first), to_date=str(last), **ticket_scope())
     )
+
+
+def ticket_month(first, last) -> dict:
+    board = ticket_board(first, last)
     ticket = board.ticket
     done = ticket.status.isin(board.resolved_statuses or [""])
     settled = board.get_metric_data(ticket.name, Count, done)[0]
@@ -735,10 +1219,7 @@ def ticket_month(first, last) -> dict:
 
 
 def open_tickets() -> int:
-    today = str(getdate())
-    board = HelpdeskDashboard(
-        frappe._dict(from_date=today, to_date=today, **ticket_scope())
-    )
+    board = ticket_board(getdate(), getdate())
     query = (
         frappe.qb.from_(board.ticket)
         .select(Count(board.ticket.name))
@@ -751,21 +1232,23 @@ def open_tickets() -> int:
 
 # in the order the page and the slides show them
 PARTS = {
-    "finance": finance,
     "sales": sales,
+    "finance": finance,
     "people": people,
     "projects": projects,
     "support": support,
+    "marketing": marketing,
 }
 
 
 def part_titles() -> dict:
     return {
-        "finance": _("Finance"),
         "sales": _("Sales"),
-        "people": _("People (HR)"),
+        "finance": _("Accounts"),
+        "people": _("HR"),
         "projects": _("Projects"),
         "support": _("Support"),
+        "marketing": _("Marketing"),
     }
 
 
@@ -796,7 +1279,7 @@ def ceo_deck(parts: list[dict], month: str) -> "slides.Deck":
     deck.cover(
         title,
         month,
-        _("Finance, sales, people, projects and support on a few pages.")
+        _("Every department on a few pages.")
         if len(parts) == len(PARTS)
         else " · ".join(p["title"] for p in parts),
         hero,
@@ -853,12 +1336,15 @@ def ceo_deck(parts: list[dict], month: str) -> "slides.Deck":
                 for c in p["cards"]
             ],
             chart={
-                "title": p["chart"]["title"],
+                "title": p["charts"][0]["title"],
                 "kind": "bars",
                 "data": slides.bar_chart(
-                    [(*row, "info") for row in p["chart"]["rows"]]
+                    [
+                        (row["label"], row["value"], row["text"], row["tone"])
+                        for row in p["charts"][0]["rows"]
+                    ]
                 ),
-                "empty": _("Nothing to count this month."),
+                "empty": p["charts"][0]["empty"],
                 # clear of the foot when a card's small print takes two lines
                 "height": 185,
             },

@@ -14,7 +14,7 @@
         fill="none"
         stroke="currentColor"
         stroke-width="5"
-        class="text-ink-gray-3"
+        :class="onHero ? 'text-hero-track' : 'text-ink-gray-3'"
       />
       <circle
         cx="24"
@@ -24,13 +24,15 @@
         stroke="currentColor"
         stroke-width="5"
         stroke-linecap="round"
-        :class="INK[tone]"
+        :class="color ? '' : INK[tone]"
+        :style="color ? { color } : undefined"
         :stroke-dasharray="CIRCUMFERENCE"
         :stroke-dashoffset="CIRCUMFERENCE * (1 - share)"
       />
     </svg>
     <span
-      class="absolute inset-0 flex items-center justify-center font-mono text-sm font-semibold tabular-nums text-ink-gray-9"
+      class="absolute inset-0 flex items-center justify-center font-mono text-sm font-semibold tabular-nums"
+      :class="onHero ? 'text-hero-ink' : 'text-ink-gray-9'"
       aria-hidden="true"
       >{{ text ?? actual }}</span
     >
@@ -50,6 +52,10 @@ const props = defineProps<{
   statusText: string;
   /** the centre's text instead of `actual`, e.g. "62%" */
   text?: string;
+  /** a CSS colour in place of the tone's, where it says whose ring it is */
+  color?: string;
+  /** drawn on the dark hero panel */
+  onHero?: boolean;
 }>();
 
 const RADIUS = 20;

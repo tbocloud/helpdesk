@@ -1,93 +1,91 @@
 <template>
-  <section class="flex flex-col gap-3" :aria-labelledby="headingId">
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-      <h2 :id="headingId" class="text-lg font-semibold text-ink-gray-9">
-        {{ title }}
-      </h2>
+  <section class="flex flex-col gap-4" :aria-labelledby="headingId">
+    <div
+      class="on-hero flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-hero p-5 text-hero-ink"
+    >
+      <CeoRing :ring="request.data?.ring" :color="color" />
+      <div class="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+        <h2 :id="headingId" class="text-xl font-bold tracking-[-0.01em]">
+          {{ title }}
+        </h2>
+        <p class="text-sm text-hero-muted">
+          <span class="font-semibold text-hero-ink">{{
+            statusText(request)
+          }}</span>
+          <template v-if="request.data?.ring">
+            · {{ request.data.ring.percent }}% {{ request.data.ring.label }}
+          </template>
+        </p>
+      </div>
       <RouterLink
+        v-if="link"
         :to="link"
-        class="rounded text-sm font-medium text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+        class="rounded text-sm font-medium text-hero-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
       >
         {{ linkLabel }} →
       </RouterLink>
     </div>
 
-    <div
-      v-if="error"
-      class="flex items-center justify-between gap-3 rounded-xl bg-danger-soft px-4 py-3.5 text-[13px] text-danger"
-      role="alert"
-    >
-      {{ errorText(error, __("Couldn't load this part.")) }}
-      <Button size="sm" :label="__('Retry')" @click="emit('retry')" />
-    </div>
-    <div
-      v-else-if="!part"
-      class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-      aria-busy="true"
-    >
-      <div
-        v-for="i in 4"
-        :key="i"
-        class="h-28 animate-pulse rounded-xl bg-surface-gray-5"
+    <CeoPartState v-slot="{ data }" :request="request">
+      <CeoCards :cards="data.cards" />
+      <PersonPodium
+        v-if="data.top?.people.length"
+        :people="places(data.top.people)"
+        :eyebrow="data.top.about"
+        :title="data.top.title"
       />
-    </div>
-    <div
-      v-else-if="!part.available"
-      class="flex items-start gap-3 rounded-xl border border-outline-gray-2 bg-surface-base px-4 py-3.5 text-sm text-ink-gray-7"
-      role="status"
-    >
-      <LucideInfo
-        class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
-        aria-hidden="true"
+      <div class="grid gap-4 lg:grid-cols-2">
+        <CeoChart
+          v-for="chart in data.charts"
+          :key="chart.key"
+          :chart="chart"
+          :color="color"
+        />
+      </div>
+      <SalesObservations
+        v-if="data.notes.length"
+        :title="__('What stands out')"
+        :note="__('Why the department has its status.')"
+        :observations="data.notes"
       />
-      {{ part.reason }}
-    </div>
-    <div
-      v-else
-      class="grid grid-cols-1 gap-3 transition-opacity sm:grid-cols-2"
-      :class="[
-        part.cards.length % 4 ? 'lg:grid-cols-3' : 'lg:grid-cols-4',
-        loading ? 'opacity-60' : '',
-      ]"
-      :aria-busy="loading"
-    >
-      <!-- blue when a figure is neither good nor bad: a neutral tile takes its turn
-           through the palette, and could come out red -->
-      <StatTile
-        v-for="card in part.cards"
-        :key="card.key"
-        :label="card.label"
-        :value="card.value"
-        :sub="card.sub || undefined"
-        :hint="card.hint"
-        :icon="CARD_ICONS[card.key]"
-        :icon-tone="card.tone ?? 'info'"
-        :delta="card.delta"
-        :delta-text="card.delta_text ?? undefined"
-      />
-    </div>
+    </CeoPartState>
   </section>
 </template>
 
 <script setup lang="ts">
-import StatTile from "@/components/StatTile.vue";
+import PersonPodium from "@/components/PersonPodium.vue";
 import { __ } from "@/translation";
-import { errorText } from "@/utils";
-import { Button } from "frappe-ui";
 import { useId } from "vue";
 import type { RouteLocationRaw } from "vue-router";
-import LucideInfo from "~icons/lucide/info";
-import { CARD_ICONS, type CeoPart } from "./ceoReport";
+import SalesObservations from "../sales/SalesObservations.vue";
+import CeoCards from "./CeoCards.vue";
+import CeoChart from "./CeoChart.vue";
+import CeoPartState from "./CeoPartState.vue";
+import CeoRing from "./CeoRing.vue";
+import { statusText, type CeoPart, type PartRequest } from "./ceoReport";
 
 defineProps<{
   title: string;
-  /** the department's own report */
-  link: RouteLocationRaw;
+  color: string;
+  /** the department's own report, for someone who may open it */
+  link?: RouteLocationRaw;
   linkLabel: string;
-  part?: CeoPart;
-  loading: boolean;
-  error?: unknown;
+  request: PartRequest;
 }>();
-const emit = defineEmits<{ retry: [] }>();
 const headingId = useId();
+
+const places = (people: NonNullable<CeoPart["top"]>["people"]) =>
+  people.map((p, i) => ({
+    id: p.user,
+    name: p.name,
+    value: p.value,
+    note: p.sub,
+    spoken: __(
+      "Place {0}: {1}, {2} {3}",
+      String(i + 1),
+      p.name,
+      p.value,
+      p.sub
+    ),
+  }));
 </script>

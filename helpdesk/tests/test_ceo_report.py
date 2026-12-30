@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_months, nowdate
+from frappe.utils import add_months, get_first_day, get_last_day, nowdate
 
 from helpdesk.api import ceo_report as api
 from helpdesk.integrations.crm.client import CRMError
@@ -14,13 +14,16 @@ from helpdesk.test_utils import (
     make_finance_report,
     make_hr_data,
     make_project,
+    make_sales_employee,
     make_sales_overview,
+    make_team_champion,
     make_ticket,
     render_deck,
 )
 
 BOSS = "ceo.boss@report.example"
 AGENT = "ceo.agent@report.example"
+SELLER = "ceo.seller@report.example"
 FROM_SETTINGS = "helpdesk.integrations.crm.client.CRMClient.from_settings"
 OLDER_ERP = CRMError(
     "x", 417, "Failed to get method for command tbo_smart.api.hub_reports.x"
@@ -37,6 +40,10 @@ TOTALS = {
     "lost": 3,
     "overdue": 4,
 }
+SELLERS = [
+    {"user": AGENT, "full_name": "Abe Agent", "new": 5, "won": 0},
+    {"user": SELLER, "full_name": "Sia Seller", "new": 4, "won": 1},
+]
 
 
 class TestCeoReport(FrappeTestCase):
@@ -46,6 +53,7 @@ class TestCeoReport(FrappeTestCase):
         create_agent(BOSS, "Cara", "Chief")
         create_agent(AGENT, "Abe", "Agent")
         frappe.get_doc("User", BOSS).add_roles("Agent Manager", "System Manager")
+        make_sales_employee(SELLER, "Sia Seller")
         enable_leads()
         self.crm = FakeCRM()
         self.crm.lead_answers.update(
@@ -54,7 +62,14 @@ class TestCeoReport(FrappeTestCase):
                 "get_hr_data": make_hr_data(BOSS, "none", 1000, 1000),
                 "get_project_finance": OLDER_ERP,
                 "get_options": {"stages": [], "departments": []},
-                "get_overview": make_sales_overview(PIPELINE, TOTALS),
+                "get_overview": {
+                    **make_sales_overview(PIPELINE, TOTALS, SELLERS),
+                    "lost_reasons": [{"reason": "Too expensive", "count": 2}],
+                    "by_source": [
+                        {"value": "Website", "new": 6, "open": 5, "won": 0},
+                        {"value": None, "new": 3, "open": 1, "won": 1},
+                    ],
+                },
                 "list_leads": {"rows": [], "total": 0},
                 "get_proposal_money": {
                     "currency": "INR",
@@ -71,11 +86,19 @@ class TestCeoReport(FrappeTestCase):
         part = api.get_part(key, month)
         return part, {c["key"]: c for c in part["cards"]}
 
+    def rows(self, part, key):
+        found = next(c for c in part["charts"] if c["key"] == key)
+        return {row["label"]: row["value"] for row in found["rows"]}
+
     def test_only_admins_and_managers_see_it(self):
         self.assertTrue(api.can_see_report(BOSS))
         self.assertFalse(api.can_see_report(AGENT))
         frappe.set_user(AGENT)
-        for ask in (lambda: api.get_part("support"), api.export_pdf):
+        for ask in (
+            lambda: api.get_part("support"),
+            api.get_scoreboard,
+            api.export_pdf,
+        ):
             with self.assertRaises(frappe.PermissionError):
                 ask()
 
@@ -94,6 +117,10 @@ class TestCeoReport(FrappeTestCase):
         self.assertIn("1,000", cards["per_person"]["value"])
         self.assertIn("50%", cards["collected"]["sub"])
         self.assertEqual(cards["invoiced"]["delta"], 0)
+        self.assertEqual(part["ring"]["percent"], 50)
+        self.assertEqual(self.rows(part, "owed"), {"Not due": 600, "90+ days": 400})
+        self.assertEqual(self.rows(part, "clients"), {"Acme": 2000})
+        self.assertEqual(self.rows(part, "spent"), {"Payroll": 5000, "Travel": 1000})
         # 400 is 90+ days late, so the department needs acting on now
         self.assertEqual(part["status"], api.BAD)
         texts = " ".join(n["text"] for n in part["notes"])
@@ -121,6 +148,13 @@ class TestCeoReport(FrappeTestCase):
         self.assertEqual(cards["pipeline"]["value"], "10")
         # one won of four decided
         self.assertIn("25%", cards["won"]["sub"])
+        self.assertEqual(part["ring"]["percent"], 25)
+        self.assertEqual(
+            self.rows(part, "stages"), {"Contacted": 6, "Positive / Interested": 4}
+        )
+        self.assertEqual(self.rows(part, "lost"), {"Too expensive": 2})
+        # only who won something is a top seller
+        self.assertEqual([p["name"] for p in part["top"]["people"]], ["Sia Seller"])
         self.assertEqual(cards["follow_ups"]["value"], "4")
         self.assertEqual(part["status"], api.WATCH)
 
@@ -129,6 +163,11 @@ class TestCeoReport(FrappeTestCase):
         part, cards = self.part("people")
         self.assertTrue(part["available"], part["reason"])
         self.assertEqual(cards["people"]["value"], "1")
+        self.assertEqual(self.rows(part, "leave_types"), {"Casual Leave": 1})
+        # HRMS isn't on this ERP site: the chart says so, and the part still shows
+        hiring = next(c for c in part["charts"] if c["key"] == "hiring")
+        self.assertEqual(hiring["rows"], [])
+        self.assertIn("HRMS", hiring["empty"])
         part, cards = self.part("projects")
         self.assertTrue(part["available"], part["reason"])
         # the ERP site is older: no payments, not "0 overdue"
@@ -143,8 +182,74 @@ class TestCeoReport(FrappeTestCase):
         _part, after = self.part("support")
         for key in ("tickets", "open_tickets"):
             self.assertEqual(int(after[key]["value"]), int(before[key]["value"]) + 1)
+        for key in ("weeks", "types"):
+            self.assertEqual(
+                sum(self.rows(_part, key).values()), int(after["tickets"]["value"])
+            )
         # last month's figure under the card is what last month's own report says
         self.assertIn(earlier["tickets"]["value"], after["tickets"]["delta_text"])
+
+    def test_marketing_shows_leads_by_source_and_client_posts(self):
+        part, cards = self.part("marketing")
+        self.assertTrue(part["available"], part["reason"])
+        self.assertEqual(cards["source_leads"]["value"], "9")
+        self.assertEqual(cards["best_source"]["value"], "Website")
+        self.assertEqual(self.rows(part, "sources"), {"Website": 6, "No source": 3})
+        self.assertEqual(self.rows(part, "source_wins"), {"No source": 1})
+
+    def test_marketing_keeps_the_half_its_reader_may_see(self):
+        refused = frappe.PermissionError("Only the Digital Marketing Head")
+        with patch.object(api.dm_report, "get_report", side_effect=refused):
+            part, cards = self.part("marketing")
+        self.assertTrue(part["available"])
+        self.assertEqual(cards["published"]["value"], "—")
+        self.assertIn("Digital Marketing Head", cards["published"]["sub"])
+        with patch.object(api.dm_report, "get_report", side_effect=refused):
+            with patch.object(api, "lead_overview", side_effect=refused):
+                part, _cards = self.part("marketing")
+        self.assertFalse(part["available"])
+
+    def test_the_scoreboard_names_only_the_best(self):
+        first = get_first_day(add_months(nowdate(), -1))
+        make_team_champion("Month", first, get_last_day(first), AGENT, 42)
+        board = api.get_scoreboard(str(first)[:7])
+        self.assertTrue(board["closed"])
+        self.assertLessEqual(len(board["top"]), api.NAMES)
+        self.assertIn(
+            {
+                "month": str(first)[:7],
+                "user": AGENT,
+                "name": "Abe Agent",
+                "score": 42,
+            },
+            board["champions"],
+        )
+
+    def test_the_best_of_a_department_is_who_the_podium_ranks_first(self):
+        def person(name, department, score, eligible=True):
+            return {
+                "user": name,
+                "name": name,
+                "department": department,
+                "score": score,
+                "eligible": eligible,
+            }
+
+        board = {
+            "period": {"closed": True},
+            "history": [],
+            "people": [
+                person("Ann", "ERP", 61),
+                person("Bea", "Digital", 38),
+                person("Cy", "ERP", 30),
+                person("Dee", None, 20),
+                person("Eli", "CRM", 1, eligible=False),
+            ],
+        }
+        with patch.object(api, "get_team_dashboard", return_value=board):
+            answer = api.get_scoreboard()
+        self.assertEqual([p["name"] for p in answer["top"]], ["Ann", "Bea", "Cy"])
+        self.assertEqual([p["name"] for p in answer["departments"]], ["Ann", "Bea"])
 
     def test_the_slides_carry_every_part_and_say_what_is_missing(self):
         self.crm.lead_answers["get_finance_report"] = OLDER_ERP
@@ -161,7 +266,7 @@ class TestCeoReport(FrappeTestCase):
         with patch.object(api.slides, "send_deck") as send:
             api.export_pdf(sections="support,people")
         deck = send.call_args.args[0]
-        self.assertEqual(deck.slides[0]["lede"], "People (HR) · Support")
+        self.assertEqual(deck.slides[0]["lede"], "HR · Support")
         html = render_deck(deck, "CEO report")
         for left_out in ("Amount invoiced", "Follow-ups overdue"):
             self.assertNotIn(left_out, html)

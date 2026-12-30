@@ -196,7 +196,7 @@ standing). The page subtitle reads *Who's closest to their targets this month.*
 - **Pace status** (`paceStatus`): *N behind* (warning) with any target behind pace, *Ahead of
   pace* (success) with none behind and the overall at or past today's pace, else *On pace*
   (info). A month over has no pace.
-- **Podium** (`ScoreboardPodium.vue`, the dark hero): *Scoreboard · {month}*, *Top of the team*,
+- **Podium** (the shared `PersonPodium.vue`, the dark hero): *Scoreboard · {month}*, *Top of the team*,
   chips *Today's pace* and *Board average* (the ranked people's overalls averaged); the top three
   on blocks, first in the middle and tallest (`hero-fill`, a crown and ring in `hero-pace`),
   second left, third right, each with the percent and "2nd · 2 of 6". Screen readers get them in

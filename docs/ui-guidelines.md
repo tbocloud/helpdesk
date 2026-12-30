@@ -240,6 +240,9 @@ colour rules above where they disagree. What it allows, and nothing beyond it:
   `#fbbf24`, `#34d399`, `#22d3ee`, 5.8:1 or more on a dark card) and deep in the light one
   (`#1d4ed8`, `#6d28d9`, `#be185d`, `#c81e1e`, `#c2410c`, `#a16207`, `#047857`, `#0e7490`,
   4.9:1 or more on white).
+- **The CEO report's departments** each keep one palette colour (`PARTS` in `ceoReport.ts`): their
+  ring, their cards' top edge and the bars that mean nothing else. `on-hero` (theme.css) gives a
+  hero panel the palette's dark-ground steps in both themes, so the rings read on it.
 - **Every card has a colour**: each card (`rounded-xl border-outline-gray-2 bg-surface-base`)
   carries a 3 px top edge in one palette colour; cards side by side take turns through the
   palette (`nth-child` in `theme.css`), and a card whose colour means something sets its own
