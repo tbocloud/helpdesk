@@ -8147,16 +8147,16 @@ def render_deck(deck, title: str = "Report") -> str:
     )
 
 
-def render_project_deck(report: dict) -> str:
+def render_project_deck(report: dict, sections: set[str] | None = None) -> str:
     """The Project Head report's slides (helpdesk.project_report_deck) as the HTML its PDF
-    is made from, without the letterhead."""
+    is made from, without the letterhead; only the `sections` when given."""
     from helpdesk import project_report_deck
     from helpdesk.api.project_report import report_title
 
     return frappe.render_template(
         project_report_deck.TEMPLATE,
         {
-            **project_report_deck.deck_context(report, report_title(report)),
+            **project_report_deck.deck_context(report, report_title(report), sections),
             "brand": {"letter_head": None},
             "generated_by": "Ada",
             "generated_on": "today",

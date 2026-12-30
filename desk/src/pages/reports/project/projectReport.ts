@@ -9,6 +9,39 @@ import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import type { Person, TaskItem } from "../hr/hrReport";
 
+/** The report's sections, as helpdesk.project_report_rules.SECTIONS. */
+export const SECTIONS = [
+  "summary",
+  "projects",
+  "insights",
+  "delivery",
+  "tasks",
+  "hours",
+  "finance",
+  "amc",
+  "team",
+  "workload",
+] as const;
+export type SectionKey = typeof SECTIONS[number];
+export const SECTION: Record<SectionKey, { label: string; about: string }> = {
+  summary: { label: __("Summary"), about: __("Status, types and leads") },
+  projects: { label: __("Projects"), about: __("The full project list") },
+  insights: {
+    label: __("Attention"),
+    about: __("Projects at risk and decisions"),
+  },
+  delivery: { label: __("Delivery"), about: __("UAT and go-live dates") },
+  tasks: { label: __("Due tasks"), about: __("Open and overdue tasks") },
+  hours: { label: __("Hours"), about: __("Estimates and timesheets") },
+  finance: { label: __("Payments"), about: __("Received, overdue and due") },
+  amc: { label: __("AMC"), about: __("Contracts and renewals") },
+  team: { label: __("Team"), about: __("Each person's tasks and hours") },
+  workload: {
+    label: __("Workload"),
+    about: __("Who has too much work, and who has room"),
+  },
+};
+
 export type State =
   | "active"
   | "pending"
