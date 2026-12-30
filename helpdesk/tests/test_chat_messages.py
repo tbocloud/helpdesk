@@ -813,6 +813,18 @@ class TestMessagesScreen(TicketsCase):
         self.assertIn(self.chat, self.listed("ai"))
         self.assertIn(self.chat, self.listed("waiting"))
 
+    def test_the_list_of_one_channel(self):
+        from helpdesk.api import messages
+
+        def listed(channel):
+            rows = messages.get_conversations(view="all", limit=100, channel=channel)
+            return {r["name"] for r in rows["data"]}
+
+        own = frappe.db.get_value("HD Chat Conversation", self.chat, "channel")
+        self.assertTrue(own)
+        self.assertIn(self.chat, listed(own))
+        self.assertNotIn(self.chat, listed("Channel::Email"))
+
     def test_a_chat_moved_to_support_leaves_the_list(self):
         chat_messages.move_to_support(self.ticket_name)
         self.assertNotIn(self.chat, self.listed("all"))

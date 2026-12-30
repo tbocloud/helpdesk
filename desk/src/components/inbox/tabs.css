@@ -1,0 +1,20 @@
+/* the views above the chats list (Messages and Customer chats) */
+.inbox-tab {
+  padding: 13px 0 11px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-gray-6);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.inbox-tab:hover {
+  color: var(--ink-gray-9);
+}
+.inbox-tab[aria-pressed="true"] {
+  border-color: var(--brand, #17657f);
+  color: var(--ink-gray-9);
+}
+.inbox-tab:focus-visible {
+  outline: 2px solid var(--brand, #17657f);
+  outline-offset: -2px;
+}

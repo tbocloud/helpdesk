@@ -225,8 +225,10 @@ const props = withDefaults(
     moreEarlier?: boolean;
     /** the ticket shown, whose "starts here" line isn't a link */
     currentTicket?: string;
+    /** the inbox's one quiet look instead of the channel's own */
+    calm?: boolean;
   }>(),
-  { startsAt: "", moreEarlier: false, currentTicket: "" }
+  { startsAt: "", moreEarlier: false, currentTicket: "", calm: false }
 );
 
 const emit = defineEmits<{
@@ -237,7 +239,7 @@ const emit = defineEmits<{
 // a run: one sender's messages in a row, within this many minutes
 const RUN_MINUTES = 10;
 
-const look = computed(() => lookOf(props.channelKey));
+const look = computed(() => lookOf(props.channelKey, props.calm));
 const scroller = ref<HTMLElement | null>(null);
 const showEarlier = ref(false);
 watch(
@@ -594,6 +596,50 @@ Ticks.props = ["status", "withWord"];
   --chl-radius-tight: 4px;
 }
 
+.chl-calm {
+  --chl-bg: var(--surface-gray-1);
+  --chl-in-bg: var(--surface-base);
+  --chl-out-bg: #dcedf2;
+  --chl-ai-bg: var(--surface-gray-4);
+  --chl-name-ai: var(--ink-gray-7);
+  --chl-name-staff: var(--ink-gray-7);
+  --chl-day-bg: transparent;
+  --chl-day-ink: var(--ink-gray-6);
+  --chl-system-bg: transparent;
+  --chl-system-ink: var(--ink-gray-6);
+  --chl-radius: 14px;
+  --chl-note-bg: #fff6dd;
+  --chl-note-ink: #6b4a00;
+  --chl-note-border: transparent;
+  line-height: 21px;
+}
+.chl-calm > * {
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: auto;
+}
+.chl-calm .chl-in {
+  border: 1px solid var(--outline-gray-2);
+}
+.chl-calm .chl-in.chl-last,
+.chl-calm .chl-in.chl-alone {
+  border-bottom-left-radius: 4px;
+}
+.chl-calm .chl-out.chl-last,
+.chl-calm .chl-out.chl-alone {
+  border-bottom-right-radius: 4px;
+}
+.chl-calm .chl-day-chip {
+  text-transform: none;
+}
+.chl-calm .chl-meta,
+.chl-calm .chl-name-above {
+  font-size: 12px;
+}
+.chl-calm .chl-name-above {
+  margin: 0 2px 3px;
+}
+
 [data-theme="dark"] .chl {
   --chl-out-bg: #16352a;
   --chl-ai-bg: #172a4a;
@@ -604,6 +650,16 @@ Ticks.props = ["status", "withWord"];
   --chl-note-ink: #f5e6a8;
   --chl-note-border: #b38600;
   --chl-failed: #ff8a80;
+}
+
+[data-theme="dark"] .chl-calm {
+  --chl-out-bg: #17414f;
+  --chl-ai-bg: #1a2540;
+  --chl-name-ai: var(--ink-gray-7);
+  --chl-name-staff: var(--ink-gray-7);
+  --chl-note-bg: #332a10;
+  --chl-note-ink: #f2d998;
+  --chl-note-border: transparent;
 }
 
 [data-theme="dark"] .chl-whatsapp {

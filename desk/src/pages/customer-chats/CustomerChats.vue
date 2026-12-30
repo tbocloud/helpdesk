@@ -10,29 +10,44 @@
     />
     <div class="flex min-h-0 flex-1">
       <section
-        class="flex w-full flex-col border-r border-outline-gray-2 md:w-80 md:shrink-0"
+        class="flex w-full flex-col border-r border-outline-gray-2 bg-surface-base md:w-[22.5rem] md:shrink-0"
         :class="{ 'hidden md:flex': selected }"
         :aria-label="__('Chats')"
       >
-        <div class="flex flex-wrap gap-1 px-3 pt-3">
-          <Button
-            v-for="v in views"
+        <div
+          class="flex items-stretch gap-5 border-b border-outline-gray-2 px-4"
+        >
+          <button
+            v-for="v in tabs"
             :key="v.value"
-            size="sm"
-            :variant="view === v.value ? 'solid' : 'subtle'"
-            :label="v.label"
+            type="button"
+            class="inbox-tab"
+            :aria-pressed="view === v.value"
             @click="view = v.value"
-          />
+          >
+            {{ v.label }}
+          </button>
+          <Dropdown :options="moreViews" placement="right">
+            <button
+              type="button"
+              class="inbox-tab inline-flex items-center gap-1"
+              :aria-pressed="!!moreLabel"
+            >
+              {{ moreLabel || __("More") }}
+              <LucideChevronDown class="size-3.5" aria-hidden="true" />
+            </button>
+          </Dropdown>
         </div>
-        <div class="px-3 py-2">
+        <div class="px-4 py-3">
           <TextInput
             v-model="search"
             type="search"
-            :placeholder="__('Search customer, user, title or ticket')"
+            :placeholder="__('Customer, user, title or ticket')"
+            :aria-label="__('Search')"
             :debounce="400"
           />
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto">
+        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           <div
             v-if="loading && !rows.length"
             class="p-4 text-p-sm text-ink-gray-5"
@@ -41,52 +56,20 @@
           </div>
           <div
             v-else-if="loadError"
-            class="m-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm text-ink-red-4"
+            class="m-3 rounded-lg bg-surface-red-1 px-3 py-2 text-p-sm inbox-alert"
           >
             {{ loadError }}
           </div>
           <div v-else-if="!rows.length" class="p-4 text-p-sm text-ink-gray-5">
             {{ __("No chats here.") }}
           </div>
-          <button
+          <InboxListRow
             v-for="r in rows"
             :key="r.name"
-            type="button"
-            class="flex w-full gap-3 border-b border-outline-gray-1 px-3 py-2.5 text-left hover:bg-surface-gray-2"
-            :class="{ 'bg-surface-gray-2': selected === r.name }"
+            :row="inboxRow(r)"
+            :open="selected === r.name"
             @click="selected = r.name"
-          >
-            <Avatar :label="r.customer || r.user" size="lg" shape="circle" />
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="truncate text-base text-ink-gray-9">{{
-                  r.customer
-                }}</span>
-                <span class="ml-auto shrink-0 text-xs text-ink-gray-5">{{
-                  r.last_message_at ? timeAgo(r.last_message_at) : ""
-                }}</span>
-              </div>
-              <div class="truncate text-p-sm text-ink-gray-7">
-                {{ r.user }}{{ r.title ? " · " + r.title : "" }}
-              </div>
-              <div class="truncate text-p-sm text-ink-gray-6">
-                {{ r.last_message || "—" }}
-              </div>
-              <div class="mt-1 flex flex-wrap items-center gap-1">
-                <Badge
-                  :label="stateLabel(r.state)"
-                  :theme="stateTheme(r.state, r.asked_for_person)"
-                  size="sm"
-                />
-                <Badge
-                  v-if="r.ticket"
-                  :label="__('Ticket #{0}', r.ticket)"
-                  theme="gray"
-                  size="sm"
-                />
-              </div>
-            </div>
-          </button>
+          />
           <div v-if="nextCursor" class="p-3">
             <Button
               :label="__('More')"
@@ -99,7 +82,7 @@
       </section>
 
       <section
-        class="min-w-0 flex-1"
+        class="min-w-0 flex-1 bg-surface-base"
         :class="{ 'hidden md:flex': !selected, flex: selected }"
         :aria-label="__('Chat')"
       >
@@ -126,11 +109,14 @@
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { globalStore } from "@/stores/globalStore";
 import { __ } from "@/translation";
-import { errorText, timeAgo } from "@/utils";
+import { errorText } from "@/utils";
 import { useDebounceFn } from "@vueuse/core";
-import { Avatar, Badge, Button, TextInput, call, usePageMeta } from "frappe-ui";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import InboxListRow from "@/components/inbox/InboxListRow.vue";
+import type { InboxRow } from "@/components/inbox/inbox";
+import { Button, Dropdown, TextInput, call, usePageMeta } from "frappe-ui";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import LucideChevronDown from "~icons/lucide/chevron-down";
 import CustomerChatThread from "./CustomerChatThread.vue";
 
 const API = "helpdesk.api.customer_chats";
@@ -145,6 +131,7 @@ type Row = {
   state: string;
   asked_for_person: boolean;
   ticket: string;
+  assignees: { user: string; name: string }[];
   last_message: string;
   last_message_at: string | null;
 };
@@ -152,13 +139,22 @@ type Row = {
 const route = useRoute();
 const router = useRouter();
 
-const views = [
-  { value: "waiting", label: __("Waiting for a person") },
-  { value: "ai", label: __("AI talking") },
+const tabs = [
+  { value: "waiting", label: __("To answer") },
   { value: "mine", label: __("Mine") },
+  { value: "ai", label: __("With the AI") },
+];
+const otherViews = [
   { value: "answered", label: __("Answered by the AI") },
   { value: "all", label: __("All") },
 ];
+const moreViews = otherViews.map((v) => ({
+  label: v.label,
+  onClick: () => (view.value = v.value),
+}));
+const moreLabel = computed(
+  () => otherViews.find((v) => v.value === view.value)?.label || ""
+);
 const view = ref<string>((route.query.view as string) || "waiting");
 const search = ref("");
 const selected = ref<string>((route.query.c as string) || "");
@@ -205,11 +201,25 @@ function stateLabel(state: string) {
   );
 }
 
-function stateTheme(state: string, asked: boolean) {
-  if (state === "Waiting for a person" || (asked && state !== "Closed"))
-    return "orange";
-  if (state === "AI talking") return "blue";
-  return "gray";
+function inboxRow(r: Row): InboxRow {
+  const people = (r.assignees || []).map((a) => a.name).join(", ");
+  return {
+    key: r.name,
+    source: "erp",
+    name: r.name,
+    title: r.customer || r.user,
+    channelKey: "erp",
+    channel: __("ERP support"),
+    subject: r.title,
+    preview: r.last_message,
+    at: r.last_message_at,
+    unread: false,
+    window: null,
+    group: "",
+    about: r.user,
+    people: people || (r.ticket ? __("Ticket #{0}", r.ticket) : ""),
+    flag: r.asked_for_person ? __("Asked for a person") : stateLabel(r.state),
+  };
 }
 
 watch([view, selected], () => {
@@ -246,3 +256,7 @@ onBeforeUnmount(() => {
 
 usePageMeta(() => ({ title: __("Customer chats") }));
 </script>
+
+<style>
+@import "@/components/inbox/tabs.css";
+</style>

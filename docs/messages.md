@@ -155,6 +155,9 @@ hooks.py): other agents get no rows; managers always may read.
 
 **The page** (`/helpdesk/messages`; `desk/src/pages/messages/Messages.vue` and `ChatThread.vue`; desktop and phone):
 - **List:**
+  - one list: people who may use *Customer chats* also see the customers' ERP chats here (channel *ERP support*);
+    a channel filter (`get_conversations(channel=...)`), and under *To answer* the groups *Reply soon* (4 hours or
+    less left), *Waiting* and *Reply time is over*. Its parts are in `desk/src/components/inbox/`;
   - views: *To answer*, *Mine*, *My teams*, *Unassigned*, *AI talking* and, for managers, *All*;
   - search by name, phone, text or ticket number;
   - each row shows the channel, *AI talking*, the reply window ("Closes in 5 h" or "Window closed"), unread, and the
