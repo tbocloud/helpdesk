@@ -120,7 +120,8 @@
         :messages="messages"
         :channel-key="chat?.channel_key || ''"
         :contact-name="chat?.contact_name || ''"
-        calm
+        inbox
+        :actions="messageActions"
         @open-mail="openMail"
       >
         <template #top>
@@ -469,6 +470,46 @@
       </template>
     </Dialog>
 
+    <!-- a message shown to a teammate: inside TBO Support, never to the customer -->
+    <Dialog
+      v-model="forwardOpen"
+      :options="{ title: __('Forward to a teammate') }"
+    >
+      <template #body-content>
+        <div class="flex flex-col gap-3">
+          <blockquote
+            class="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-surface-gray-2 px-3 py-2 text-p-sm text-ink-gray-8"
+          >
+            {{ forwarding?.text || __("A file") }}
+          </blockquote>
+          <Autocomplete
+            v-model="forwardTo"
+            :options="forwardPeople"
+            :placeholder="__('Choose a teammate')"
+          />
+          <FormControl
+            v-model="forwardNote"
+            type="textarea"
+            :label="__('Your words (optional)')"
+          />
+          <p class="text-p-sm text-ink-gray-6">
+            {{
+              __(
+                "They get a notice that opens this chat. The customer sees nothing."
+              )
+            }}
+          </p>
+          <Button
+            variant="solid"
+            :label="__('Forward')"
+            :loading="busy === 'forward'"
+            :disabled="!forwardTo"
+            @click="forward"
+          />
+        </div>
+      </template>
+    </Dialog>
+
     <!-- a mail as received (phase 44, decision 4): in a sandboxed frame, no scripts -->
     <Dialog
       v-model="mailOpen"
@@ -535,15 +576,19 @@ import { SavedRepliesSelectorModal } from "@/components";
 import type { ChatMessage } from "@/components/channel-chat/types";
 import { __ } from "@/translation";
 import { errorText, htmlToText } from "@/utils";
+import { useCopilotChatStore } from "@/stores/copilotChat";
 import { globalStore } from "@/stores/globalStore";
 import {
+  Autocomplete,
   Button,
   Dialog,
   Dropdown,
   FileUploader,
+  FormControl,
   LoadingIndicator,
   call,
   dayjs,
+  toast,
 } from "frappe-ui";
 import {
   computed,
@@ -642,6 +687,7 @@ const busy = ref<
   | "summary"
   | "back"
   | "close"
+  | "forward"
 >("");
 // phase 34: the purpose shown in the picker, and whether the box holds the AI's draft
 const chosenPurpose = ref("");
@@ -744,6 +790,7 @@ const moreActions = computed(() => {
       () => openTicket(),
       !!chat.value?.ticket
     ),
+    ...action(__("Mark as unread"), markUnread),
     ...action(__("Summarise"), summarise),
     // the side column, with the lead, shows on wide screens only
     ...action(
@@ -762,6 +809,97 @@ const moreActions = computed(() => {
     ...action(__("Mark as spam"), () => (confirmSpam.value = true), !d?.spam),
   ];
 });
+
+// --- one message's menu ---------------------------------------------------------------------------
+const copilot = useCopilotChatStore();
+const forwarding = ref<ChatMessage | null>(null);
+const forwardOpen = ref(false);
+const forwardPeople = ref<{ label: string; value: string }[]>([]);
+const forwardTo = ref<{ label: string; value: string } | null>(null);
+const forwardNote = ref("");
+
+function messageActions(m: ChatMessage) {
+  return [
+    ...(m.text
+      ? [
+          { label: __("Copy"), onClick: () => copyText(m.text) },
+          { label: __("Ask Copilot"), onClick: () => askCopilot(m) },
+        ]
+      : []),
+    { label: __("Forward to a teammate"), onClick: () => openForward(m) },
+  ];
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(__("Copied"));
+  } catch {
+    toast.error(__("The browser did not allow copying."));
+  }
+}
+
+// the person adds what they want done with it, and sends it themselves
+function askCopilot(m: ChatMessage) {
+  const who = chat.value?.contact_name || __("the customer");
+  copilot.compose(
+    `${__("Message from {0} ({1}):", who, chat.value?.channel || "")}\n"${
+      m.text
+    }"\n\n`
+  );
+}
+
+async function openForward(m: ChatMessage) {
+  forwarding.value = m;
+  forwardTo.value = null;
+  forwardNote.value = "";
+  forwardOpen.value = true;
+  try {
+    const people = (await call(`${API}.forward_people`, {
+      name: props.name,
+    })) as { user: string; name: string }[];
+    forwardPeople.value = people.map((p) => ({ label: p.name, value: p.user }));
+  } catch (err) {
+    forwardOpen.value = false;
+    notice.value = { ok: false, text: errorText(err, __("Not loaded")) };
+  }
+}
+
+async function forward() {
+  if (!forwarding.value || !forwardTo.value) return;
+  busy.value = "forward";
+  notice.value = null;
+  try {
+    await call(`${API}.forward_message`, {
+      name: props.name,
+      message: forwarding.value.name,
+      user: forwardTo.value.value,
+      note: forwardNote.value,
+    });
+    notice.value = {
+      ok: true,
+      text: __("Forwarded to {0}.", forwardTo.value.label),
+    };
+    forwardOpen.value = false;
+  } catch (err) {
+    forwardOpen.value = false;
+    notice.value = { ok: false, text: errorText(err, __("Not forwarded")) };
+  } finally {
+    busy.value = "";
+  }
+  await load(true);
+}
+
+// the chat closes too: an open chat is read
+async function markUnread() {
+  try {
+    await call(`${API}.mark_unread`, { name: props.name });
+    emit("changed");
+    emit("back");
+  } catch (err) {
+    notice.value = { ok: false, text: errorText(err, __("Not changed")) };
+  }
+}
 
 async function load(scroll = false) {
   loading.value = true;

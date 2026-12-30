@@ -23,6 +23,22 @@ from helpdesk.copilot.style import READABLE
 # the first one installed is used
 APPS = ("tbo_mcp", "frappe_mcp")
 CHANGES = ("create_document", "update_document")
+# changing tools that need a sheet, a file or a bank statement, belong to other AI clients, or
+# set who may do what: they stay in the app's own chat
+NOT_HERE = frozenset(
+    {
+        "attach_file",
+        "bank_reconciliation",
+        "bank_statement_import",
+        "book_bank_lines",
+        "create_upload_link",
+        "save_agent_report",
+        "save_rows",
+        "set_role_permission",
+    }
+)
+# what can't be taken back is said on the card
+NO_WAY_BACK = frozenset({"cancel_document", "delete_document"})
 # read tools that are no use in an answer: they make files, or belong to other AI clients
 LEFT_OUT = frozenset(
     {"report_pdf", "get_agent_task", "create_upload_link", "list_actions", "my_day"}
@@ -80,7 +96,9 @@ CHANGE = """
   describe_doctype, first. Long text they gave goes in whole, in their words, never shortened.
   To give a new Task to someone, add "assign_to": "<their email>" beside values (find them with find_users);
   it needs values.project and a due date (exp_end_date): when they named no project or date, ask for them.
-  "_assign" is not a field."""
+  "_assign" is not a field.
+{"change": {"tool": "<another tool that changes>", "arguments": {...}}}   the same way, one step at a time, for:
+<<OTHERS>>"""
 
 
 # --- the app with the tools ------------------------------------------------------------------------
@@ -117,6 +135,17 @@ def tools() -> dict:
         name: spec
         for name, spec in sorted(_part("tools").available_tools().items())
         if spec["annotations"].get("readOnlyHint") is True and name not in LEFT_OUT
+    }
+
+
+def other_changes() -> dict:
+    """The app's other changing tools (submit, cancel, make the next document...), each behind Yes."""
+    return {
+        name: spec
+        for name, spec in sorted(_part("tools").available_tools().items())
+        if spec["annotations"].get("readOnlyHint") is not True
+        and name not in NOT_HERE
+        and name not in CHANGES
     }
 
 
@@ -174,7 +203,9 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
 
     offered, changes = tools(), may_change()
     system = PROMPT.format(
-        change=CHANGE if changes else "",
+        change=CHANGE.replace("<<OTHERS>>", described(other_changes()))
+        if changes
+        else "",
         readable=READABLE,
         tools=described(offered),
     )
@@ -310,8 +341,13 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
     from helpdesk.copilot.assistant import propose
 
     tool, arguments = change.get("tool"), change.get("arguments")
-    if tool not in CHANGES or not isinstance(arguments, dict):
-        return None, "only create_document and update_document, with their arguments."
+    if not isinstance(arguments, dict):
+        return None, "arguments must be an object."
+    if tool not in CHANGES:
+        others = other_changes()
+        if tool not in others:
+            return None, "there is no such tool for a change."
+        return _propose_other(chat, tool, others[tool], arguments)
     doctype, name = str(arguments.get("doctype") or ""), arguments.get("name")
     values = arguments.get("values")
     if not isinstance(values, dict) or not values:
@@ -390,6 +426,50 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
     )
 
 
+def _propose_other(chat, tool, spec, arguments) -> tuple[dict | None, str]:
+    """The same for any other changing tool: every argument is on the card, as it will run."""
+    from helpdesk.copilot.assistant import propose
+
+    whole = json.dumps(arguments, ensure_ascii=False, default=str)
+    if "HDS " in whole or "copilot" in str(arguments.get("method") or "").lower():
+        return None, "Copilot's own records are not changed from the chat."
+    schema = spec["inputSchema"]
+    unknown = set(arguments) - set(schema.get("properties") or {})
+    missing = [
+        k for k in schema.get("required") or [] if arguments.get(k) in (None, "")
+    ]
+    if unknown or missing:
+        return None, f"unknown arguments {sorted(unknown)}, missing {missing}."
+    action = {"type": "record", "tool": tool, "arguments": arguments}
+    # the source of make_document counts as the record too
+    doctype = arguments.get("doctype") or arguments.get("from_doctype")
+    name = arguments.get("name") or arguments.get("from_name")
+    if doctype and name:
+        if not frappe.db.exists("DocType", doctype) or not frappe.db.exists(
+            doctype, name
+        ):
+            return None, f"there is no {doctype} {name}."
+        doc = frappe.get_doc(doctype, name)
+        if not doc.has_permission("read"):
+            return None, "the person may not open this record."
+        # refused at Yes when someone changed the record in between
+        action["record"] = [doctype, name, str(doc.modified)]
+    title = spec.get("title") or tool.replace("_", " ").capitalize()
+    lines = []
+    for key, value in arguments.items():
+        shown = (
+            json.dumps(value, ensure_ascii=False, default=str)
+            if isinstance(value, dict | list)
+            else str(value)
+        )
+        if len(shown) > MAX_LONG_VALUE:
+            return None, f"{key} is too long to show on the card."
+        lines.append(f"{_(key.replace('_', ' ').capitalize())}: {shown}")
+    if tool in NO_WAY_BACK:
+        lines.append(_("This can't be undone."))
+    return propose(chat, _("{0}?").format(_(title)), lines, action), ""
+
+
 def _task_problem(values: dict, assign_to: str) -> str:
     """Why this new task can't be given to them, by the rules of the project's own Add task."""
     from helpdesk.tasky.api import check_new_task
@@ -427,9 +507,16 @@ def _shown(value) -> str:
 
 def apply(user: str, action: dict) -> dict:
     """The confirmed record or change; runs as the person (assistant.execute)."""
-    if not ready(user) or not may_change() or action.get("tool") not in CHANGES:
+    tool = action.get("tool")
+    if (
+        not ready(user)
+        or not may_change()
+        or (tool not in CHANGES and tool not in other_changes())
+    ):
         frappe.throw(_("Copilot can't change records here now."))
     part = _part("tools")
+    if tool not in CHANGES:
+        return _apply_other(part, tool, action)
     arguments = dict(action["arguments"])
     assign_to = arguments.pop("assign_to", None)
     if assign_to:
@@ -456,4 +543,30 @@ def apply(user: str, action: dict) -> dict:
         text = _("{0} {1} is made and given to {2}.").format(
             kind(doctype), name, get_fullname(assign_to)
         )
+    return {"text": text, "replies": [_answer_card(text, [[doctype, name]])]}
+
+
+def _apply_other(part, tool: str, action: dict) -> dict:
+    record = action.get("record")
+    if record:
+        doctype, name, modified = record
+        if str(frappe.db.get_value(doctype, name, "modified")) != modified:
+            frappe.throw(
+                _("{0} {1} was changed in the meantime. Ask again.").format(
+                    kind(doctype), name
+                )
+            )
+    try:
+        made = part.call_tool(tool, action["arguments"])
+    except part.ToolError as e:
+        frappe.throw(str(e))
+    made = made if isinstance(made, dict) else {}
+    if isinstance(made.get("result"), dict):  # an action's own answer
+        made = made["result"]
+    # the record that came out of it: the new one, or the one it was done to
+    doctype = made.get("doctype") or (record[0] if record else None)
+    name = made.get("name") or (record[1] if record else None)
+    if not doctype or not name or tool == "delete_document":
+        return {"text": _("Done."), "replies": []}
+    text = _("Done: {0} {1}.").format(kind(doctype), name)
     return {"text": text, "replies": [_answer_card(text, [[doctype, name]])]}

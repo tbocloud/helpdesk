@@ -30,7 +30,9 @@ class LookupCase(AssistantCase):
         self.allow_write = 1
         self.refuse = None
         schema = {
-            "properties": {"doctype": {"type": "string"}},
+            "properties": {
+                key: {"type": "string"} for key in ("doctype", "name", "method", "args")
+            },
             "required": ["doctype"],
         }
         available = {
@@ -46,6 +48,9 @@ class LookupCase(AssistantCase):
                 ("delete_document", WRITE),
                 ("create_document", WRITE),
                 ("update_document", WRITE),
+                ("submit_document", WRITE),
+                ("run_action", WRITE),
+                ("save_rows", WRITE),
             )
         }
         parts = {
@@ -84,6 +89,8 @@ class LookupCase(AssistantCase):
                 {"doctype": arguments["doctype"], **arguments["values"]}
             ).insert()
             return {"name": doc.name}
+        if name == "submit_document":
+            return {"doctype": arguments["doctype"], "name": arguments["name"]}
         return {"count": 7, "_content": ["a picture"]}
 
     def fake_ai(self, system_prompt, user_message, ticket_name=None, job=None):
@@ -274,6 +281,102 @@ class TestChanges(LookupCase):
         self.assertNotIn('"change"', self.prompts[0][0])
         with self.assertRaises(frappe.ValidationError):
             lookup.apply(self.dev, {"tool": "update_document", "arguments": {}})
+
+
+class TestOtherChanges(LookupCase):
+    """Everything else the app can change (submit, cancel, delete, an action), behind Yes."""
+
+    def propose(self, tool, **arguments):
+        change = {"change": {"tool": tool, "arguments": arguments}}
+        return self.ask("do it", script=[change, {"answer": "I can't."}])[0]
+
+    def press_yes(self, reply):
+        yes = reply["actions"][0]
+        return assistant.press(self.dev, "Web", yes["verb"], yes["data"])
+
+    def test_the_other_changing_tools_are_offered_not_run(self):
+        self.ask("hi", script=[{"answer": "Hello."}])
+        system = self.prompts[0][0]
+        self.assertIn("- submit_document:", system)
+        self.assertNotIn("- save_rows:", system)
+        self.allow_write = 0
+        self.ask("hello", script=[{"answer": "Hello."}])
+        self.assertNotIn("- submit_document:", self.prompts[-1][0])
+
+    def test_a_submit_waits_for_yes(self):
+        ticket = make_ticket(subject="Printer", customer=self.customer).name
+        reply = self.propose("submit_document", doctype="HD Ticket", name=str(ticket))
+        self.assertIn(f"Name: {ticket}", reply["lines"])
+        self.assertFalse(self.calls)
+        self.press_yes(reply)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    self.dev,
+                    "submit_document",
+                    {"doctype": "HD Ticket", "name": str(ticket)},
+                )
+            ],
+        )
+
+    def test_not_when_the_record_changed_in_between(self):
+        ticket = make_ticket(subject="Printer", customer=self.customer).name
+        reply = self.propose("delete_document", doctype="HD Ticket", name=str(ticket))
+        self.assertIn("This can't be undone.", reply["lines"])
+        frappe.db.set_value(
+            "HD Ticket",
+            ticket,
+            "modified",
+            "2026-01-01 00:00:00",
+            update_modified=False,
+        )
+        result = self.press_yes(reply)
+        self.assertFalse(self.calls)
+        self.assertIn("in the meantime", result["replies"][0]["lines"][0])
+
+    def test_what_is_refused(self):
+        for tool, arguments, why in (
+            ("save_rows", {"doctype": "HD Ticket"}, "no such tool"),
+            ("submit_document", {"doctype": "HD Ticket", "x": "1"}, "unknown"),
+            ("submit_document", {"name": "1"}, "missing"),
+            (
+                "submit_document",
+                {"doctype": "HD Ticket", "name": "none"},
+                "there is no",
+            ),
+            ("delete_document", {"doctype": "HDS Copilot Run"}, "own records"),
+            (
+                "run_action",
+                {"doctype": "ToDo", "method": "helpdesk.copilot.approvals.decide"},
+                "own records",
+            ),
+        ):
+            reply = self.propose(tool, **arguments)
+            self.assertFalse(reply["actions"], why)
+            self.assertIn(why, self.prompts[-1][1])
+
+
+class TestVoice(LookupCase):
+    def hear(self, content, **kw):
+        frappe.set_user(self.dev)
+        frappe.local.uploaded_file = content
+        self.addCleanup(setattr, frappe.local, "uploaded_file", None)
+        with patch("helpdesk.ai_engine.transcribe", **kw) as heard:
+            return copilot_chat.transcribe(), heard
+
+    def test_a_recording_becomes_text(self):
+        answer, heard = self.hear(b"sound", return_value={"text": "എത്ര ticket?"})
+        self.assertEqual(answer, {"text": "എത്ര ticket?"})
+        self.assertEqual(heard.call_args.args, (b"sound", "voice.webm"))
+        _answer, heard = self.hear(b"\0\0\0 ftypmp42", return_value={"text": "x"})
+        self.assertEqual(heard.call_args.args[1], "voice.mp4")
+
+    def test_what_is_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            self.hear(b"x" * (copilot_chat.MAX_VOICE_BYTES + 1))
+        with self.assertRaises(frappe.ValidationError):
+            self.hear(b"sound", return_value=None)
 
 
 class TestNewTask(LookupCase):

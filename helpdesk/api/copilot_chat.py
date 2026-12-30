@@ -12,6 +12,8 @@ from helpdesk.copilot import assistant, today
 from helpdesk.utils import agent_only
 
 CHANNEL = "Web"
+# two minutes of a browser's recording, with room
+MAX_VOICE_BYTES = 8 * 1024 * 1024
 
 
 def _parse(value, default):
@@ -55,6 +57,32 @@ def send(
         user, CHANNEL, message or "", names, on_page=ticket
     )  # the replies are kept in the chat
     return history()
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def transcribe() -> dict:
+    """The panel's microphone: a short recording as text, for the message box. Nothing is kept;
+    the person reads it before sending. The model is the one voice notes use (AI models)."""
+    from helpdesk import ai_engine
+
+    content = getattr(frappe.local, "uploaded_file", None)
+    if content is None and frappe.request and frappe.request.files.get("file"):
+        content = frappe.request.files["file"].stream.read(MAX_VOICE_BYTES + 1)
+    if not content:
+        frappe.throw(_("The recording is empty."))
+    if len(content) > MAX_VOICE_BYTES:
+        frappe.throw(_("That recording is too long. Keep it under two minutes."))
+    # Safari records mp4, the others webm
+    kind = "mp4" if content[4:8] == b"ftyp" else "webm"
+    try:
+        heard = ai_engine.transcribe(content, f"voice.{kind}")
+    except ai_engine.AIProviderError:
+        frappe.log_error(title="Copilot could not turn a recording into text")
+        frappe.throw(_("The recording could not be turned into text. Try again."))
+    if heard is None:
+        frappe.throw(_("No speech-to-text model is set (AI models, Voice notes)."))
+    return {"text": heard["text"]}
 
 
 @frappe.whitelist(methods=["POST"])

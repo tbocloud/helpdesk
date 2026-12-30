@@ -160,8 +160,9 @@
         </span>
       </div>
       <textarea
+        ref="box"
         v-model="draft"
-        rows="2"
+        :rows="Math.min(8, Math.max(2, draft.split('\n').length))"
         :placeholder="__('Ask in English, മലയാളം or Manglish')"
         :aria-label="__('Message TBO Copilot')"
         class="w-full resize-none rounded border-outline-gray-2 text-base"
@@ -190,6 +191,11 @@
             </Button>
           </template>
         </FileUploader>
+        <CopilotVoice
+          class="ml-1 mr-auto"
+          :disabled="store.busy"
+          @text="addSpoken"
+        />
         <Button
           variant="solid"
           size="sm"
@@ -209,6 +215,7 @@ import CopilotAnswerBar from "@/components/copilot/CopilotAnswerBar.vue";
 import CopilotCard from "@/components/copilot/CopilotCard.vue";
 import CopilotSteps from "@/components/copilot/CopilotSteps.vue";
 import CopilotToday from "@/components/copilot/CopilotToday.vue";
+import CopilotVoice from "@/components/copilot/CopilotVoice.vue";
 import { useDevice } from "@/composables";
 import { useScreenSize } from "@/composables/screen";
 import { useShortcut } from "@/composables/shortcuts";
@@ -326,6 +333,26 @@ function uploadFailed(error: unknown) {
     (error as { message?: string })?.message;
   toast.error(text || __("The file could not be attached."));
 }
+
+const box = ref<HTMLTextAreaElement | null>(null);
+/** under what is already typed; the person reads it and sends it */
+async function addText(text: string) {
+  draft.value = draft.value.trim() ? `${draft.value.trimEnd()}\n${text}` : text;
+  await nextTick();
+  box.value?.focus();
+}
+function addSpoken(text: string) {
+  addText(text);
+}
+watch(
+  () => store.composed,
+  (text) => {
+    if (!text) return;
+    store.composed = "";
+    addText(text);
+  },
+  { immediate: true }
+);
 
 async function send() {
   if (!draft.value.trim() && !files.value.length) return;

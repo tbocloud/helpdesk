@@ -63,7 +63,7 @@
       <!-- messages -->
       <div
         ref="scroller"
-        class="chl chl-calm min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-8"
+        class="chl chl-whatsapp chl-wide min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-8"
         role="log"
         :aria-label="__('ERP support chat')"
       >
@@ -87,7 +87,19 @@
             :class="m.from === 'Customer' ? 'items-start' : 'items-end'"
           >
             <div class="chl-bubble chl-alone max-w-full" :class="bubbleOf(m)">
-              <div v-if="m.text" class="whitespace-pre-wrap break-words">
+              <div
+                v-if="m.from !== 'Customer'"
+                class="chl-name"
+                :class="
+                  m.from === 'Assistant' ? 'chl-name-ai' : 'chl-name-staff'
+                "
+              >
+                {{ whoOf(m) }}
+              </div>
+              <div
+                v-if="m.text"
+                class="chl-text whitespace-pre-wrap break-words"
+              >
                 {{ m.text }}
               </div>
               <!-- a card, read-only: what the customer saw -->
@@ -143,12 +155,21 @@
                   📎 {{ f.name }}
                 </div>
               </div>
-            </div>
-            <div class="chl-meta mt-1">
-              {{ whoOf(m) }}, {{ timeOf(m.at)
-              }}<template v-if="m.from !== 'Customer' && !m.delivered"
-                >, {{ __("not delivered yet") }}</template
-              >
+              <div class="chl-meta chl-corner">
+                {{ timeOf(m.at) }}
+                <template v-if="m.from !== 'Customer'">
+                  <LucideCheckCheck
+                    v-if="m.delivered"
+                    class="size-3.5 chl-tick"
+                    :aria-label="__('Delivered')"
+                  />
+                  <LucideClock
+                    v-else
+                    class="size-3 chl-tick"
+                    :aria-label="__('not delivered yet')"
+                  />
+                </template>
+              </div>
             </div>
           </div>
         </div>
@@ -340,6 +361,8 @@ import { dateFormat, errorText } from "@/utils";
 import { Button, FileUploader, call } from "frappe-ui";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import LucideCheckCheck from "~icons/lucide/check-check";
+import LucideClock from "~icons/lucide/clock";
 
 const API = "helpdesk.api.customer_chats";
 const REFRESH_MS = 60000;
