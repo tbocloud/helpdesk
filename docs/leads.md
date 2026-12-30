@@ -409,6 +409,27 @@ site) and refuses while `won_refused` is set, so no page or script moves it ther
 proposal. The ERP site itself doesn't enforce it yet, so the mobile app and the ERPNext desk can
 still move a lead to Proposal Sent by hand.
 
+### Create customer (2026-12-30)
+
+Once the proposal has reached the client (sent from the hub, or recorded as *Sent outside the
+system* with its file) and the lead is in **Proposal Sent**, the lead page shows a **Customer** card
+(`LeadCustomer.vue`, first in the side column) with **Create customer**, for whoever may change the
+lead. It asks once, then the ERP site makes the ERPNext Customer from the lead and links the two
+(TBO Smart `hub-leads-api.md` §2.41); the later Sales Order uses that customer. The hub's own HD
+Customer is made at the same moment (`bring_in_customer`) instead of with the next hourly sync; if
+that fails it is logged and the sync adds it.
+
+- **A client who is already a customer** (same name) isn't made twice: the dialog says so and
+  offers **Link to customer**.
+- **Seeing it:** from then on, in every stage and for everyone who may open the lead, the card
+  shows the customer: name, type, group, territory, email, mobile, since when, and *Open on the ERP
+  site*. The name links to the hub's customer page only for people whose menu has Customers. The
+  Sales wall keeps Sales Employees off that page ([departments.md](departments.md)), so they read
+  the customer on the card; ticking *Customers* on their company role opens the page.
+- **In other stages** there is no button: the ERP site offers it (`can_create_customer`) only in
+  Proposal Sent. An older TBO Smart sends neither field and the card stays hidden, as it does on
+  the hub's saved copy when the lead has no customer.
+
 ## Calls through MyOperator
 
 Telecallers' calls go through MyOperator, set up on the ERP site (TBO Smart's
@@ -1416,7 +1437,7 @@ Settings → CRM → **Referral (Lead Bank)** (`ReferralSettings.vue`), under th
 `helpdesk/api/leads.py`, thin typed proxies (writes are POST only): `get_options`,
 `list_leads`, `get_overview_page`, `get_overview`, `get_business_overview`, `get_lead_intake`, `get_proposal_money`, `get_lead`, `get_lead_ai`, `refresh_lead_ai`, `apply_ai_stage`,
 `dismiss_ai_stage`, `draft_lead_message`, `log_message_sent`, `create_lead`, `update_lead`,
-`set_stage`, `add_note`, `get_category_counts`, `add_industry`, `bulk_set_lead_category`, `find_duplicate_leads`, `get_stale_leads`, `get_lead_departments`, `save_lead_department`, `set_lead_department_active`, `add_lead_number`, `update_lead_number`, `remove_lead_number`, `get_merge_preview`, `merge_leads`, `click_to_call`, `refresh_call`, `call_recording`, `get_daily_report`, `log_call`, `get_lead_photos`, `upload_lead_photo`, `delete_lead_photo`, `lead_photo`, `get_lead_files`, `upload_lead_file`, `delete_lead_file`, `lead_file`. Find prospects has its own `helpdesk/api/prospects.py`: `estimate_prospect_run`, `start_prospect_run`, `get_prospect_runs`, `get_prospect_run`; Outreach has `helpdesk/api/outreach.py` (see [Outreach](#outreach)); Send mail has `helpdesk/api/lead_email.py`: `get_lead_email_options`, `send_lead_email`, and Select all `pick_all_leads` in `leads.py` (see [Send mail to picked leads](#send-mail-to-picked-leads-2026-12-14)). They check
+`set_stage`, `add_note`, `create_lead_customer`, `get_category_counts`, `add_industry`, `bulk_set_lead_category`, `find_duplicate_leads`, `get_stale_leads`, `get_lead_departments`, `save_lead_department`, `set_lead_department_active`, `add_lead_number`, `update_lead_number`, `remove_lead_number`, `get_merge_preview`, `merge_leads`, `click_to_call`, `refresh_call`, `call_recording`, `get_daily_report`, `log_call`, `get_lead_photos`, `upload_lead_photo`, `delete_lead_photo`, `lead_photo`, `get_lead_files`, `upload_lead_file`, `delete_lead_file`, `lead_file`. Find prospects has its own `helpdesk/api/prospects.py`: `estimate_prospect_run`, `start_prospect_run`, `get_prospect_runs`, `get_prospect_run`; Outreach has `helpdesk/api/outreach.py` (see [Outreach](#outreach)); Send mail has `helpdesk/api/lead_email.py`: `get_lead_email_options`, `send_lead_email`, and Select all `pick_all_leads` in `leads.py` (see [Send mail to picked leads](#send-mail-to-picked-leads-2026-12-14)). They check
 `can_use_leads`, validate the view and page size, trim notes, and pass `acting_user`. The
 client is `CRMClient.call` in `helpdesk/integrations/crm/client.py`; the call and error
 mapping live in `helpdesk/integrations/crm/leads.py`. The API key and secret never reach the

@@ -571,6 +571,48 @@ class TestLeads(FrappeTestCase):
                     [m for m, _p, _q in self.crm.lead_calls], ["get_lead", "set_stage"]
                 )
 
+    def test_a_customer_made_from_the_lead_is_in_the_hub_at_once(self):
+        made = {"name": "Asha Lead Traders", "customer_name": "Asha Lead Traders"}
+        self.crm.lead_answers["create_lead_customer"] = {
+            "lead": {"customer": made, "website": "asha-lead.example"}
+        }
+        self.crm.lead_answers["get_lead"] = {
+            "lead": {"customer": dict(made), "lead_owner": BDE}
+        }
+        self.as_bde()
+        lead = leads_api.get_lead("CRM-LEAD-0001")["lead"]
+        self.assertIsNone(lead["customer"]["hub_customer"])
+
+        result = leads_api.create_lead_customer("CRM-LEAD-0001")
+        self.assertEqual(result["customer"]["hub_customer"], "Asha Lead Traders")
+        method, post, params = self.crm.lead_calls[-1]
+        self.assertEqual((method, post), ("create_lead_customer", True))
+        self.assertEqual((params["acting_user"], params["link_existing"]), (BDE, 0))
+        lead = leads_api.get_lead("CRM-LEAD-0001")["lead"]
+        self.assertEqual(lead["customer"]["hub_customer"], "Asha Lead Traders")
+        # linking a client the hub already has adds no second one
+        leads_api.create_lead_customer("CRM-LEAD-0001", link_existing=1)
+        self.assertEqual(
+            frappe.db.count("HD Customer", {"customer_name": "Asha Lead Traders"}), 1
+        )
+
+    def test_an_existing_customer_is_asked_about_first(self):
+        self.crm.lead_answers["create_lead_customer"] = {
+            "existing": {"name": "Asha Again", "customer_name": "Asha Again"}
+        }
+        self.as_bde()
+        result = leads_api.create_lead_customer("CRM-LEAD-0001")
+        self.assertEqual(result["existing"]["name"], "Asha Again")
+        self.assertFalse(frappe.db.exists("HD Customer", "Asha Again"))
+
+    def test_an_older_erp_site_says_it_cant_create_customers(self):
+        self.crm.lead_answers["create_lead_customer"] = CRMError(
+            "x", 417, "Failed to get method for command tbo_smart.api.hub_leads.x"
+        )
+        self.as_bde()
+        with self.assertRaises(LeadsUnavailableError):
+            leads_api.create_lead_customer("CRM-LEAD-0001")
+
     def test_export_sends_the_list_as_a_workbook(self):
         from io import BytesIO
 

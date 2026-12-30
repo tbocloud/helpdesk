@@ -67,6 +67,9 @@ name ignoring case and extra spaces. On the CRM site a customer is an ERPNext **
   (website as domain).
 - Existing records on either side are never changed or deleted. Contacts are not synced yet.
 
+A customer made from a lead ([leads.md](leads.md#create-customer-2026-12-30)) is added to
+helpdesk at once, without waiting for the sync.
+
 **Fill ticket owners from CRM account managers** (Settings → CRM → Customers, one-time,
 on click): customers without a ticket owner take the `account_manager` of the ERPNext
 Customer of the same name, when that person is an active agent here. CRM Organizations have

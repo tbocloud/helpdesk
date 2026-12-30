@@ -33,6 +33,7 @@ from helpdesk.divisions import (
     erp_time_zone,
     is_division_sales_user,
 )
+from helpdesk.integrations.crm.customers import add_to_helpdesk
 from helpdesk.integrations.crm.leads import (
     LeadsError,
     LeadsNotDeployedError,
@@ -1007,7 +1008,7 @@ def get_lead(name: str) -> dict:
         detail["documents"] = apply_department_documents(
             name, detail["documents"], lead["tbo_department"]
         )
-    return add_whatsapp_box(add_contacts(detail))
+    return add_whatsapp_box(add_hub_customer(add_contacts(detail)))
 
 
 # --- the Documents box per lead department -----------------------------------------------
@@ -1206,6 +1207,17 @@ def read_contact_note(entry: dict) -> dict | None:
             # remarks typed over several lines go on with the field above them
             contact[key] = f"{contact[key]}\n{line}".strip()
     return {k: v for k, v in contact.items() if v}
+
+
+def add_hub_customer(detail: dict) -> dict:
+    """The hub's own customer of the lead's ERPNext Customer (matched by name, as the customer
+    sync does), for a link to its page."""
+    customer = detail.get("lead", {}).get("customer")
+    if customer:
+        customer["hub_customer"] = frappe.db.exists(
+            "HD Customer", customer.get("customer_name")
+        )
+    return detail
 
 
 def add_whatsapp_box(detail: dict) -> dict:
@@ -1792,6 +1804,50 @@ def add_lead_contact(
             frappe.clear_last_message()
     clear_cached_reads()
     return {"email_filled": filled}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_lead_customer(name: str, link_existing: int | str = 0) -> dict:
+    """The lead's customer on the ERP site, made once its proposal has gone and it is in
+    Proposal Sent (the ERP site decides; docs/leads.md, Create customer), and in the hub.
+    {customer}, or {existing} with nothing made when the client's name is already a
+    customer's: `link_existing` links the lead to that one."""
+    require_leads()
+    require_company("leads", "edit")
+    result = call_if_deployed(
+        "create_lead_customer",
+        post=True,
+        name=name,
+        link_existing=cint(link_existing),
+    )
+    if result is None:
+        frappe.throw(
+            _(
+                "The ERP site can't create customers from a lead yet. It needs the latest TBO Smart."
+            ),
+            LeadsUnavailableError,
+        )
+    if result.get("existing"):
+        return {"existing": result["existing"]}
+    clear_cached_reads()
+    lead = result["lead"]
+    bring_in_customer(lead["customer"]["customer_name"], lead.get("website"))
+    return {"customer": add_hub_customer(result)["lead"]["customer"]}
+
+
+def bring_in_customer(name: str, website: str | None) -> None:
+    """The new customer in the hub at once, not with the next hourly sync. Never fails the
+    request: the ERP site has the customer, and the sync tries again."""
+    if frappe.db.exists("HD Customer", name):
+        return
+    try:
+        add_to_helpdesk(name, website)
+    except (frappe.ValidationError, frappe.DuplicateEntryError):
+        frappe.clear_last_message()
+        frappe.log_error(
+            title=f"Couldn't add customer {name} to helpdesk",
+            message=frappe.get_traceback(),
+        )
 
 
 # --- handover to another department (TBO Smart's sales/handover.py) -------------

@@ -62,13 +62,7 @@ def sync_customers() -> dict:
         if not name or key(name) in in_helpdesk:
             continue
         try:
-            frappe.get_doc(
-                {
-                    "doctype": "HD Customer",
-                    "customer_name": name,
-                    "domain": org.get("website") or None,
-                }
-            ).insert(ignore_permissions=True)
+            add_to_helpdesk(name, org.get("website"))
             in_helpdesk.add(key(name))
             result["created_in_helpdesk"].append(name)
         except frappe.ValidationError as e:
@@ -76,6 +70,17 @@ def sync_customers() -> dict:
 
     record(result)
     return result
+
+
+def add_to_helpdesk(name: str, website: str | None = None) -> None:
+    """The HD Customer of a customer the CRM site has."""
+    frappe.get_doc(
+        {
+            "doctype": "HD Customer",
+            "customer_name": name,
+            "domain": website or None,
+        }
+    ).insert(ignore_permissions=True)
 
 
 def record(result: dict):
