@@ -466,9 +466,11 @@ class AzureCase(AIMinutesCase):
 
     def forget_cached_text(self):
         for name in frappe.get_all("HD Meeting", pluck="name"):
-            frappe.cache.delete_value(
-                meeting_ai_minutes.TRANSCRIPT_CACHE_KEY.format(name)
-            )
+            for key in (
+                meeting_ai_minutes.TRANSCRIPT_CACHE_KEY,
+                meeting_ai_minutes.LOOKED_CACHE_KEY,
+            ):
+                frappe.cache.delete_value(key.format(name))
 
     def download(self, meeting, recording_id, path):
         self.files.append(path)
@@ -659,6 +661,74 @@ class TestAzureDraft(AzureCase):
             meeting_ai_minutes.draft_minutes()
 
         queued.assert_called_once_with(name)
+
+
+class TestWhenItIsDrafted(AzureCase):
+    """Soon after the meeting: a few minutes after Stop here, or after its planned end."""
+
+    def stopped(self, minutes_ago: int) -> str:
+        """A meeting planned to run 20 minutes more, stopped here `minutes_ago`."""
+        name = self.held(minutes_ago=-20)
+        now = now_datetime()
+        frappe.db.set_value(
+            "HD Meeting",
+            name,
+            {
+                "status": "Completed",
+                "started_at": add_to_date(now, minutes=-minutes_ago - 8),
+                "completed_at": add_to_date(now, minutes=-minutes_ago),
+            },
+        )
+        return name
+
+    def test_a_meeting_stopped_early_is_drafted_minutes_after_the_stop(self):
+        name = self.stopped(minutes_ago=4)
+
+        self.run_azure().queued.assert_called_once_with(name)
+
+    def test_right_after_the_stop_teams_is_given_time_to_save_the_recording(self):
+        self.stopped(minutes_ago=1)
+
+        self.run_azure().queued.assert_not_called()
+
+    def test_one_held_only_in_teams_is_drafted_minutes_after_its_planned_end(self):
+        self.held(minutes_ago=1)
+        name = self.held(minutes_ago=4)
+
+        self.run_azure().queued.assert_called_once_with(name)
+
+    def test_one_never_stopped_waits_until_an_hour_past_its_planned_end(self):
+        name = self.held(minutes_ago=20)
+        frappe.db.set_value(
+            "HD Meeting",
+            name,
+            {
+                "status": "In Progress",
+                "started_at": add_to_date(now_datetime(), hours=-1),
+            },
+        )
+
+        self.run_azure().queued.assert_not_called()
+
+        now = now_datetime()
+        self.move(name, add_to_date(now, minutes=-100), add_to_date(now, minutes=-70))
+        self.run_azure().queued.assert_called_once_with(name)
+
+    def test_still_waiting_an_hour_on_teams_is_asked_every_15_minutes(self):
+        recent = self.held(minutes_ago=30)
+        late = self.held(minutes_ago=90)
+
+        with patch.object(teams_meetings, "recordings", return_value=[]) as asked:
+            meeting_ai_minutes.draft_minutes()
+            meeting_ai_minutes.draft_minutes()
+            # 15 minutes on
+            frappe.cache.delete_value(meeting_ai_minutes.LOOKED_CACHE_KEY.format(late))
+            meeting_ai_minutes.draft_minutes()
+
+        asked_for = [c.args[0].name for c in asked.call_args_list]
+        self.assertEqual(asked_for.count(recent), 3)
+        self.assertEqual(asked_for.count(late), 2)
+        self.assertIn("no recording", self.meeting(late).ai_minutes_note)
 
 
 class TestAzureSettings(AzureCase):

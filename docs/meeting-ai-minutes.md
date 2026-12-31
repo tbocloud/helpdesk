@@ -24,8 +24,14 @@ Microsoft's calls: the "Malayalam meeting minutes with Azure LLM Speech" doc. Se
    (`records`).
    The online meeting calls address the organizer by their Entra object ID, looked up by
    email once a day (`user_path`, User.Read.All); the email when the lookup is refused.
-2. **After the meeting** (`draft_minutes`, every 15 minutes): for each recorded Teams
-   meeting that ended at least 10 minutes ago, not cancelled, with no minutes and no draft:
+2. **After the meeting** (`draft_minutes`, every scheduler run, a few minutes apart): for
+   each recorded Teams meeting that ended at least 3 minutes ago, not cancelled, with no
+   minutes and no draft (`_due_meetings`, newest first). A meeting stopped here ended when
+   it was stopped; any other at its planned end; one started here and never stopped an
+   hour after its planned end. Teams saves the recording a minute or two after the meeting,
+   so the draft is usually there about five minutes after it. One still waiting an hour
+   after it ended (no recording: it wasn't held, say) is looked at every 15 minutes until
+   it gives up:
    - **Azure Speech** (the default): once Teams lists a recording (`recordings`), the
      meeting turns **Transcribing** and a job on the long queue (`transcribe_and_draft`, up
      to an hour) takes it:
@@ -173,9 +179,10 @@ The Microsoft app is the one already chosen in HD Meeting Settings for Teams mee
    a few minutes from now, with colleagues who agree to be recorded.
 3. Join from Teams: the recording banner shows on its own. Talk for about 10 minutes the
    usual way (Malayalam and English), with names, amounts, dates and two or three actions
-   with a person and a date, and end the meeting.
-4. Within about half an hour (Teams saving the recording, the next run, the transcription)
-   the organizer gets the note, and the meeting shows **AI MOM ready to review**. Its AI MOM
+   with a person and a date, end the meeting and press **Stop** on it here (otherwise the
+   draft waits for its planned end).
+4. Within about five to ten minutes of **Stop** (Teams saving the recording, the next run,
+   the transcription) the organizer gets the note, and the meeting shows **AI MOM ready to review**. Its AI MOM
    note (and the Error Log) says what went wrong otherwise.
 5. Open **Review AI MOM**: check the English against what was said, especially anything
    "(to confirm)", pick the projects, fill any blank responsible or deadline, and save.
