@@ -302,6 +302,15 @@ class TestDraft(AIMinutesCase):
         self.run_job(SAMPLE_VTT)
         self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
 
+    def test_a_transcript_with_nothing_to_note_says_so(self):
+        name = self.held()
+
+        self.run_job(SAMPLE_VTT, answer={"discussion_points": [], "action_items": []})
+
+        meeting = self.meeting(name)
+        self.assertEqual(meeting.ai_minutes_status, "Failed")
+        self.assertIn("nothing to note", meeting.ai_minutes_note)
+
     def test_teams_refusing_the_transcript_gives_up(self):
         name = self.held()
 
@@ -633,6 +642,53 @@ class TestAzureDraft(AzureCase):
         meeting = self.meeting(name)
         self.assertEqual(meeting.ai_minutes_status, "Failed")
         self.assertIn("almost no speech", meeting.ai_minutes_note)
+
+    def test_the_ai_gets_room_to_think_before_it_writes(self):
+        self.held()
+
+        run = self.run_azure()
+
+        self.assertEqual(
+            run.call.call_args.kwargs["budgets"],
+            meeting_ai_minutes.MINUTES_TOKEN_BUDGETS,
+        )
+        self.assertGreater(meeting_ai_minutes.MINUTES_TOKEN_BUDGETS[0], 8192)
+
+    def test_a_cut_off_answer_is_tried_again_never_an_empty_draft(self):
+        name = self.held()
+        cut_off = {"raw_response": '{"agenda": "Review the ERP', "parse_error": True}
+
+        first = self.run_azure(answer=cut_off)
+
+        meeting = self.meeting(name)
+        self.assertFalse(meeting.ai_minutes_status)
+        self.assertFalse(meeting.ai_minutes_draft)
+        self.assertIn("try again", meeting.ai_minutes_note)
+        self.assertEqual(first.heard.call_count, 1)
+
+        # 15 minutes on, from the text Azure gave before
+        self.fifteen_minutes_on(name)
+        second = self.run_azure()
+        second.heard.assert_not_called()
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
+
+    def test_an_answer_with_nothing_in_it_says_so_instead_of_an_empty_draft(self):
+        name = self.held()
+
+        self.run_azure(
+            answer={"agenda": "testing", "discussion_points": [], "action_items": []}
+        )
+
+        meeting = self.meeting(name)
+        self.assertEqual(meeting.ai_minutes_status, "Failed")
+        self.assertFalse(meeting.ai_minutes_draft)
+        self.assertIn("nothing to note", meeting.ai_minutes_note)
+        # only the MOM is kept, and there is none
+        self.assertIsNone(
+            frappe.cache.get_value(
+                meeting_ai_minutes.TRANSCRIPT_CACHE_KEY.format(name), expires=True
+            )
+        )
 
     def test_a_meeting_held_twice_is_one_text_timed_from_the_first(self):
         self.held()
