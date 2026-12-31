@@ -505,6 +505,8 @@ ignore_links_on_delete = [
     # a meeting stays in Outlook after its ticket is deleted
     "HD Meeting",
     "HD Ticket Comment",
+    # why a deleted task or ticket was late no longer matters
+    "HD Escalation Answer",
     # who opened a deleted task when no longer matters
     "HD Task Seen",
     # AI cost records are an audit trail; they keep the old ticket number

@@ -112,6 +112,16 @@ export function summaryParts(
   return parts.filter((p) => s[p.key] > 0);
 }
 
+/** helpdesk.escalations.answer_card: why escalated work isn't done, from whose work it is */
+export interface EscalationAnswer {
+  reason: string;
+  note: string;
+  until: string;
+  by: string;
+  /** the promised day has passed */
+  missed: boolean;
+}
+
 /** helpdesk.follow_ups._row: one item in the managers' Follow-ups section */
 export interface FollowUpRow {
   doctype: string;
@@ -127,4 +137,5 @@ export interface FollowUpRow {
   rule_label?: string;
   /** false: someone else's work that waits on this person */
   yours?: boolean;
+  answer?: EscalationAnswer | null;
 }

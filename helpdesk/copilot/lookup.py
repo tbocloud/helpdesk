@@ -972,7 +972,7 @@ def _apply_tasks(part, tasks: list[dict]) -> dict:
         frappe.db.rollback(save_point="copilot_tasks")
         frappe.clear_last_message()
         subject = tasks[len(made)]["values"].get("subject")
-        frappe.throw(_("No task was made. {0}: {1}").format(subject, e))
+        frappe.throw(_("No task was made. {0}: {1}").format(subject, str(e)))
     said = [
         " · ".join(
             part_

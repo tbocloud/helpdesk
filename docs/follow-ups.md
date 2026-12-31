@@ -240,6 +240,31 @@ The assignee may **acknowledge** a reminder from the TBO Smart app
 HD Follow Up Snooze: System Manager full, Agent Manager read; written only through the
 endpoint.
 
+## Answering an escalation
+
+The owner's direction (2026-12-31): escalations pile up because nobody has to say anything.
+So whoever has the work is asked why, and what needs no answer can be closed
+(`helpdesk/escalations.py`, tests in `helpdesk/tests/test_escalations.py`).
+
+- **The question** (`EscalationQuestions.vue`, in both layouts): while an overdue task or a
+  ticket past its SLA is at **L2 or above**, its assignee gets a dialog on opening the helpdesk,
+  one item at a time: a reason, the day it will be done (today to 14 days ahead) and a note
+  (required for *Other* and *Not my work*). "Ask me again in an hour" puts it away on that browser; opening an
+  item from it, for 20 minutes. An open page looks again every 15 minutes.
+- **The answer** is an **HD Escalation Answer** (every one is kept; the newest by a current
+  assignee counts) and a note on the item. Until the promised day the item leaves the attention list,
+  banner, notices and digest of everyone but its assignees (`drop_answered`). Overview → Follow-ups still
+  counts it and shows the answer. *Not my work* stays on everyone's list: somebody has to act on it.
+- **A missed day**: the item returns to all of them, in red with what was promised, and its assignee is
+  asked again.
+- **Closing** (`close_tickets`, the dialog and "Needs your attention", one or up to 50 at once): an
+  escalated ticket's assignee or a manager closes it with an outcome (answered elsewhere, no request in it,
+  duplicate, the customer went quiet, not for us, other), which is written on the ticket. Each ticket
+  keeps its own rules; what is refused stays selected and says why.
+- **Replies in Messages count** (`chat_messages.tell_ticket`): a person's reply to a chat records the
+  ticket's first response and moves it to HD Settings' status after a reply, as an email does.
+  Before, an answered chat kept escalating; the patch `record_chat_replies_on_tickets` corrects open ones.
+
 ## Customer follow-up and auto-close
 
 - **The email** (*Email customers who haven't replied*, **off** by default): after the
