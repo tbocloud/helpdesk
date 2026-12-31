@@ -6,11 +6,7 @@ from frappe.utils import add_days, nowdate
 from helpdesk import escalations, follow_ups
 from helpdesk.api import follow_ups as api
 from helpdesk.api import messages
-from helpdesk.test_utils import (
-    follow_up_context,
-    make_assigned_ticket,
-    run_as_user,
-)
+from helpdesk.test_utils import follow_up_context, make_assigned_ticket, run_as_user
 from helpdesk.tests.test_chat_messages import TicketsCase
 from helpdesk.tests.test_follow_ups import (
     COORD,
