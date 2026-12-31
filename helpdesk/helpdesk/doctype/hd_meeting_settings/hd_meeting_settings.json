@@ -14,6 +14,7 @@
 		"ai_section",
 		"ai_minutes",
 		"ai_minutes_only_for",
+		"ai_minutes_show_heard",
 		"speech_section",
 		"speech_service",
 		"speech_language",
@@ -92,6 +93,14 @@
 			"description": "While trying it out: the email of each person whose meetings are recorded, one a line (they must be in the Teams access policy's group). Empty: every Teams meeting made here."
 		},
 		{
+			"default": "0",
+			"fieldname": "ai_minutes_show_heard",
+			"fieldtype": "Check",
+			"label": "Show What Was Heard, For A Day",
+			"depends_on": "ai_minutes",
+			"description": "While trying it out: the text Azure heard is kept for 24 hours (in the cache, never in the database) and shown to the organizer under the AI MOM, to check one against the other. Untick it to keep only the MOM."
+		},
+		{
 			"fieldname": "speech_section",
 			"fieldtype": "Section Break",
 			"label": "Speech to text",
@@ -144,7 +153,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-30 12:00:00.000000",
+	"modified": "2026-12-31 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"owner": "Administrator",

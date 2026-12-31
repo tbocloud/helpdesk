@@ -80,6 +80,8 @@ Microsoft's calls: the "Malayalam meeting minutes with Azure LLM Speech" doc. Se
    **project is left for the organizer to pick**; an item the AI couldn't place has no
    responsible person or deadline either, to fill in. Everything can be edited. **Save**
    makes it the MOM: the draft is deleted, and the action items become tasks, as for any MOM.
+   With **Show What Was Heard, For A Day** ticked, the dialog also has Azure's text, folded,
+   to check the draft against (`heard`; never shown to the people in the meeting).
 
 Nobody but whoever writes the minutes sees the draft; the people in the meeting see the
 MOM once it is saved, as before.
@@ -111,6 +113,11 @@ HD Meeting Settings → **Record and draft the MOM with AI**:
   nothing is recorded and nothing drafted. Turn it on only once IT has done the steps below.
 - **Only For These Organizers** (`ai_minutes_only_for`): while trying it out, the emails
   (one a line) of the people whose meetings record. Empty: every Teams meeting made here.
+- **Show What Was Heard, For A Day** (`ai_minutes_show_heard`, off by default): while trying
+  it out, the text Azure heard is kept 24 hours in the cache (`keep_heard`, never in the
+  database) and shown to whoever writes the minutes, folded under the AI note in the MOM
+  dialog ("What was heard in the meeting"), before and after saving, also when the AI found
+  nothing to note. Untick it to keep only the MOM.
 - **Turn The Talk Into Text With** (`speech_service`): **Azure Speech** (default) or **Teams
   transcript**.
 - **Spoken Language** (`speech_language`): **Detect (Malayalam and English)** (default; no
@@ -141,7 +148,8 @@ is transcribed once; an AI failure reuses the text held in the cache.
 - The recording stays in Microsoft 365 (the organizer's OneDrive / Teams, under the
   company's retention). TBO Support downloads it only to turn it into text and deletes its
   copy (MP4 and FLAC) at once; the text is held in the cache only until the draft is
-  written. Only the MOM is kept.
+  written. Only the MOM is kept, unless **Show What Was Heard, For A Day** is ticked: then
+  the text stays in the cache for 24 hours, for the organizer to check the draft against.
 - The audio goes to Azure Speech (the company's own resource, Central India); the text goes
   to the AI provider set for Meeting minutes (through the TBO AI gateway). Teams tells
   everyone in the meeting, customers too, that it is being recorded.
