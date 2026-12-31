@@ -1291,8 +1291,7 @@ def hand_over_task(task: str, teammate: str, reason: str) -> dict:
         [
             u
             for u in dict.fromkeys([*doc.leads_or_managers(), assigner])
-            if u
-            and u not in (giver, teammate)
+            if u and u not in (giver, teammate)
             # the reason and subject go only to people who may still read the task
             and frappe.has_permission("Task", "read", doc=doc, user=u)
         ],
