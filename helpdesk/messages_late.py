@@ -8,11 +8,13 @@ in office hours only:
 
 - **late**: the response target passed (HD Chatwoot Settings → Response target), counted from the
   office's opening when the customer wrote while it was closed. The people who have the chat.
+- **still late**: it passed *Tell that person after* too, counted the same way. The person to tell
+  when late, once.
 - **closing**: the reply window closes within *Tell before the window closes*. The same people,
   and the person to tell when late (the purpose's, else the default). When that time falls while
   the office is closed, in the last half hour before the office closes.
 
-Each goes once: *late* once per wait, *closing* once per window. A chat past its window, or one
+Each goes once: *late* and *still late* once per wait, *closing* once per window. A chat past its window, or one
 that has waited over a day already, is not told as late: switching this on never sends a notice
 for every old chat. What the person wrote, and the chat's purpose, are never in a notice.
 """
@@ -27,6 +29,7 @@ from helpdesk import ai_receptionist, chat_messages, messages_notices
 
 CONVERSATION = chat_messages.CONVERSATION
 LATE, CLOSING = "late_told_at", "closing_told_at"
+STILL_LATE = "late_person_told_at"
 # a wait older than this (in the office's time) is no longer told as late
 LATE_FOR = timedelta(hours=24)
 # told this long before the office closes, when the time to tell falls while it is closed
@@ -38,7 +41,8 @@ def run(now=None):
     settings = frappe.get_cached_doc(chat_messages.SETTINGS)
     target = chat_messages.response_target(settings)
     before = timedelta(hours=max(cint(settings.get("closing_notice_hours")), 0))
-    if not (target or before) or not chat_messages.enabled(settings):
+    longer = max(cint(settings.get("late_person_minutes")), 0)
+    if not (target or before or longer) or not chat_messages.enabled(settings):
         return
     now = get_datetime(now or now_datetime())
     if not ai_receptionist.office_open(settings, now):
@@ -49,11 +53,16 @@ def run(now=None):
         if closes and closes <= now:
             continue
         closing = bool(before and closes) and is_closing(settings, closes - before, now)
-        if not closing and not (target and is_late(settings, row, target, now)):
+        late = bool(target) and is_late(settings, row, target, now)
+        still_late = bool(longer) and is_late(settings, row, longer, now, STILL_LATE)
+        if not (closing or late or still_late):
             continue
         frappe.db.savepoint("late_reply")
         try:
-            tell(row, closing, closes, settings, now)
+            if closing or late:
+                tell(row, closing, closes, settings, now)
+            if still_late:
+                tell_late_person(row, closes, settings, now)
         except Exception:  # noqa: BLE001 - one chat's failure leaves the others told
             frappe.db.rollback(save_point="late_reply")
             frappe.log_error(
@@ -77,6 +86,7 @@ def waiting_chats(settings, now) -> list:
             chat.waiting_since,
             chat.customer_last_message_at,
             chat.late_told_at,
+            chat.late_person_told_at,
             chat.closing_told_at,
         )
         .where(chat.status == "Open")
@@ -105,8 +115,8 @@ def limit(row, tagged: set[str]):
     return get_datetime(closes) if closes else None
 
 
-def is_late(settings, row, target: int, now) -> bool:
-    if told_since(row.late_told_at, row.waiting_since):
+def is_late(settings, row, target: int, now, told: str = LATE) -> bool:
+    if told_since(row[told], row.waiting_since):
         return False
     start = ai_receptionist.back_at(settings, row.waiting_since)
     return bool(start) and start + timedelta(minutes=target) <= now < start + LATE_FOR
@@ -154,8 +164,31 @@ def tell(row, closing: bool, closes, settings, now):
     ):
         return
     if closing:
-        # it says all "late" would
+        # it says all "late" would, to the late person too
         mark(row.name, LATE, row.waiting_since, now)
+        if late_person(chat, settings):
+            mark(row.name, STILL_LATE, row.waiting_since, now)
+    notify_users(
+        people,
+        CONVERSATION,
+        chat.name,
+        text(chat, row.waiting_since, closes, now),
+        link=messages_notices.link_to(chat),
+        notification_type=messages_notices.NOTICE,
+        once=False,
+    )
+
+
+def tell_late_person(row, closes, settings, now):
+    """The person to tell when a reply is late, once: the customer still waits."""
+    from helpdesk.work_reminders import notify_users
+
+    chat = messages_notices.chat_to_tell(row.hd_ticket, row.name)
+    if not chat or chat.status != "Open":
+        return
+    people = late_person(chat, settings)
+    if not people or not mark(row.name, STILL_LATE, row.waiting_since, now):
+        return
     notify_users(
         people,
         CONVERSATION,

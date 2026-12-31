@@ -70,6 +70,7 @@
 		"response_target_minutes",
 		"closing_notice_hours",
 		"late_person",
+		"late_person_minutes",
 		"column_break_messages_replies",
 		"reply_signature",
 		"customer_chats_section",
@@ -515,6 +516,14 @@
 			"description": "For every purpose without its own. Someone who may open the chats in Messages."
 		},
 		{
+			"default": "0",
+			"fieldname": "late_person_minutes",
+			"fieldtype": "Int",
+			"label": "Tell that person after (minutes)",
+			"non_negative": 1,
+			"description": "A customer still waiting this long is told to the person above too, once, in office hours, e.g. 120. 0: only when the reply window is about to close."
+		},
+		{
 			"fieldname": "column_break_messages_replies",
 			"fieldtype": "Column Break"
 		},
@@ -540,7 +549,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-26 11:00:00.000000",
+	"modified": "2026-12-31 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

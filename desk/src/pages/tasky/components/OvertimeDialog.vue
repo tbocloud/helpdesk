@@ -45,17 +45,13 @@
         <legend class="sr-only">{{ __("Task {0}", String(index + 1)) }}</legend>
         <div class="flex items-end gap-2">
           <!-- the list opens outside the dialog, hence :dismissible="false" -->
-          <Autocomplete
+          <PickOne
+            v-model="row.task"
             class="min-w-0 flex-1"
             :label="__('Task')"
             :placeholder="__('Choose a task')"
             :options="taskOptions"
             :loading="form.loading"
-            :model-value="row.task || null"
-            @update:model-value="
-              (v: { value: string } | string | null) =>
-                (row.task = (typeof v === 'string' ? v : v?.value) || '')
-            "
           />
           <Button
             v-if="rows.length > 1"
@@ -119,10 +115,10 @@
 </template>
 
 <script setup lang="ts">
+import PickOne from "@/components/PickOne.vue";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import {
-  Autocomplete,
   Button,
   Dialog,
   TextInput,

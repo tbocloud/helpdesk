@@ -3,6 +3,13 @@
     <LayoutHeader :title="__('Messages')" :subtitle="subtitle">
       <template #right-header>
         <Button
+          size="sm"
+          variant="subtle"
+          icon-left="lucide-clock"
+          :label="__('Waiting for a reply')"
+          @click="router.push({ name: 'MessagesWaiting' })"
+        />
+        <Button
           v-if="auth.isAdmin || auth.isManager"
           size="sm"
           variant="subtle"
