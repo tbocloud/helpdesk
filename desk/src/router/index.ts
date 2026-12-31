@@ -497,6 +497,13 @@ const portalRoutes = [
     component: () => import("@/pages/messages/Messages.vue"),
     beforeEnter: () => useAuthStore().canUseMessages || { name: "Home" },
   },
+  // every chat waiting for a person, the longest wait first
+  {
+    path: "/messages/waiting",
+    name: "MessagesWaiting",
+    component: () => import("@/pages/messages/MessagesWaiting.vue"),
+    beforeEnter: () => useAuthStore().canUseMessages || { name: "Home" },
+  },
   // the Messages report per purpose and channel (phase 34): managers; the server checks again
   {
     path: "/messages/report",

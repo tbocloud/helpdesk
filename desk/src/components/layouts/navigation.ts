@@ -432,6 +432,7 @@ export const agentNavAreas: NavArea[] = [
             label: __("Messages"),
             icon: LucideMessagesSquare,
             to: "Messages",
+            also: ["MessagesWaiting"],
             countKey: "messages",
             alertKey: "messages_overdue",
             messagesOnly: true,

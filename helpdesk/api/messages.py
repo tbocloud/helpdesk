@@ -140,56 +140,7 @@ def get_conversations(
         frappe.throw(_("Only managers see all conversations."), frappe.PermissionError)
     start, size = max(cint(cursor), 0), min(max(cint(limit) or PAGE, 1), 100)
 
-    chat = frappe.qb.DocType(chat_messages.CONVERSATION)
-    ticket = frappe.qb.DocType("HD Ticket")
-    query = (
-        frappe.qb.from_(chat)
-        .left_join(ticket)
-        .on(ticket.name == chat.hd_ticket)
-        .select(
-            chat.name,
-            chat.conversation_id,
-            chat.channel,
-            chat.contact_name,
-            chat.contact_phone,
-            chat.hd_customer,
-            chat.hd_ticket,
-            chat.status,
-            chat.waiting_on,
-            chat.unread,
-            chat.last_message,
-            chat.last_message_at,
-            chat.window_closes_at,
-            chat.connection,
-            chat.messaging_account,
-            chat.waiting_since,
-            chat.spam,
-            chat.purpose,
-            chat.purpose_unsure,
-            chat.ai_draft,
-            chat.ai_suggestion,
-            chat.contact_email,
-            ticket.subject,
-            ticket.status.as_("ticket_status"),
-            ticket.agent_group,
-            ticket._assign,
-        )
-        # Messages only: a chat whose ticket moved to Support is worked there
-        .where(ticket.name.isnull() | (ticket.custom_section == chat_messages.MESSAGES))
-        # and only the inboxes in Messages (Channels)
-        .where(chat_messages.inbox_condition(chat, _settings()))
-    )
-    hidden = inbox_purposes.hidden_purposes()
-    if hidden:
-        # a purpose only another team sees (a job chat): only the chats the person has
-        query = query.where(
-            chat.purpose.isnull()
-            | chat.purpose.notin(hidden)
-            | ticket.name.isin(
-                assigned_names_query("HD Ticket", frappe.session.user, finished=False)
-            )
-        )
-    query = query.where(chat_messages.company_criterion(ticket, frappe.session.user))
+    query, chat, ticket = _open_to_me()
     if view == "spam":
         query = query.where(chat.spam == 1)
     else:
@@ -240,6 +191,61 @@ def get_conversations(
         "data": [_row(r, tagged) for r in rows[:size]],
         "next_cursor": start + size if more else None,
     }
+
+
+def _open_to_me():
+    """(query, chat, ticket): the chats in Messages this person may see, with what a row shows."""
+    chat = frappe.qb.DocType(chat_messages.CONVERSATION)
+    ticket = frappe.qb.DocType("HD Ticket")
+    query = (
+        frappe.qb.from_(chat)
+        .left_join(ticket)
+        .on(ticket.name == chat.hd_ticket)
+        .select(
+            chat.name,
+            chat.conversation_id,
+            chat.channel,
+            chat.contact_name,
+            chat.contact_phone,
+            chat.hd_customer,
+            chat.hd_ticket,
+            chat.status,
+            chat.waiting_on,
+            chat.unread,
+            chat.last_message,
+            chat.last_message_at,
+            chat.window_closes_at,
+            chat.connection,
+            chat.messaging_account,
+            chat.waiting_since,
+            chat.spam,
+            chat.purpose,
+            chat.purpose_unsure,
+            chat.ai_draft,
+            chat.ai_suggestion,
+            chat.contact_email,
+            ticket.subject,
+            ticket.status.as_("ticket_status"),
+            ticket.agent_group,
+            ticket._assign,
+        )
+        # Messages only: a chat whose ticket moved to Support is worked there
+        .where(ticket.name.isnull() | (ticket.custom_section == chat_messages.MESSAGES))
+        # and only the inboxes in Messages (Channels)
+        .where(chat_messages.inbox_condition(chat, _settings()))
+    )
+    hidden = inbox_purposes.hidden_purposes()
+    if hidden:
+        # a purpose only another team sees (a job chat): only the chats the person has
+        query = query.where(
+            chat.purpose.isnull()
+            | chat.purpose.notin(hidden)
+            | ticket.name.isin(
+                assigned_names_query("HD Ticket", frappe.session.user, finished=False)
+            )
+        )
+    query = query.where(chat_messages.company_criterion(ticket, frappe.session.user))
+    return query, chat, ticket
 
 
 def _least_time_first(query, chat, tagged: set[str]):

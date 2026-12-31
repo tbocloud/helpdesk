@@ -1770,11 +1770,14 @@ They go the way *Given to you* goes: the helpdesk bell, and Teams or an email as
 | Notice | When | Who is told |
 | --- | --- | --- |
 | Late | the customer has waited longer than the **Response target** | the people who have the chat; with nobody on it, its team's people working today, else the front desk's |
+| Still late | the customer has waited longer than **Tell that person after (minutes)** too | the person to tell when late, once per wait |
 | Closing | the reply window closes within **Tell before the window closes (hours)** | the same people, and the person to tell when late |
 
 - **Settings.** *HD Chatwoot Settings*: *Response target*, *Tell before the window closes (hours)* and *Person to tell
   when a reply is late*. An *HD Inbox Purpose* can name its own person. Each notice is off while its number is 0, as both
   are at first.
+- The first and the third are also set on *Waiting for a reply*, below, by whoever may change the settings (System
+  Managers).
 - **Only in office hours** (the office's hours in the settings, else the default SLA's; not on holidays). A message that
   came while the office was closed counts from its next opening.
 - **Closing while the office is shut:** when the time to tell falls outside office hours, it goes in the last half hour
@@ -1797,6 +1800,21 @@ customer waits for us, the least time left first, under three headings:
 1. **Closing soon:** the reply time is over within 4 hours.
 2. **Waiting:** the others. A website chat or mail is placed as if it had a day from the first unanswered message.
 3. **Reply time is over:** last, the newest message first.
+
+### Waiting for a reply
+
+*Messages* → **Waiting for a reply** (`/messages/waiting`): the same chats and the customers' ERP chats in one table,
+the longest wait first, with who has each. `helpdesk/api/messages_waiting.py`, `desk/src/pages/messages/MessagesWaiting.vue`.
+
+- **Who:** everyone who works Messages; each sees only the chats Messages and Customer chats show them.
+- **Two parts:** *Can be answered now*, and *Reply time is over* (WhatsApp, Instagram and Facebook past the time a
+  person may reply). Views: all, nobody has it, mine; and one channel.
+- **The wait** starts at the first message no person has answered. An ERP chat's starts when the AI handed it over, or at
+  the customer's first message after a person's last one; an ERP chat a person answered last isn't in the list.
+- **Several at once**, at most 50: *Give to* a person (only someone who may open each chat), or *Close* with a reason. A
+  closed chat's ticket is closed with the reason on it, nothing is sent to the customer, and their next message opens
+  the chat again. A chat that is refused stays, with why; the others go through. ERP chats are worked in the chat itself.
+- **Who is told late** stands on top, and says so when nobody is.
 
 ## Next steps
 
