@@ -390,7 +390,7 @@ def facts(doc) -> list[dict]:
     found = [_normal_day(doc), _pressing(doc, tasks)]
     found += _long_tasks(doc, tasks)
     found += [_activity(doc), _how_often(doc)]
-    return [{"mark": mark, "text": text} for mark, text in filter(None, found)]
+    return [{"mark": point[0], "text": point[1]} for point in found if point]
 
 
 def normal_hours(user: str, day) -> float:

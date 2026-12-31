@@ -230,7 +230,7 @@ def fill_expected(limit: int = FILL_AT_ONCE) -> int:
                 title="Expected task hours failed", message=frappe.get_traceback()
             )
             break
-        frappe.db.commit()  # nosemgrep: each answer is paid for, so it is kept on its own
+        frappe.db.commit()  # nosemgrep - each answer is paid for, so it is kept on its own
     return done
 
 
