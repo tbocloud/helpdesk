@@ -152,7 +152,7 @@
   --channel-whatsapp: #1c7a43;
 
   /* the page canvas sits behind white cards; the menu panel is white */
-  --surface-canvas: #eef2f7;
+  --surface-canvas: #e9eef4;
   --surface-sidebar: #ffffff;
 
   /* the navigation rail stays dark in both themes; icons are neutral on it */
@@ -185,8 +185,8 @@
   --ink-gray-9: #0f172a;
 
   --outline-gray-1: #eef1f4;
-  --outline-gray-2: #e1e7ef;
-  --outline-gray-3: #d5dbe2;
+  --outline-gray-2: #d6dee7;
+  --outline-gray-3: #c9d2dc;
   --outline-gray-4: #94a3b8;
   --outline-gray-5: #5b6474;
   --outline-gray-6: #3b4453;
@@ -195,6 +195,26 @@
   --outline-gray-9: #020617;
   --outline-elevation-1: #e3e7ec;
   --outline-elevation-2: #e3e7ec;
+
+  /*
+   * depth: the weight of things (2026-12-31, the owner's request for the texture of Frappe
+   * v16; docs/ui-guidelines.md §8). A lit top edge, a firm foot and a shadow below. Cards
+   * rest on the canvas, buttons can be pressed, fields are cut in.
+   */
+  --depth-card: inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 1px 1px rgb(15 23 42 / 0.05), 0 3px 6px -2px rgb(15 23 42 / 0.08),
+    0 14px 28px -16px rgb(15 23 42 / 0.2);
+  --depth-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 2px 3px rgb(15 23 42 / 0.06), 0 8px 14px -4px rgb(15 23 42 / 0.12),
+    0 20px 34px -16px rgb(15 23 42 / 0.26);
+  --depth-button: inset 0 0 0 1px var(--outline-gray-3),
+    inset 0 -2px 0 rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.12);
+  --depth-primary: inset 0 1px 0 rgb(255 255 255 / 0.27),
+    inset 0 -2px 0 rgb(0 0 0 / 0.22),
+    0 2px 5px color-mix(in srgb, var(--brand) 35%, transparent);
+  --depth-pressed: inset 0 0 0 1px var(--outline-gray-3),
+    inset 0 2px 4px rgb(15 23 42 / 0.2);
+  --depth-field: inset 0 1px 3px rgb(15 23 42 / 0.12);
 }
 
 /* the palette on a dark ground: the dark theme, and a chart on the hero panel in either */
@@ -333,6 +353,15 @@
   --outline-gray-9: oklch(0.979 0.004 265);
   --outline-elevation-1: #1a2540;
   --outline-elevation-2: #26355a;
+
+  --depth-card: inset 0 1px 0 rgb(255 255 255 / 0.07),
+    0 2px 4px rgb(0 0 0 / 0.45), 0 16px 30px -16px rgb(0 0 0 / 0.75);
+  --depth-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 3px 6px rgb(0 0 0 / 0.5), 0 22px 36px -16px rgb(0 0 0 / 0.85);
+  --depth-button: inset 0 0 0 1px var(--outline-gray-3),
+    inset 0 1px 0 rgb(255 255 255 / 0.11), inset 0 -2px 0 rgb(0 0 0 / 0.25),
+    0 1px 3px rgb(0 0 0 / 0.6);
+  --depth-field: inset 0 1px 3px rgb(0 0 0 / 0.5);
 }
 
 html {
@@ -356,11 +385,19 @@ kbd {
   background-color: var(--brand);
   color: var(--on-brand);
 }
+button.bg-surface-gray-10.text-ink-base:not([role="tab"]) {
+  font-weight: 600;
+  box-shadow: var(--depth-primary);
+}
 .bg-surface-gray-10.text-ink-base:hover {
   background-color: var(--brand-hover);
 }
 .bg-surface-gray-10.text-ink-base:active {
   background-color: var(--brand-ink);
+}
+button.bg-surface-gray-10.text-ink-base:not([role="tab"]):active {
+  background-color: var(--brand-hover);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.35);
 }
 
 /* frappe-ui menus have no height limit, so a long one (a lead's Move to… on an iPad) ran
@@ -432,27 +469,7 @@ kbd {
  *   that must stay small inside a dense card, and keep 8px or more around it.
  */
 @media (max-width: 639.98px), (pointer: coarse) {
-  :where(
-      button,
-      a[href],
-      summary,
-      select,
-      [role="button"],
-      [role="tab"],
-      [role="menuitem"],
-      [role="menuitemcheckbox"],
-      [role="menuitemradio"],
-      [role="option"],
-      label:has(> input[type="checkbox"], > input[type="radio"])
-    ):where(
-      :not(
-          .touch-target,
-          .sr-only,
-          [role="switch"],
-          [role="checkbox"],
-          [role="radio"]
-        )
-    ) {
+  :where(button, a[href], summary, select, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], label:has(> input[type="checkbox"], > input[type="radio"])):where(:not(.touch-target, .sr-only, [role="switch"], [role="checkbox"], [role="radio"])) {
     min-height: 44px;
     min-width: 44px;
     /* a block-level link (a breadcrumb in a flex row) keeps its text in the middle
@@ -460,24 +477,10 @@ kbd {
     align-content: center;
   }
 
-  :where(
-      input[type="checkbox"],
-      input[type="radio"],
-      [role="switch"],
-      [role="checkbox"],
-      [role="radio"],
-      .touch-target
-    ) {
+  :where(input[type="checkbox"], input[type="radio"], [role="switch"], [role="checkbox"], [role="radio"], .touch-target) {
     position: relative;
   }
-  :where(
-      input[type="checkbox"],
-      input[type="radio"],
-      [role="switch"],
-      [role="checkbox"],
-      [role="radio"],
-      .touch-target
-    )::after {
+  :where(input[type="checkbox"], input[type="radio"], [role="switch"], [role="checkbox"], [role="radio"], .touch-target)::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -524,6 +527,7 @@ kbd {
   border-color: var(--outline-gray-3);
   background-color: var(--surface-base);
   border-radius: 10px;
+  box-shadow: var(--depth-field);
 }
 .border-\[--surface-gray-2\].bg-surface-gray-2:hover {
   border-color: var(--outline-gray-4);
@@ -536,6 +540,17 @@ kbd {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
 }
 
+/* a searchable list (frappe-ui's Autocomplete) is a field too, though it is a button */
+button.w-full.justify-between.border-transparent.bg-surface-gray-2 {
+  border-color: var(--outline-gray-3);
+  background-color: var(--surface-base);
+  border-radius: 10px;
+  box-shadow: var(--depth-field);
+}
+button.w-full.justify-between.border-transparent.bg-surface-gray-2:hover {
+  border-color: var(--outline-gray-4);
+}
+
 /*
  * Secondary buttons (frappe-ui's subtle gray): the mockup's .btn — white with a
  * slate border, semibold. Ghost and solid buttons keep their own look.
@@ -543,7 +558,8 @@ kbd {
 button.text-ink-gray-8.bg-surface-gray-2,
 a.text-ink-gray-8.bg-surface-gray-2 {
   background-color: var(--surface-base);
-  box-shadow: inset 0 0 0 1px var(--outline-gray-3);
+  font-weight: 600;
+  box-shadow: var(--depth-button);
 }
 button.text-ink-gray-8.bg-surface-gray-2:hover,
 a.text-ink-gray-8.bg-surface-gray-2:hover {
@@ -552,67 +568,80 @@ a.text-ink-gray-8.bg-surface-gray-2:hover {
 button.text-ink-gray-8.bg-surface-gray-2:active,
 a.text-ink-gray-8.bg-surface-gray-2:active {
   background-color: var(--surface-gray-3);
+  box-shadow: var(--depth-pressed);
+}
+/* a button gives way under the pointer */
+button:is(.text-ink-gray-8.bg-surface-gray-2, .bg-surface-gray-10.text-ink-base):not([role="tab"], :disabled):active {
+  transform: translateY(1px);
 }
 
 /*
- * Cards (the rounded-xl panels, matched by the exact class trio every card uses):
- * the command center look. Each card carries one colour of the --cc-* palette as a
- * 3px top edge; side by side, cards take turns through the palette, and a card that
- * means something sets its own `--accent` (StatTile does, from its tone). A soft
- * shadow lifts them off the canvas in the light theme, a glow in their colour in the
- * dark one; a card that is a link or button rises a little on hover.
+ * Cards (the rounded-xl panels, matched by the exact class trio every card uses): white,
+ * lit from above and resting on the canvas (--depth-card). Colour only where it means
+ * something: a card that sets its own `--accent` carries it as a 3px top edge, and glows
+ * softly in it in the dark theme. Number cards (StatTile, the 3px edge) side by side take
+ * turns through the --cc-* palette. A card that is a link or button rises a little on hover.
  */
 .rounded-xl.border-outline-gray-2.bg-surface-base {
-  border-top: 3px solid var(--accent, var(--cc-blue));
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04),
-    0 4px 14px -6px rgb(15 23 42 / 0.08);
+  box-shadow: var(--depth-card);
   transition: box-shadow 150ms ease, border-color 150ms ease,
     transform 150ms ease;
 }
+.rounded-xl.border-outline-gray-2.bg-surface-base[style*="--accent"] {
+  border-top: 3px solid var(--accent);
+}
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 2) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 2) {
   --accent: var(--cc-violet);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 3) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 3) {
   --accent: var(--cc-cyan);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 4) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 4) {
   --accent: var(--cc-green);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 5) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 5) {
   --accent: var(--cc-amber);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 6) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 6) {
   --accent: var(--cc-orange);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n + 7) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n
+    + 7) {
   --accent: var(--cc-pink);
 }
 :is(.grid, .flex)
-  > .rounded-xl.border-outline-gray-2.bg-surface-base:nth-child(8n) {
+  > .rounded-xl.border-outline-gray-2.bg-surface-base.border-t-\[3px\]:nth-child(8n) {
   --accent: var(--cc-red);
 }
 :is(a, button).rounded-xl.border-outline-gray-2.bg-surface-base:hover {
-  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--accent, var(--cc-blue))
-        35%, transparent);
+  box-shadow: var(--depth-card-hover);
   transform: translateY(-1px);
 }
-:root[data-theme="dark"] .rounded-xl.border-outline-gray-2.bg-surface-base {
+:is(a, button).rounded-xl.border-outline-gray-2.bg-surface-base:active {
+  box-shadow: var(--depth-card);
+  transform: none;
+}
+:root[data-theme="dark"]
+  .rounded-xl.border-outline-gray-2.bg-surface-base:is([style*="--accent"], .border-t-\[3px\]) {
   box-shadow: 0 0 0 1px
       color-mix(in srgb, var(--accent, var(--cc-blue)) 18%, transparent),
     0 0 28px -12px color-mix(in srgb, var(--accent, var(--cc-blue)) 60%, transparent);
 }
-/* a card's own heading, as the command center writes it: small, bold, uppercase */
+/* a card's own heading */
 .rounded-xl.border-outline-gray-2.bg-surface-base h2.text-base.font-semibold {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 15px;
+  letter-spacing: -0.005em;
 }
 
 /*
@@ -628,8 +657,7 @@ a.text-ink-gray-8.bg-surface-gray-2:active {
   border: 1px solid var(--cc-card-border);
   border-top: 3px solid var(--accent, var(--cc-card-border));
   border-radius: 14px;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04),
-    0 4px 14px -6px rgb(15 23 42 / 0.08);
+  box-shadow: var(--depth-card);
 }
 a.cc-card,
 .cc-card-link {
