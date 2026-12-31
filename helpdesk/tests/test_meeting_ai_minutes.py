@@ -486,6 +486,7 @@ class AzureCase(AIMinutesCase):
             for key in (
                 meeting_ai_minutes.TRANSCRIPT_CACHE_KEY,
                 meeting_ai_minutes.LOOKED_CACHE_KEY,
+                meeting_ai_minutes.HEARD_CACHE_KEY,
             ):
                 frappe.cache.delete_value(key.format(name))
 
@@ -798,6 +799,72 @@ class TestWhenItIsDrafted(AzureCase):
         self.assertEqual(asked_for.count(recent), 3)
         self.assertEqual(asked_for.count(late), 2)
         self.assertIn("no recording", self.meeting(late).ai_minutes_note)
+
+
+class TestWhatWasHeard(AzureCase):
+    """While trying it out, the organizer sees what Azure heard next to the AI MOM."""
+
+    def test_the_organizer_sees_what_was_heard_for_a_day(self):
+        enable_teams_meetings(ai_minutes_show_heard=1)
+        name = self.held()
+        self.run_azure()
+
+        draft = self.as_user(ORGANISER[0], meetings.get_minutes, name)
+        self.assertIn("Opening balances ready aano?", draft["heard"])
+        self.assertIn("[00:01] Speaker 1:", draft["heard"])
+        # in the cache for a day, never in the database
+        self.assertFalse(
+            frappe.db.get_value("HD Meeting", name, "ai_minutes_draft").count(
+                "Opening balances ready aano?"
+            )
+        )
+
+        # saved: still there for the organizer to compare, never for the people in it
+        minutes = draft["minutes"]
+        minutes["action_items"] = [
+            {
+                **a,
+                "project": self.project,
+                "responsible": ORGANISER[1],
+                "deadline": str(add_days(now_datetime().date(), 3)),
+            }
+            for a in minutes["action_items"]
+        ]
+        self.as_user(ORGANISER[0], meetings.save_minutes, name, json.dumps(minutes))
+        self.assertTrue(self.as_user(ORGANISER[0], meetings.get_minutes, name)["heard"])
+        self.assertIsNone(
+            self.as_user(COLLEAGUE[0], meetings.get_minutes, name)["heard"]
+        )
+
+    def test_with_nothing_to_note_the_organizer_can_still_see_what_was_heard(self):
+        enable_teams_meetings(ai_minutes_show_heard=1)
+        name = self.held()
+        # stopped here, so its MOM can be written by hand
+        frappe.db.set_value(
+            "HD Meeting",
+            name,
+            {
+                "status": "Completed",
+                "started_at": add_to_date(now_datetime(), hours=-1),
+            },
+        )
+        self.run_azure(answer={"discussion_points": [], "action_items": []})
+
+        self.assertEqual(self.meeting(name).ai_minutes_status, "Failed")
+        self.assertTrue(self.as_user(ORGANISER[0], meetings.get_minutes, name)["heard"])
+
+    def test_unticked_only_the_mom_is_kept(self):
+        name = self.held()
+        self.run_azure()
+
+        self.assertIsNone(
+            self.as_user(ORGANISER[0], meetings.get_minutes, name)["heard"]
+        )
+        self.assertIsNone(
+            frappe.cache.get_value(
+                meeting_ai_minutes.HEARD_CACHE_KEY.format(name), expires=True
+            )
+        )
 
 
 class TestAzureSettings(AzureCase):

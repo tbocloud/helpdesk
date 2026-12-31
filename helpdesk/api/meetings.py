@@ -2006,12 +2006,15 @@ def get_minutes(meeting: str) -> dict:
     can_edit = can_write_minutes(doc) and doc.status in (IN_PROGRESS, COMPLETED)
     # a new action item starts in the project of the task the meeting is about
     default_project = task_project(doc)
+    # what the AI was given, for whoever writes the minutes to check them against
+    heard = meeting_ai_minutes.heard(doc.name) if can_write_minutes(doc) else None
     if frappe.db.exists(MINUTES, doc.name):
         return {
             "exists": True,
             "can_edit": can_edit,
             "default_project": default_project,
             "minutes": _minutes_dict(frappe.get_doc(MINUTES, doc.name)),
+            "heard": heard,
         }
     if not can_edit:
         frappe.throw(_("This meeting has no minutes yet."))
@@ -2038,6 +2041,7 @@ def get_minutes(meeting: str) -> dict:
         "default_project": default_project,
         "ai_draft": bool(ai_draft),
         "minutes": minutes,
+        "heard": heard,
     }
 
 

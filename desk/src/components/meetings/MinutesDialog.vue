@@ -52,6 +52,27 @@
         </span>
       </p>
 
+      <!-- what the AI was given, kept a day while trying it out, to check the draft against -->
+      <details
+        v-if="heard"
+        class="rounded-md border border-outline-gray-2 px-3 py-2 text-p-sm"
+      >
+        <summary class="cursor-pointer font-medium text-ink-gray-8">
+          {{ __("What was heard in the meeting") }}
+        </summary>
+        <p class="mt-1 text-p-xs text-ink-gray-5">
+          {{
+            __(
+              "Azure's text of the recording, as the AI got it, to check the MOM against. Kept for a day after the meeting, then deleted."
+            )
+          }}
+        </p>
+        <pre
+          class="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap break-words font-sans text-p-sm text-ink-gray-8"
+          >{{ heard }}</pre
+        >
+      </details>
+
       <Textarea
         v-model="form.agenda"
         :label="__('Agenda')"
@@ -374,6 +395,8 @@ const formError = ref("");
 const defaultProject = ref<string | null>(null);
 /** the minutes come from the AI's draft of the meeting, not yet saved */
 const aiDraft = ref(false);
+/** what was heard in the meeting (Azure's text), while it is kept: a day at most */
+const heard = ref("");
 const askComplete = ref(false);
 
 const load = createResource({
@@ -383,9 +406,11 @@ const load = createResource({
     minutes: any;
     default_project?: string | null;
     ai_draft?: boolean;
+    heard?: string | null;
   }) {
     const m = data.minutes;
     aiDraft.value = !!data.ai_draft;
+    heard.value = data.heard || "";
     defaultProject.value = data.default_project || null;
     form.agenda = m.agenda || "";
     form.next_meeting = m.next_meeting || "";

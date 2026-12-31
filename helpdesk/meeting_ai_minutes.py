@@ -59,6 +59,10 @@ GIVE_UP_AFTER_HOURS = 24
 JOB_TIMEOUT_SECONDS = 3600
 # Azure's text, held until the draft is written, so a failed AI call doesn't pay for it twice
 TRANSCRIPT_CACHE_KEY = "helpdesk:ai_mom_transcript:{0}"
+# what was heard, kept a day for the organizer to check the draft against, while
+# "Show What Was Heard, For A Day" is ticked (otherwise only the MOM is kept)
+HEARD_CACHE_KEY = "helpdesk:ai_mom_heard:{0}"
+HEARD_KEPT_HOURS = 24
 # what was said in one recording, of a meeting held more than once
 RECORDING_CACHE_KEY = "helpdesk:ai_mom_recording:{0}:{1}"
 # less said than this: nobody really spoke, and there is nothing to draft from
@@ -247,6 +251,7 @@ def draft_one(name: str):
     meeting = frappe.get_doc("HD Meeting", name)
     found = teams_meetings.transcripts(meeting)
     text = "\n\n".join(t for t in (plain_text(r["text"]) for r in found) if t)
+    keep_heard(name, text)
     if not text:
         _maybe_give_up(
             name,
@@ -398,6 +403,7 @@ def draft_from_recording(name: str):
         frappe.cache.set_value(key, text, expires_in_sec=GIVE_UP_AFTER_HOURS * 3600)
         for recording in found:
             frappe.cache.delete_value(RECORDING_CACHE_KEY.format(name, recording["id"]))
+    keep_heard(name, text)
     if len(text.strip()) < MIN_TRANSCRIPT_CHARS:
         frappe.cache.delete_value(key)
         _give_up(
@@ -506,6 +512,22 @@ def write_minutes(meeting, transcript: str) -> dict:
             )
         )
     return clean_draft(response)
+
+
+def keep_heard(name: str, text: str):
+    """What was heard, kept HEARD_KEPT_HOURS for the organizer to check the draft against,
+    while the settings say so; in the cache only, never in the database."""
+    if text and teams_meetings.get_settings().get("ai_minutes_show_heard"):
+        frappe.cache.set_value(
+            HEARD_CACHE_KEY.format(name), text, expires_in_sec=HEARD_KEPT_HOURS * 3600
+        )
+
+
+def heard(name: str) -> str | None:
+    """What was heard in the meeting, while it is kept and the settings show it."""
+    if not teams_meetings.get_settings().get("ai_minutes_show_heard"):
+        return None
+    return frappe.cache.get_value(HEARD_CACHE_KEY.format(name), expires=True)
 
 
 class AIAnswerError(Exception):
