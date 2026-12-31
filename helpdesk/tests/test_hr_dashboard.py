@@ -88,6 +88,11 @@ class TestHrDashboard(FrappeTestCase):
             frappe.cache.delete_value(hr_dashboard.cache_key(part, HR))
         frappe.cache.delete_value(hr_dashboard.salary_key_of(HR))
         self.today = getdate(today())
+        # a test site can hold a set-up user with every role: only this test's people are HR
+        frappe.db.delete(
+            "Has Role",
+            {"parenttype": "User", "role": ("in", hr_dashboard.HR_ROLES)},
+        )
         # Recruitment emails as a new site has them: HR Managers hear a week ahead
         frappe.db.delete("Singles", {"doctype": recruitment_emails.SETTINGS})
         frappe.clear_document_cache(
