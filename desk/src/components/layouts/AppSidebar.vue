@@ -21,8 +21,8 @@
         mobile
           ? 'contents'
           : [
-              'h-full shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none',
-              sidebarStore.isPanelOpen ? 'w-60' : 'w-14',
+              'h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none',
+              sidebarStore.isPanelOpen ? 'w-[16.5rem]' : 'w-14',
             ]
       "
     >

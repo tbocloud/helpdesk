@@ -3,35 +3,26 @@
     :aria-label="__('Areas')"
     class="flex h-full w-16 shrink-0 flex-col items-center gap-1.5 bg-[color:var(--surface-rail)] py-[18px]"
   >
-    <RailButton
-      v-if="!mobile"
-      :label="
-        sidebarStore.isPanelOpen ? __('Collapse menu') : __('Expand menu')
-      "
-      aria-controls="nav-panel"
-      :aria-expanded="sidebarStore.isPanelOpen"
-      @click="sidebarStore.isPanelOpen = !sidebarStore.isPanelOpen"
-    >
-      <LucidePanelLeftClose
-        v-if="sidebarStore.isPanelOpen"
-        class="size-4"
-        aria-hidden="true"
-      />
-      <LucidePanelLeftOpen v-else class="size-4" aria-hidden="true" />
-    </RailButton>
-    <BrandLogo v-else class="!size-9 !rounded-[8px]" />
+    <BrandLogo class="!size-10 !rounded-xl" />
 
     <div
       class="my-2 h-px w-6 bg-[color:var(--rail-hover)]"
       aria-hidden="true"
     />
 
-    <ul class="flex flex-col items-center gap-1.5">
+    <ul ref="list" class="relative flex flex-col items-center gap-1.5">
+      <li
+        ref="pill"
+        class="nav-pill rounded-xl bg-[color:color-mix(in_srgb,var(--rail-dot)_14%,transparent)] ring-1 ring-inset ring-[color:color-mix(in_srgb,var(--rail-dot)_40%,transparent)]"
+        role="presentation"
+      />
       <li v-for="area in areas" :key="area.id">
         <RailButton
           :label="area.label"
           :active="area.id === selectedAreaId"
           :current="area.id === activeAreaId"
+          :data-pill="area.id === selectedAreaId ? 'area' : undefined"
+          sliding
           :mobile="mobile"
           :aria-current="area.id === activeAreaId ? 'true' : undefined"
           @click="emit('select', area.id)"
@@ -42,6 +33,22 @@
     </ul>
 
     <div class="mt-auto flex flex-col items-center gap-1.5">
+      <RailButton
+        v-if="!mobile"
+        :label="
+          sidebarStore.isPanelOpen ? __('Collapse menu') : __('Expand menu')
+        "
+        aria-controls="nav-panel"
+        :aria-expanded="sidebarStore.isPanelOpen"
+        @click="sidebarStore.isPanelOpen = !sidebarStore.isPanelOpen"
+      >
+        <LucidePanelLeftClose
+          v-if="sidebarStore.isPanelOpen"
+          class="size-4"
+          aria-hidden="true"
+        />
+        <LucidePanelLeftOpen v-else class="size-4" aria-hidden="true" />
+      </RailButton>
       <!-- the staff assistant's panel (Phase 6): the same chat as the TBO Copilot bot in Teams -->
       <RailButton
         v-if="!mobile && !isCustomerPortal"
@@ -100,7 +107,7 @@ import { useSidebarStore } from "@/stores/sidebar";
 import { __ } from "@/translation";
 import { isCustomerPortal } from "@/utils";
 import { Avatar, Dropdown } from "frappe-ui";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import LucideBell from "~icons/lucide/bell";
 import LucideBot from "~icons/lucide/bot";
 import LucidePanelLeftClose from "~icons/lucide/panel-left-close";
@@ -108,6 +115,7 @@ import LucidePanelLeftOpen from "~icons/lucide/panel-left-open";
 import LucideSettings from "~icons/lucide/settings";
 import RailButton from "./RailButton.vue";
 import type { NavArea } from "./navigation";
+import { useSlidingPill } from "./useSlidingPill";
 
 const props = defineProps<{
   areas: NavArea[];
@@ -122,6 +130,10 @@ const emit = defineEmits<{
   (e: "select", areaId: string): void;
   (e: "notifications"): void;
 }>();
+
+const list = ref<HTMLElement | null>(null);
+const pill = ref<HTMLElement | null>(null);
+useSlidingPill(list, pill, "area");
 
 const authStore = useAuthStore();
 const copilotChat = useCopilotChatStore();

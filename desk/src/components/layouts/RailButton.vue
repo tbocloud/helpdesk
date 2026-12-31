@@ -6,10 +6,13 @@
       class="relative grid size-10 shrink-0 place-items-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
       :class="[
         active
-          ? 'bg-brand text-brand-on'
+          ? sliding
+            ? 'text-[color:var(--rail-dot)]'
+            : 'bg-brand text-brand-on'
           : 'text-[color:var(--ink-rail)] hover:bg-[color:var(--rail-hover)] hover:text-[color:var(--ink-rail-hover)]',
         // a marker on the rail's edge: the area being viewed, or the one holding the open page
-        (active || current) &&
+        !(sliding && active) &&
+          (active || current) &&
           'before:absolute before:inset-y-2 before:-start-2 before:w-[3px] before:rounded-e-full before:bg-[color:var(--ink-rail-hover)]',
       ]"
       :aria-label="label"
@@ -38,5 +41,7 @@ defineProps<{
   /** an unread marker; the count itself lives in the label */
   dot?: boolean;
   mobile?: boolean;
+  /** the list draws the active mark itself (useSlidingPill) */
+  sliding?: boolean;
 }>();
 </script>

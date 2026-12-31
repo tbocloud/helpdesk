@@ -7,14 +7,18 @@ it to follow their mockup (`Main.dc.html`: a dark hero, a stat row, the journey 
 per step in four phases) with every HR workflow read from the ERP site. It sits beside the
 [HR monthly report](hr-monthly-report.md), which covers one month in depth, and links to it.
 
-The sidebar's **HR** area holds the dashboard, then the steps under their phases (**1 · Hire**:
-Recruitment, Onboarding; **2 · Work**: Employees, Attendance & shifts, Leave, Timesheets;
-**3 · Grow**: Performance, Engagement; **4 · Pay & exit**: Expenses & advances,
+The sidebar's **HR** area holds the dashboard, then the steps under their phases (**Hire**:
+Recruitment, Onboarding; **Work**: Employees, Attendance & shifts, Leave, Timesheets;
+**Grow**: Performance, Engagement; **Pay & exit**: Expenses & advances,
 Separation, Payroll), then the HR report and the Recruitment report
 ([hr-recruitment-report.md](hr-recruitment-report.md)). Each step folds open (its chevron) to its
 **stages**, the ERP record types HR works on in it, each with its own list (see
 [Stage lists](#stage-lists)); a step opens itself when you are on it or one of its stages, and
-otherwise stays folded until you open it (`NavItem.children`, `sidebarStore.isFoldOpen`). In the
+otherwise stays folded until you open it; opening one folds the other (`NavItem.children`,
+`sidebarStore.isFoldOpen`). A long list shows its first six pages and **N more**. The highlight
+glides to the open page (`components/layouts/useSlidingPill.ts`). The top of the menu names the
+signed-in person, with the title and picture of their Employee record on the ERP site
+(`helpdesk/api/my_employee.py`, kept 12 hours). In the
 folded sidebar the step's icon stays lit on its stages. Leave's step page is the
 [Leave dashboard](#leave-dashboard); the [Leave calendar](#leave-calendar) comes first among
 its stages, and **Leave balances** ([Employee leave](#employee-leave)) after Leave Allocation. The area moved from Reports on 2026-12-17; the old addresses
