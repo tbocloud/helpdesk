@@ -62,7 +62,8 @@ Microsoft's calls: the "Malayalam meeting minutes with Azure LLM Speech" doc. Se
    - No recording yet (not recorded, or Teams still saving it): it waits and looks again;
      a day after the meeting it gives up (Failed, with the reason).
    - Azure busy (429), an outage, Teams unreachable, the AI failing: back to waiting, tried
-     again next run, until the day is out. A job lost (a worker restarted) is queued again.
+     again 15 minutes on (`_rest`; not at the next run, which would download the recording
+     again), until the day is out. A job lost (a worker restarted) is queued again.
    - Azure refusing the key (401), a recording over 500 MB of sound, ffmpeg failing, Teams
      refusing the recording (403: the access policy), almost no speech: Failed, with the
      reason in the meeting's AI MOM note and the Error Log. The key never appears in either.

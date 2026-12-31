@@ -122,6 +122,10 @@ class AIMinutesCase(BoardCase):
     def meeting(self, name):
         return frappe.get_doc("HD Meeting", name)
 
+    def fifteen_minutes_on(self, name):
+        """The wait after a failed try (or between late looks) is over."""
+        frappe.cache.delete_value(meeting_ai_minutes.LOOKED_CACHE_KEY.format(name))
+
 
 class TestRecording(AIMinutesCase):
     def test_a_teams_meeting_is_set_to_record_and_transcribe(self):
@@ -286,11 +290,15 @@ class TestDraft(AIMinutesCase):
     def test_the_ai_failing_is_tried_again(self):
         name = self.held()
 
+        self.addCleanup(self.fifteen_minutes_on, name)
         self.run_job(SAMPLE_VTT, ai_error=frappe.ValidationError("AI isn't set up."))
         meeting = self.meeting(name)
         self.assertFalse(meeting.ai_minutes_status)
         self.assertIn("will try again", meeting.ai_minutes_note)
 
+        # not at the next run, a minute on
+        self.assertFalse(self.run_job(SAMPLE_VTT).called)
+        self.fifteen_minutes_on(name)
         self.run_job(SAMPLE_VTT)
         self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
 
@@ -584,7 +592,7 @@ class TestAzureDraft(AzureCase):
         self.assertEqual(meeting.ai_minutes_status, "Failed")
         self.assertIn("refused the key", meeting.ai_minutes_note)
 
-    def test_azure_busy_tries_again_next_run(self):
+    def test_azure_busy_tries_again_15_minutes_on(self):
         name = self.held()
 
         self.run_azure(
@@ -596,6 +604,9 @@ class TestAzureDraft(AzureCase):
         self.assertFalse(meeting.ai_minutes_status)
         self.assertIn("busy", meeting.ai_minutes_note)
 
+        # not at the next run, a minute on, downloading the recording again
+        self.run_azure().queued.assert_not_called()
+        self.fifteen_minutes_on(name)
         self.run_azure()
         self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
 
@@ -608,6 +619,7 @@ class TestAzureDraft(AzureCase):
         self.assertIn("try again", meeting.ai_minutes_note)
         self.assertEqual(first.heard.call_count, 1)
 
+        self.fifteen_minutes_on(name)
         second = self.run_azure()
         second.heard.assert_not_called()
         self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")
@@ -647,6 +659,7 @@ class TestAzureDraft(AzureCase):
         self.assertEqual(first.heard.call_count, 2)
         self.assertFalse(self.meeting(name).ai_minutes_status)
 
+        self.fifteen_minutes_on(name)
         second = self.run_azure(found=(RECORDING, later))
         self.assertEqual(second.heard.call_count, 1)
         self.assertEqual(self.meeting(name).ai_minutes_status, "Ready")

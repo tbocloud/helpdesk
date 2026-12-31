@@ -48,7 +48,8 @@ TRANSCRIBING = "Transcribing"
 WAIT_AFTER_END_MINUTES = 3
 # one started here but never stopped: taken as over an hour after its planned end
 FORGOTTEN_STOP_MINUTES = 60
-# looked at every run for an hour after it ended; still waiting then, every 15 minutes
+# looked at every run for an hour after it ended; still waiting then, every 15 minutes.
+# A failed try (Azure busy, the AI down) also waits 15 minutes before the next
 LOOK_OFTEN_FOR_MINUTES = 60
 LOOK_LATER_EVERY_MINUTES = 15
 LOOKED_CACHE_KEY = "helpdesk:ai_mom_looked:{0}"
@@ -167,10 +168,12 @@ def draft_minutes():
             what = _("the recording") if azure else _("the transcript")
             _give_up(name, _("Teams refused {0}: {1}").format(what, e))
         except Exception:
-            # the AI failed (a key, a limit, an outage): try again next run, until the day is out
+            # the AI failed (a key, a limit, an outage): try again in a while, until the
+            # day is out
             frappe.db.rollback(save_point=SAVEPOINT)
             frappe.log_error(title=_("AI MOM failed for {0}").format(name))
             _maybe_give_up(name, _("The AI couldn't write the MOM. It will try again."))
+            _rest(name)
         frappe.db.commit()
 
 
@@ -178,7 +181,8 @@ def _due_meetings(now) -> list[str]:
     """The Teams meetings to draft now, newest first: ended WAIT_AFTER_END_MINUTES ago
     (stopped here, or past their planned end) and without a MOM; one still waiting an
     hour after it ended only every LOOK_LATER_EVERY_MINUTES, so it doesn't crowd out the
-    rest nor ask Teams every few minutes all day."""
+    rest nor ask Teams every few minutes all day; one whose last try failed (`_rest`)
+    not until that wait is over."""
     Meeting = frappe.qb.DocType("HD Meeting")
     Minutes = frappe.qb.DocType(MINUTES)
     looked_from = add_to_date(now, minutes=-WAIT_AFTER_END_MINUTES)
@@ -219,13 +223,19 @@ def _due_meetings(now) -> list[str]:
             if row.status == COMPLETED and row.completed_at
             else row.ends_on
         )
+        if frappe.cache.get_value(LOOKED_CACHE_KEY.format(row.name), expires=True):
+            continue
         if get_datetime(ended_at) <= long_ago:
-            key = LOOKED_CACHE_KEY.format(row.name)
-            if frappe.cache.get_value(key):
-                continue
-            frappe.cache.set_value(key, 1, expires_in_sec=LOOK_LATER_EVERY_MINUTES * 60)
+            _rest(row.name)
         names.append(row.name)
     return names
+
+
+def _rest(name: str):
+    """The meeting isn't looked at again for LOOK_LATER_EVERY_MINUTES."""
+    frappe.cache.set_value(
+        LOOKED_CACHE_KEY.format(name), 1, expires_in_sec=LOOK_LATER_EVERY_MINUTES * 60
+    )
 
 
 def draft_one(name: str):
@@ -435,7 +445,8 @@ def transcribe_recordings(meeting, found: list[dict]) -> str:
 
 
 def _try_later(name: str, note: str):
-    """Back to waiting, for the next run to try again; given up a day after the meeting."""
+    """Back to waiting, tried again in LOOK_LATER_EVERY_MINUTES (not at the next run, a
+    minute on, downloading the recording again); given up a day after the meeting."""
     if _past_give_up(name):
         _give_up(name, note)
         return
@@ -445,6 +456,7 @@ def _try_later(name: str, note: str):
         {"ai_minutes_status": "", "ai_minutes_note": note},
         update_modified=False,
     )
+    _rest(name)
 
 
 def meeting_people(meeting) -> list[str]:
