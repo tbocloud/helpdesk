@@ -931,6 +931,10 @@ def handle_activity(activity: dict) -> dict | None:
         data = dict(action.get("data") or {})
         # what the person typed or picked on the card arrives inside the button's data
         inputs = {key: data.pop(key, "") for key in CARD_INPUTS}
+        # the due date of each new task on a card (lookup.take_dates)
+        inputs.update(
+            {key: data.pop(key) for key in list(data) if key.startswith("due_")}
+        )
         result = assistant.press(user, "Teams", action.get("verb") or "", data, inputs)
         pressed = activity.get("replyToId")
         if pressed and result.get("card"):
@@ -1088,6 +1092,47 @@ CARD_INPUTS = (
 STYLES = {"positive": "positive", "destructive": "destructive"}
 
 
+# Teams refuses a card of about 28 KB: with many tasks each text is shown from its start
+ITEM_TEXT = 400
+
+
+def item_blocks(item: dict) -> list[dict]:
+    """One of several things on a card (a new task): its title, facts, text and its date to pick."""
+    blocks = [
+        {
+            "type": "TextBlock",
+            "text": item["title"],
+            "weight": "Bolder",
+            "wrap": True,
+            "separator": True,
+        }
+    ]
+    if item.get("facts"):
+        blocks.append(
+            {
+                "type": "FactSet",
+                "facts": [{"title": k, "value": v} for k, v in item["facts"]],
+            }
+        )
+    text = item.get("text") or ""
+    if len(text) > ITEM_TEXT:
+        text = f"{text[:ITEM_TEXT]}…\n" + _(
+            "(The whole text goes in; read it in the TBO Copilot panel.)"
+        )
+    blocks.extend(text_blocks(text))
+    field = item.get("input")
+    if field:
+        blocks.append(
+            {
+                "type": "Input.Date",
+                "id": field["id"],
+                "label": field["label"],
+                "value": field["value"],
+            }
+        )
+    return blocks
+
+
 def text_blocks(line: str) -> list[dict]:
     """One line of a reply as Teams draws it easy to read: each paragraph its own text, and each
     point ("- " or "• ") its own line under it with a bullet, close to its neighbours. Not left
@@ -1127,6 +1172,8 @@ def adaptive(reply: dict) -> dict:
         )
     for line in reply.get("lines") or []:
         body.extend(text_blocks(line))
+    for item in reply.get("items") or []:
+        body.extend(item_blocks(item))
     if reply.get("facts"):
         body.append(
             {

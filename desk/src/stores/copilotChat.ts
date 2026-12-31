@@ -1,6 +1,6 @@
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
-import { useStorage } from "@vueuse/core";
+import { useIntervalFn, useStorage } from "@vueuse/core";
 import { createResource, toast } from "frappe-ui";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
@@ -10,6 +10,14 @@ import { globalStore } from "./globalStore";
 export interface CopilotStep {
   now: string;
   done?: string;
+}
+
+export interface CopilotItem {
+  title: string;
+  facts?: [string, string][];
+  text?: string;
+  /** its due date, to be changed before Yes; suggested: Copilot's own */
+  input?: { id: string; label: string; value: string; suggested?: boolean };
 }
 
 export type CopilotRating = "Good" | "Wrong" | "";
@@ -36,6 +44,10 @@ export interface CopilotCard {
   tone: string;
   /** what Copilot looked at for this answer */
   steps?: CopilotStep[];
+  /** several things on one card: the new tasks a Yes makes */
+  items?: CopilotItem[];
+  /** the work goes on in the background; the answer takes this message's place */
+  working?: boolean;
 }
 
 export interface CopilotMessage {
@@ -98,6 +110,8 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     failed: boolean;
   } | null>(null);
   const steps = ref<CopilotStep[]>([]);
+  /** an answer still being worked on in the background */
+  const working = computed(() => messages.value.some((m) => m.card?.working));
 
   function apply(data: { chat: string; messages: CopilotMessage[] }) {
     chat.value = data.chat;
@@ -199,8 +213,14 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
   }
 
   $socket.on("helpdesk:copilot-step", (step: CopilotStep) => {
-    if (pending.value && !pending.value.failed) steps.value.push(step);
+    if (working.value || (pending.value && !pending.value.failed))
+      steps.value.push(step);
   });
+
+  // the answer is announced; asked for too, in case the announcement is missed
+  useIntervalFn(() => {
+    if (working.value && visible.value && !busy.value) history.reload();
+  }, 15000);
 
   // a card sent from the hub (a fix to approve, news, the digest) shows at once
   $socket.on("helpdesk:copilot-chat", () => {
@@ -217,6 +237,7 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     busy,
     pending,
     steps,
+    working,
     composed,
     compose,
     toggle,

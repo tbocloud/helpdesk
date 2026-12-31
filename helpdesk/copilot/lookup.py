@@ -6,8 +6,9 @@
 The tools are those of the MCP app installed beside Helpdesk (TBO MCP, or Frappe MCP), called in
 this process as the person, so their permissions, the app's blocked DocTypes and its row limits
 decide. The model asks for one tool at a time, as JSON; only tools that read are ever run for it.
-A new record or a change is shown on a card with every value, and made after the person's Yes.
-Without the app, Copilot answers as before. docs/tbo-copilot.md, "Looking things up".
+A new record or a change is shown on a card with every value, and made after the person's Yes;
+new tasks come on one card, however many. What takes longer than the panel's request goes on in
+the background. Without the app, Copilot answers as before. docs/tbo-copilot.md, "Looking things up".
 """
 
 import importlib
@@ -16,13 +17,15 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import get_fullname, get_url, getdate
+from frappe.utils import add_days, cint, flt, get_fullname, get_url, getdate, nowdate
 
 from helpdesk.copilot.style import READABLE
 
 # the first one installed is used
 APPS = ("tbo_mcp", "frappe_mcp")
 CHANGES = ("create_document", "update_document")
+# ours, not the app's: one or many new Tasks on one card, made with the app's create_document
+TASKS = "create_tasks"
 # changing tools that need a sheet, a file or a bank statement, belong to other AI clients, or
 # set who may do what: they stay in the app's own chat
 NOT_HERE = frozenset(
@@ -45,8 +48,21 @@ LEFT_OUT = frozenset(
 )
 MAX_STEPS = 8
 SECONDS = 60  # for all of it: the web request must end before the server gives up on it
+# in the background (and in Teams, which is answered there anyway) there is room for long work
+LONG_STEPS = 24
+LONG_SECONDS = 240
+# the Teams answer runs on the short queue, whose jobs end at 300 seconds
+JOB_SECONDS = 360
 MAX_RESULT = 8000
-MAX_WORK = 60000
+MAX_WORK = 100000
+MAX_MESSAGE = 40000  # their message, whole
+# from this length a message's lines are numbered: a task's text is then copied from it by the
+# code, word for word, not written again by the model
+LONG_TEXT = 1500
+ANSWER_TOKENS = (8192,)  # many tasks in one answer
+MAX_TASKS = 30
+MAX_TASK_TEXT = 20000
+MAX_TASK_DAYS = 60
 MAX_VALUES = 20
 MAX_VALUE = 600
 MAX_LONG_VALUE = 6000  # a description or a note, whole on the card
@@ -94,9 +110,17 @@ CHANGE = """
   make or change a record: they see every value and decide. create_document takes doctype and values;
   update_document takes doctype, name and values (only the fields that change). Read the record, or
   describe_doctype, first. Long text they gave goes in whole, in their words, never shortened.
-  To give a new Task to someone, add "assign_to": "<their email>" beside values (find them with find_users);
-  it needs values.project and a due date (exp_end_date): when they named no project or date, ask for them.
-  "_assign" is not a field.
+{"change": {"tool": "create_tasks", "arguments": {"project": "...", "assign_to": "...", "tasks": [{...}, ...]}}}
+  for new Tasks, one or many (at most 30), all on one card with one Yes; never create_document for a Task.
+  A task has "subject" and, as they apply, "project" (the record's name), "assign_to" (an email: find it with
+  find_users), "description", "exp_end_date", "days", and other fields of Task. "project" and "assign_to"
+  beside "tasks" count for every task without its own.
+  Every piece of work in their text becomes a task, all of them in this one answer.
+  When their message has numbered lines, give a task's text as "description_lines": [[first, last], ...]; those
+  lines are copied word for word. Else "description" holds their words, whole.
+  Give "exp_end_date" only when they named a date. Else leave it out and give "days", the working days the task
+  takes by your judgment: the card suggests a date from it, which they can change. Never ask them for a date.
+  Someone who gets a task needs its project: ask for it only when you can't find it.
 {"change": {"tool": "<another tool that changes>", "arguments": {...}}}   the same way, one step at a time, for:
 <<OTHERS>>"""
 
@@ -171,34 +195,121 @@ def _line(name: str, spec: dict) -> str:
 def answer(
     user: str, channel: str, chat, text: str, memory="", earlier="", ticket=None
 ):
-    """The reply to `text`, with the steps taken for it; None when no answer could be made."""
-    from helpdesk.ai_engine import TimeBudgetSpent, time_budget
-    from helpdesk.copilot.assistant import as_user, log_action
+    """The reply to `text`, with the steps taken for it; None when no answer could be made.
 
-    steps: list[dict] = []
+    In the panel, a long message, or one that isn't answered within its request, goes on in the
+    background (`finish`): the reply is then a card that says so."""
+    from helpdesk.copilot.assistant import as_user
+
+    with as_user(user):
+        state = _start(user, chat, text, memory, earlier, ticket)
+    if channel == "Web" and len(text) >= LONG_TEXT:
+        return _hand_over(user, channel, chat, state), 0.0
+    limits = (MAX_STEPS, SECONDS) if channel == "Web" else (LONG_STEPS, LONG_SECONDS)
+    reply = _run(user, channel, chat, state, *limits)
+    if not reply and channel == "Web" and state["unfinished"]:
+        reply = _hand_over(user, channel, chat, state)
+        return reply, state.pop("cost")
+    _log(user, channel, state, reply)
+    return reply, state["cost"]
+
+
+def _run(user, channel, chat, state, steps: int, seconds: int) -> dict | None:
+    """Works on `state` within its limits; None when that gave no answer."""
+    from helpdesk.ai_engine import TimeBudgetSpent, time_budget
+    from helpdesk.copilot.assistant import as_user
+
+    state["unfinished"] = False
     try:
-        with as_user(user), time_budget(SECONDS):
-            reply, cost = _work(
-                user, channel, chat, text, memory, earlier, ticket, steps
-            )
+        with as_user(user), time_budget(seconds):
+            reply = _work(user, channel, chat, state, steps)
     except TimeBudgetSpent:
-        reply, cost = None, 0.0
+        state["unfinished"] = True
+        return None
     except Exception:
         frappe.log_error(title="Copilot could not look something up")
-        reply, cost = None, 0.0
+        return None
+    if reply and state["steps"]:
+        reply["steps"] = [
+            {k: v for k, v in step.items() if k != "tool"} for step in state["steps"]
+        ]
+    return reply
+
+
+def _log(user, channel, state, reply):
+    from helpdesk.copilot.assistant import log_action
+
     log_action(
         user,
         channel,
         "lookup",
         "OK" if reply else "Error",
-        {"text": text, "tools": ", ".join(s["tool"] for s in steps)},
+        {
+            "text": state["text"],
+            "tools": ", ".join(step["tool"] for step in state["steps"]),
+        },
     )
-    if reply and steps:
-        reply["steps"] = [{k: v for k, v in s.items() if k != "tool"} for s in steps]
-    return reply, cost
 
 
-def _work(user, channel, chat, text, memory, earlier, ticket, steps):
+def _start(user, chat, text, memory, earlier, ticket) -> dict:
+    """What the work begins with. It is plain data, so a background job can go on with it."""
+    source = long_text(chat, text)
+    if source == text and source:
+        message = f"Their message, its lines numbered:\n<<<\n{_numbered(source)}\n>>>"
+    else:
+        message = f"Their message:\n<<<\n{_data(text, MAX_MESSAGE)}\n>>>"
+        if source:
+            message = f"Their earlier long message, its lines numbered:\n<<<\n{_numbered(source)}\n>>>\n\n{message}"
+    parts = [
+        f"Today is {getdate()} ({getdate().strftime('%A')}). The person: {get_fullname(user)} ({user}).",
+        f"What you know about them:\n{_data(memory, 6000)}" if memory else "",
+        f"Earlier in this chat:\n{_data(earlier[-MAX_EARLIER_ALL:], MAX_EARLIER_ALL + 100)}"
+        if earlier
+        else "",
+        f"The ticket open on their page: {ticket}" if ticket else "",
+        message,
+    ]
+    return {
+        "text": text,
+        "source": source,
+        "work": ["\n\n".join(part for part in parts if part)],
+        "seen": [],
+        "steps": [],
+        "cost": 0.0,
+        "unfinished": False,
+    }
+
+
+def long_text(chat, text: str) -> str:
+    """The long message a task's words are copied from: this one, or the last long one the person
+    sent just before ("yes, in the servers project" is about it); "" when there is none."""
+    from helpdesk.copilot.assistant import MESSAGE
+
+    if len(text) >= LONG_TEXT:
+        return text[:MAX_MESSAGE]
+    recent = frappe.get_all(
+        MESSAGE,
+        filters={"chat": chat.name},
+        fields=["direction", "text"],
+        order_by="creation desc",
+        limit=6,
+    )
+    return next(
+        (
+            m.text
+            for m in recent
+            if m.direction == "In" and len(m.text or "") >= LONG_TEXT
+        ),
+        "",
+    )
+
+
+def _numbered(text: str) -> str:
+    lines = _data(text, MAX_MESSAGE).split("\n")
+    return "\n".join(f"{n}| {line}" for n, line in enumerate(lines, 1))
+
+
+def _work(user, channel, chat, state, max_steps) -> dict | None:
     from helpdesk.ai_engine import call_haiku
 
     offered, changes = tools(), may_change()
@@ -209,33 +320,31 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
         readable=READABLE,
         tools=described(offered),
     )
-    work = [
-        f"Today is {getdate()} ({getdate().strftime('%A')}). The person: {get_fullname(user)} ({user}).",
-        f"What you know about them:\n{_data(memory, 6000)}" if memory else "",
-        f"Earlier in this chat:\n{_data(earlier[-MAX_EARLIER_ALL:], MAX_EARLIER_ALL + 100)}"
-        if earlier
-        else "",
-        f"The ticket open on their page: {ticket}" if ticket else "",
-        f"Their message:\n<<<\n{_data(text, MAX_LONG_VALUE)}\n>>>",
-    ]
-    work = ["\n\n".join(part for part in work if part)]
-    cost, seen = 0.0, set()
-    for turn in range(MAX_STEPS + 1):
-        last = turn == MAX_STEPS or sum(len(part) for part in work) > MAX_WORK
+    work, seen = state["work"], state["seen"]
+    # with their long text at hand the answer may hold many tasks
+    room = {"budgets": ANSWER_TOKENS} if state["source"] else {}
+    for turn in range(max_steps + 1):
+        last = turn == max_steps or sum(len(part) for part in work) > MAX_WORK
+        if last and max_steps < LONG_STEPS and channel == "Web":
+            state["unfinished"] = True  # the background has more room
+            return None
         if last:
             work.append("No more tools: answer now, from what you have seen.")
-        result = call_haiku(system, "\n\n".join(work), job="assistant")
-        cost += float(result.get("cost") or 0)
+        result = call_haiku(system, "\n\n".join(work), job="assistant", **room)
+        state["cost"] += float(result.get("cost") or 0)
         said = result.get("response")
         said = said if isinstance(said, dict) else {}
         if said.get("answer"):
-            return _answer_card(str(said["answer"]), said.get("records")), cost
+            return _answer_card(str(said["answer"]), said.get("records"))
         change = said.get("change")
         if changes and isinstance(change, dict):
-            card, problem = _propose(chat, change)
+            card, problem = _propose(chat, change, state["source"])
             if card:
-                return card, cost
-            work.append(f"That change can't be proposed: {problem}")
+                return card
+            work.append(
+                f"You proposed {json.dumps(change, ensure_ascii=False, default=str)[:4000]}\n"
+                f"That change can't be proposed: {problem}"
+            )
         elif said.get("tool") and not last:
             name, arguments = str(said["tool"]), said.get("arguments") or {}
             call = json.dumps([name, arguments], sort_keys=True, default=str)
@@ -244,8 +353,10 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
             elif call in seen:
                 shown = "Error: you already made this call; its result is above."
             else:
-                seen.add(call)
-                shown = _look(user, channel, name, offered[name], arguments, steps)
+                seen.append(call)
+                shown = _look(
+                    user, channel, name, offered[name], arguments, state["steps"]
+                )
             work.append(
                 f"You called {call[:1000]}\nIts result:\n<<<\n{_data(shown)}\n>>>"
             )
@@ -253,7 +364,112 @@ def _work(user, channel, chat, text, memory, earlier, ticket, steps):
             work.append("That was not one of the JSON objects you may answer with.")
         if last:
             break
-    return None, cost
+    return None
+
+
+# --- going on in the background --------------------------------------------------------------------
+
+
+def _hand_over(user, channel, chat, state) -> dict:
+    """The card that says the work goes on; `finish` puts the answer in its place."""
+    from helpdesk.copilot.assistant import MESSAGE, card, record
+
+    reply = card("", [_("I am working on this. You can go on; the answer comes here.")])
+    reply["working"] = True
+    asked = frappe.get_all(
+        MESSAGE,
+        filters={"chat": chat.name, "direction": "In"},
+        order_by="creation desc",
+        limit=1,
+        pluck="name",
+    )
+    message = record(chat, "Out", "", reply)
+    reply["message"] = message.name
+    frappe.enqueue(
+        "helpdesk.copilot.lookup.finish",
+        queue="long",
+        timeout=JOB_SECONDS,
+        at_front=True,  # someone is waiting for it
+        user=user,
+        channel=channel,
+        waiting=message.name,
+        asked=asked[0] if asked else None,
+        # what was spent so far is counted with the request
+        state={**state, "cost": 0.0},
+        enqueue_after_commit=True,
+    )
+    return reply
+
+
+def finish(user: str, channel: str, waiting: str, asked: str | None, state: dict):
+    """Background: goes on with the work, and puts the answer in the chat."""
+    from helpdesk.copilot import assistant
+
+    chat = assistant.chat_for(user, channel)
+    reply = None
+    # access may have been taken away in the meantime
+    if ready(user):
+        reply = _run(user, channel, chat, state, LONG_STEPS, LONG_SECONDS)
+    _log(user, channel, state, reply)
+    reply = reply or not_found()
+    later = asked and frappe.db.exists(
+        assistant.MESSAGE,
+        {
+            "chat": chat.name,
+            "direction": "In",
+            "name": ["!=", asked],
+            "creation": [
+                ">",
+                frappe.db.get_value(assistant.MESSAGE, asked, "creation"),
+            ],
+        },
+    )
+    if later:
+        # they went on talking: say which message this answers
+        first = " ".join(state["text"].split())[:80]
+        reply["lines"].insert(0, _("About “{0}”:").format(first))
+    if reply.get("message"):  # a proposal is in the chat already
+        frappe.db.set_value(
+            assistant.MESSAGE,
+            reply["message"],
+            "card",
+            json.dumps(
+                {k: v for k, v in reply.items() if k != "message"}, ensure_ascii=False
+            ),
+            update_modified=False,
+        )
+    assistant.keep(chat, [reply])
+    frappe.delete_doc(
+        assistant.MESSAGE,
+        waiting,
+        ignore_permissions=True,
+        force=True,
+        delete_permanently=True,
+    )
+    if asked:
+        spent = flt(frappe.db.get_value(assistant.MESSAGE, asked, "cost_usd"))
+        frappe.db.set_value(
+            assistant.MESSAGE,
+            asked,
+            "cost_usd",
+            spent + state["cost"],
+            update_modified=False,
+        )
+    frappe.publish_realtime(
+        "helpdesk:copilot-chat",
+        {"message": reply.get("message")},
+        user=user,
+        after_commit=True,
+    )
+
+
+def not_found() -> dict:
+    from helpdesk.copilot.assistant import text_card
+
+    return text_card(
+        _("I could not find that just now. Please try again, or ask it another way."),
+        "warning",
+    )
 
 
 def _data(text, limit: int = MAX_RESULT) -> str:
@@ -336,13 +552,24 @@ def record_links(records) -> list[tuple[str, str]]:
 # --- a new record or a change, behind Yes ----------------------------------------------------------
 
 
-def _propose(chat, change: dict) -> tuple[dict | None, str]:
+def _propose(chat, change: dict, source: str = "") -> tuple[dict | None, str]:
     """(The card that asks, "") or (None, why it can't be asked)."""
     from helpdesk.copilot.assistant import propose
 
     tool, arguments = change.get("tool"), change.get("arguments")
     if not isinstance(arguments, dict):
         return None, "arguments must be an object."
+    if tool == "create_document" and arguments.get("doctype") == "Task":
+        # one new task is a list of one
+        values = arguments.get("values")
+        values = values if isinstance(values, dict) else {}
+        tool = TASKS
+        arguments = {
+            "tasks": [values],
+            "assign_to": arguments.get("assign_to") or values.get("assign_to"),
+        }
+    if tool == TASKS:
+        return _propose_tasks(chat, arguments, source)
     if tool not in CHANGES:
         others = other_changes()
         if tool not in others:
@@ -375,31 +602,15 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
         clean = {"doctype": doctype, "values": values}
     if len(values) > MAX_VALUES:
         return None, f"at most {MAX_VALUES} fields at a time."
+    if arguments.get("assign_to"):
+        return None, "assign_to is only for a new Task."
     lines = []
-    assign_to = str(arguments.get("assign_to") or "").strip()
-    if assign_to:
-        if old or doctype != "Task":
-            return None, "assign_to is only for a new Task."
-        problem = _task_problem(values, assign_to)
-        if problem:
-            return None, problem
-        clean["assign_to"] = assign_to
-        lines.append(
-            _("Assign to: {0} ({1})").format(get_fullname(assign_to), assign_to)
-        )
     for field, value in values.items():
         shown = _shown(value)
         df = meta.get_field(field)
-        if field == "_assign":
-            return None, "_assign is not a field; for a new Task use assign_to."
-        if not df:
-            return None, f"{doctype} has no field {field}."
-        longest = MAX_LONG_VALUE if df.fieldtype in LONG_FIELDS else MAX_VALUE
-        if len(shown) > longest:
-            return (
-                None,
-                f"{field} is too long to show on the card (at most {longest} characters).",
-            )
+        problem = _value_problem(meta, field, shown, MAX_LONG_VALUE)
+        if problem:
+            return None, problem
         if df.fieldtype == "Text Editor" and isinstance(value, str):
             clean["values"] = {**clean["values"], field: _as_html(value)}
         label = _(df.label or field)
@@ -424,6 +635,201 @@ def _propose(chat, change: dict) -> tuple[dict | None, str]:
         ),
         "",
     )
+
+
+def _value_problem(meta, field: str, shown: str, longest: int) -> str:
+    if field == "_assign":
+        return "_assign is not a field; for a new Task use assign_to."
+    df = meta.get_field(field)
+    if not df:
+        return f"{meta.name} has no field {field}."
+    longest = longest if df.fieldtype in LONG_FIELDS else MAX_VALUE
+    if len(shown) > longest:
+        return (
+            f"{field} is too long to show on the card (at most {longest} characters)."
+        )
+    return ""
+
+
+def _propose_tasks(chat, arguments: dict, source: str) -> tuple[dict | None, str]:
+    """One card for all the new tasks: each with its person, project, text and due date. A date
+    nobody named is suggested, and every date can be changed on the card."""
+    from helpdesk.copilot.assistant import propose
+
+    given = arguments.get("tasks")
+    if not isinstance(given, list) or not given:
+        return None, "tasks must hold the tasks."
+    if len(given) > MAX_TASKS:
+        return None, f"at most {MAX_TASKS} tasks on one card."
+    if not frappe.has_permission("Task", "create"):
+        return None, "the person may not create tasks."
+    shared = {k: arguments[k] for k in ("project", "assign_to") if arguments.get(k)}
+    tasks, items, problems = [], [], []
+    free = {}  # when each person can start on the next of these tasks
+    for number, row in enumerate(given, 1):
+        task, item, problem = _task(
+            {**shared, **row} if isinstance(row, dict) else {}, number, source, free
+        )
+        tasks.append(task)
+        items.append(item)
+        if problem:
+            problems.append(f"task {number}: {problem}")
+    if problems:
+        return None, "\n".join(problems)
+    title = (
+        _("Create this task?")
+        if len(tasks) == 1
+        else _("Create these {0} tasks?").format(len(tasks))
+    )
+    lines = (
+        [
+            _(
+                "The dates marked “suggested” are mine. Change any date before you press Yes."
+            )
+        ]
+        if any(item["input"]["suggested"] for item in items)
+        else []
+    )
+    action = {"type": "record", "tool": TASKS, "arguments": {"tasks": tasks}}
+    return propose(chat, title, lines, action, items=items), ""
+
+
+def _task(row: dict, number: int, source: str, free: dict) -> tuple[dict, dict, str]:
+    """(What makes the task, how the card shows it, why it can't be made)."""
+    values = {k: v for k, v in row.items() if v not in (None, "")}
+    assign_to = str(values.pop("assign_to", "") or "").strip()
+    days, ranges = values.pop("days", None), values.pop("description_lines", None)
+    values.pop("doctype", None)
+    if ranges:
+        copied = _lines_of(source, ranges)
+        if not copied:
+            return (
+                {},
+                {},
+                "description_lines must be [first, last] of the numbered lines.",
+            )
+        words = str(values.get("description") or "").strip()
+        values["description"] = f"{words}\n\n{copied}" if words else copied
+    if not str(values.get("subject") or "").strip():
+        return {}, {}, "it needs a subject."
+    if len(values) > MAX_VALUES:
+        return {}, {}, f"at most {MAX_VALUES} fields."
+    meta = frappe.get_meta("Task")
+    for field, value in values.items():
+        problem = _value_problem(meta, field, _shown(value), MAX_TASK_TEXT)
+        if problem:
+            return {}, {}, problem
+    suggested = not values.get("exp_end_date")
+    if suggested:
+        values["exp_end_date"] = _suggested_date(values, assign_to, days, free)
+    due = _date(values["exp_end_date"])
+    if not due:
+        return {}, {}, "exp_end_date must be a date like 2027-01-31."
+    values["exp_end_date"] = due
+    problem = _task_problem(values, assign_to) if assign_to else ""
+    if problem:
+        return {}, {}, problem
+
+    facts = []
+    if assign_to:
+        facts.append([_("Assign to"), f"{get_fullname(assign_to)} ({assign_to})"])
+    for field, value in values.items():
+        if field in ("subject", "description", "exp_end_date"):
+            continue
+        shown = _shown(value)
+        if field == "project":
+            shown = f"{frappe.db.get_value('Project', value, 'project_name') or ''} ({value})"
+        facts.append([_(meta.get_label(field)), shown.strip()])
+    text = str(values.get("description") or "")
+    item = {
+        "title": str(values["subject"]),
+        "facts": facts,
+        "text": frappe.utils.strip_html_tags(text) if HTML_TAG.search(text) else text,
+        "input": {
+            "id": f"due_{number}",
+            "type": "date",
+            "label": _("Due (suggested)") if suggested else _("Due"),
+            "value": due,
+            "suggested": suggested,
+        },
+    }
+    if text:
+        values["description"] = _as_html(text)
+    return {"values": values, "assign_to": assign_to}, item, ""
+
+
+def _lines_of(source: str, ranges) -> str:
+    """The numbered lines the model named, word for word; "" when a range isn't one."""
+    lines, picked = source.split("\n"), []
+    if isinstance(ranges, list) and ranges and not isinstance(ranges[0], list):
+        ranges = [ranges]  # one range, not in a list
+    for pair in ranges if isinstance(ranges, list) else []:
+        if not isinstance(pair, list) or len(pair) not in (1, 2):
+            return ""
+        first, last = cint(pair[0]), cint(pair[-1])
+        if not 1 <= first <= last <= len(lines):
+            return ""
+        picked.append("\n".join(lines[first - 1 : last]))
+    return "\n".join(picked).strip()
+
+
+def _date(value) -> str:
+    try:
+        return str(getdate(value))
+    except Exception:  # not a date: dateutil and Frappe raise different errors
+        frappe.clear_last_message()
+        return ""
+
+
+def _suggested_date(values: dict, assign_to: str, days, free: dict) -> str:
+    """A working day for a task nobody gave a date: after the person's earlier tasks on this card,
+    and not after the project's end."""
+    from helpdesk.task_estimates import add_working_days
+    from helpdesk.work_calendar import next_working_day, previous_working_day
+
+    hours = flt(values.get("custom_estimated_hours"))
+    days = cint(days) or (-(-hours // 8) if hours > 0 else 1)
+    days = min(max(int(days), 1), MAX_TASK_DAYS)
+    today = getdate(nowdate())
+    due = next_working_day(add_working_days(free.get(assign_to, today), days))
+    end = (
+        frappe.db.get_value("Project", values.get("project"), "expected_end_date")
+        if values.get("project")
+        else None
+    )
+    if end and today <= getdate(end) < due:
+        due = max(previous_working_day(end), today)
+    if assign_to:
+        free[assign_to] = add_days(due, 1)
+    return str(due)
+
+
+def take_dates(message, inputs: dict) -> str:
+    """The dates as they stand on the card when Yes is pressed; "" or what is wrong with them."""
+    action = frappe.parse_json(message.action or "{}")
+    if action.get("tool") != TASKS:
+        return ""
+    card = frappe.parse_json(message.card or "{}")
+    for task, item in zip(
+        action["arguments"]["tasks"], card.get("items") or [], strict=True
+    ):
+        field = item["input"]
+        value = inputs.get(field["id"])
+        if value in (None, "") or value == field["value"]:
+            continue
+        due = _date(value)
+        if not due or getdate(due) < getdate(nowdate()):
+            return _("{0}: choose a due date from today on.").format(item["title"])
+        task["values"]["exp_end_date"] = field["value"] = due
+        field["label"] = _("Due")
+    message.db_set(
+        {
+            "action": json.dumps(action, ensure_ascii=False),
+            "card": json.dumps(card, ensure_ascii=False),
+        },
+        update_modified=False,
+    )
+    return ""
 
 
 def _propose_other(chat, tool, spec, arguments) -> tuple[dict | None, str]:
@@ -511,19 +917,18 @@ def apply(user: str, action: dict) -> dict:
     if (
         not ready(user)
         or not may_change()
-        or (tool not in CHANGES and tool not in other_changes())
+        or (tool not in (*CHANGES, TASKS) and tool not in other_changes())
     ):
         frappe.throw(_("Copilot can't change records here now."))
     part = _part("tools")
+    arguments = dict(action["arguments"])
+    if tool == "create_document" and arguments.get("doctype") == "Task":
+        # a card from before the tasks had their own (30 Dec 2026)
+        tool, arguments = TASKS, {"tasks": [arguments]}
+    if tool == TASKS:
+        return _apply_tasks(part, arguments["tasks"])
     if tool not in CHANGES:
         return _apply_other(part, tool, action)
-    arguments = dict(action["arguments"])
-    assign_to = arguments.pop("assign_to", None)
-    if assign_to:
-        # checked again, before anything is made
-        problem = _task_problem(arguments["values"], assign_to)
-        if problem:
-            frappe.throw(problem)
     try:
         made = part.call_tool(action["tool"], arguments)
     except part.ToolError as e:
@@ -534,16 +939,63 @@ def apply(user: str, action: dict) -> dict:
         return {"text": _("Done."), "replies": []}
     name = (made or {}).get("name")
     text = _("{0} {1} is made.").format(kind(doctype), name)
-    if assign_to:
-        from helpdesk.tasky.api import _estimate_if_undated, give_new_task
-
-        task = frappe.get_doc(doctype, name)
-        give_new_task(task, assign_to)
-        _estimate_if_undated(task)
-        text = _("{0} {1} is made and given to {2}.").format(
-            kind(doctype), name, get_fullname(assign_to)
-        )
     return {"text": text, "replies": [_answer_card(text, [[doctype, name]])]}
+
+
+def _apply_tasks(part, tasks: list[dict]) -> dict:
+    """Makes the card's tasks and gives them to their people: all of them, or none."""
+    from helpdesk.copilot.style import with_points
+    from helpdesk.tasky.api import _estimate_if_undated, give_new_task
+
+    for task in tasks:
+        # checked again, before anything is made
+        problem = (
+            _task_problem(task["values"], task["assign_to"])
+            if task.get("assign_to")
+            else ""
+        )
+        if problem:
+            frappe.throw(f"{task['values'].get('subject')}: {problem}")
+    made = []
+    frappe.db.savepoint("copilot_tasks")
+    try:
+        for task in tasks:
+            name = part.call_tool(
+                "create_document", {"doctype": "Task", "values": task["values"]}
+            )["name"]
+            doc = frappe.get_doc("Task", name)
+            if task.get("assign_to"):
+                give_new_task(doc, task["assign_to"])
+            _estimate_if_undated(doc)
+            made.append((doc, task.get("assign_to")))
+    except (part.ToolError, frappe.ValidationError, frappe.PermissionError) as e:
+        frappe.db.rollback(save_point="copilot_tasks")
+        frappe.clear_last_message()
+        subject = tasks[len(made)]["values"].get("subject")
+        frappe.throw(_("No task was made. {0}: {1}").format(subject, e))
+    said = [
+        " · ".join(
+            part_
+            for part_ in (
+                f"{doc.name} {doc.subject}",
+                get_fullname(person) if person else "",
+                str(getdate(doc.exp_end_date)) if doc.exp_end_date else "",
+            )
+            if part_
+        )
+        for doc, person in made
+    ]
+    done = (
+        _("The task is made.")
+        if len(made) == 1
+        else _("{0} tasks are made.").format(len(made))
+    )
+    records = [["Task", doc.name] for doc, _person in made]
+    if len(made) > 3:
+        records = [["Project", p] for p in dict.fromkeys(d.project for d, _p in made)]
+    reply = _answer_card("", records)
+    reply["lines"] = [with_points(done, said)]
+    return {"text": done, "replies": [reply]}
 
 
 def _apply_other(part, tool: str, action: dict) -> dict:

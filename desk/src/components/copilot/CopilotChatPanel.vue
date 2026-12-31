@@ -84,8 +84,17 @@
           class="mb-1.5"
           :steps="m.card.steps"
         />
+        <CopilotSteps
+          v-if="m.direction === 'Out' && m.card?.working"
+          :steps="
+            store.steps.length
+              ? store.steps
+              : [{ now: __('Working on your message') }]
+          "
+          working
+        />
         <CopilotCard
-          v-if="m.direction === 'Out' && m.card"
+          v-else-if="m.direction === 'Out' && m.card"
           :card="m.card"
           :busy="store.busy"
           @press="(a, values) => store.press(m.name, a.verb, a.data, values)"
@@ -98,7 +107,12 @@
         </div>
         <!-- an answer; a card with buttons is a decision, not something to rate -->
         <CopilotAnswerBar
-          v-if="m.direction === 'Out' && !m.status && !m.card?.actions?.length"
+          v-if="
+            m.direction === 'Out' &&
+            !m.status &&
+            !m.card?.working &&
+            !m.card?.actions?.length
+          "
           :text="textOf(m)"
           :rating="m.rating || ''"
           :save="(rating, note) => store.rate(m.name, rating, note)"
@@ -369,6 +383,7 @@ function textOf(m: CopilotMessage): string {
   return [
     m.card.title,
     ...(m.card.lines || []),
+    ...(m.card.items || []).map((item) => `- ${item.title}`),
     ...(m.card.facts || []).map(([k, v]) => `${k}: ${v}`),
   ]
     .filter(Boolean)

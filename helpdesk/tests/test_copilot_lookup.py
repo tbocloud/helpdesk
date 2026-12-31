@@ -4,15 +4,20 @@
 """Copilot looks things up on the site (copilot/lookup.py). The MCP app is not installed in CI, so a
 small stand-in with the same functions takes its place."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import add_days, getdate, nowdate
 
+from helpdesk.ai_engine import TimeBudgetSpent
 from helpdesk.api import copilot_chat
-from helpdesk.copilot import assistant, lookup
+from helpdesk.copilot import assistant, lookup, teams
+from helpdesk.task_estimates import is_working_day
 from helpdesk.test_utils import create_agent, make_project, make_ticket
 from helpdesk.tests.test_copilot_assistant import AssistantCase
+from helpdesk.work_calendar import next_working_day
 
 READ, WRITE = {"readOnlyHint": True}, {"readOnlyHint": False}
 
@@ -26,6 +31,7 @@ class LookupCase(AssistantCase):
         super().setUp()
         self.script = []  # the AI's answers while it looks, in order
         self.prompts = []
+        self.budgets = []
         self.calls = []  # (user, tool, arguments)
         self.allow_write = 1
         self.refuse = None
@@ -93,9 +99,10 @@ class LookupCase(AssistantCase):
             return {"doctype": arguments["doctype"], "name": arguments["name"]}
         return {"count": 7, "_content": ["a picture"]}
 
-    def fake_ai(self, system_prompt, user_message, ticket_name=None, job=None):
+    def fake_ai(self, system_prompt, user_message, ticket_name=None, job=None, **kw):
         if system_prompt.startswith(lookup.PROMPT[:40]):
             self.assertEqual(job, "assistant")
+            self.budgets.append(kw.get("budgets"))
             self.prompts.append((system_prompt, user_message))
             said = self.script.pop(0)
             if isinstance(said, Exception):
@@ -104,9 +111,25 @@ class LookupCase(AssistantCase):
         return super().fake_ai(system_prompt, user_message, ticket_name, job)
 
     def ask(self, text, intent="lookup", script=(), **kw):
+        text = text.strip()
         self.intents[text] = {"intent": intent}
         self.script = list(script)
         return assistant.receive(self.dev, "Web", text, **kw)
+
+    def ask_long(self, text, script, meanwhile=None):
+        """A message that goes on in the background: (the card at once, the chat at the end)."""
+        with patch.object(lookup.frappe, "enqueue") as job:
+            first = self.ask(text, script=script)[0]
+            if meanwhile:
+                self.ask(meanwhile, script=[{"answer": "Hello."}])
+                self.script = list(script)
+        # only the hand-over; other jobs may be queued too
+        kept = [c for c in job.call_args_list if c.args[0].endswith("lookup.finish")]
+        self.assertEqual(len(kept), 1)
+        names = ("user", "channel", "waiting", "asked", "state")
+        # what a queue carries must be plain data
+        lookup.finish(**json.loads(json.dumps({k: kept[0].kwargs[k] for k in names})))
+        return first, assistant.history(self.dev, "Web")
 
 
 class TestLookup(LookupCase):
@@ -158,17 +181,54 @@ class TestLookup(LookupCase):
         self.assertIn("Error: No such DocType", self.prompts[1][1])
         self.assertIn("already made this call", self.prompts[2][1])
 
-    def test_it_stops_after_its_steps(self):
+    def test_many_looks_go_on_in_the_background_and_end_there(self):
         script = [
             {
                 "tool": "get_document",
                 "arguments": {"doctype": "HD Ticket", "name": str(i)},
             }
-            for i in range(20)
+            for i in range(60)
         ]
-        reply = self.ask("look forever", script=script)[0]
-        self.assertEqual(len(self.calls), lookup.MAX_STEPS)
-        self.assertEqual(reply["tone"], "warning")
+        first, chat = self.ask_long("look forever", script)
+        self.assertTrue(first["working"])
+        self.assertEqual(len(self.calls), lookup.MAX_STEPS + lookup.LONG_STEPS)
+        self.assertEqual(chat[-1]["card"]["tone"], "warning")
+        self.assertFalse(any((m["card"] or {}).get("working") for m in chat))
+
+    def test_out_of_time_goes_on_with_what_it_has_seen(self):
+        look = {"tool": "count_documents", "arguments": {"doctype": "HD Ticket"}}
+        script = [look, TimeBudgetSpent("time"), {"answer": "7 are open."}]
+        _first, chat = self.ask_long("how many?", script)
+        self.assertEqual(chat[-1]["card"]["lines"], ["7 are open."])
+        self.assertEqual(len(chat), 2)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn('{"count": 7}', self.prompts[-1][1])
+        asked = frappe.get_last_doc(
+            assistant.MESSAGE, {"direction": "In", "user": self.dev}
+        )
+        # both parts are counted once: two answers of 0.001, and the reading
+        self.assertAlmostEqual(asked.cost_usd, 0.0022)
+
+    def test_an_answer_after_other_messages_says_what_it_is_about(self):
+        script = [{"answer": "Read it."}]
+        _first, chat = self.ask_long("Read this. " + "word " * 400, script, "hi")
+        self.assertIn("Read this.", chat[-1]["card"]["lines"][0])
+        self.assertEqual(chat[-1]["card"]["lines"][1], "Read it.")
+
+    def test_a_job_that_died_is_not_shown_as_working_for_ever(self):
+        with patch.object(lookup.frappe, "enqueue"):
+            self.ask("word " * 400)
+        name = assistant.history(self.dev, "Web")[-1]["name"]
+        frappe.db.set_value(
+            assistant.MESSAGE,
+            name,
+            "creation",
+            add_days(frappe.utils.now_datetime(), -1),
+            update_modified=False,
+        )
+        cards = [m["card"] for m in assistant.history(self.dev, "Web") if m["card"]]
+        self.assertFalse(any(card.get("working") for card in cards))
+        self.assertTrue(any(card["tone"] == "warning" for card in cards))
 
     def test_the_ai_failing_is_said_kindly(self):
         reply = self.ask("hello?", script=[RuntimeError("down")])[0]
@@ -379,7 +439,7 @@ class TestVoice(LookupCase):
             self.hear(b"sound", return_value=None)
 
 
-class TestNewTask(LookupCase):
+class TaskCase(LookupCase):
     def setUp(self):
         super().setUp()
         self.mate = create_agent("chat.mate@example.com").name
@@ -417,11 +477,13 @@ class TestNewTask(LookupCase):
         yes = reply["actions"][0]
         return assistant.press(self.dev, "Web", yes["verb"], yes["data"])
 
+
+class TestNewTask(TaskCase):
     def test_a_task_with_a_long_text_is_made_and_given(self):
         text = "Stop <server name> first.\n" + "Check the backup. " * 150 + "The end."
         reply = self.ask("make a task", script=[self.change(description=text)])[0]
-        self.assertIn(self.mate, reply["lines"][0])
-        self.assertTrue(any(text in line for line in reply["lines"]))
+        self.assertIn(self.mate, reply["items"][0]["facts"][0][1])
+        self.assertEqual(reply["items"][0]["text"], text)
         self.assertFalse(self.calls)
 
         self.press_yes(reply)
@@ -436,10 +498,10 @@ class TestNewTask(LookupCase):
 
     def test_what_is_missing_goes_back_to_be_asked(self):
         self.refused(self.change(project=None), "needs its project")
-        self.refused(self.change(exp_end_date=None), "due date or an estimate")
+        self.refused(self.change(exp_end_date="soon"), "must be a date")
         self.refused(self.change("nobody@example.com"), "not an active agent")
         self.refused(self.change(_assign=self.mate), "use assign_to")
-        self.refused(self.change(description="x" * 7000), "too long")
+        self.refused(self.change(description="x" * 21000), "too long")
 
     def test_checked_again_at_yes_before_anything_is_made(self):
         reply = self.ask("make a task", script=[self.change()])[0]
@@ -451,9 +513,159 @@ class TestNewTask(LookupCase):
 
     def test_a_follow_up_still_has_the_whole_first_message(self):
         text = "Make this a task: " + "remove the servers " * 100 + "LAST WORDS"
-        self.ask(text, script=[{"answer": "Which project?"}])
+        self.ask_long(text, [{"answer": "Which project?"}])
         self.ask("the servers project", script=[{"answer": "ok"}])
         self.assertIn("LAST WORDS", self.prompts[-1][1])
+
+
+class TestManyTasks(TaskCase):
+    """The message that got stuck on 30 Dec 2026: 14,000 characters, two people's tasks, no dates."""
+
+    def tasks(self, *tasks, **shared):
+        return {
+            "change": {
+                "tool": "create_tasks",
+                "arguments": {"project": self.project, **shared, "tasks": list(tasks)},
+            }
+        }
+
+    def plan(self):
+        lines = ["Make these tasks. The first is mine, the others for my mate."]
+        for n in range(1, 13):
+            lines += [f"{n}. Piece of work {n}", f"What to do in {n}. " * 65, ""]
+        return "\n".join(lines)
+
+    def test_a_long_plan_becomes_one_card_with_one_yes(self):
+        plan = self.plan()
+        self.assertGreater(len(plan), 13000)
+        rows = [
+            {
+                "subject": f"Piece of work {n}",
+                "assign_to": self.dev if n == 1 else self.mate,
+                "description_lines": [[3 * n - 1, 3 * n]],
+                "days": 2,
+            }
+            for n in range(1, 13)
+        ]
+        _first, chat = self.ask_long(plan, [self.tasks(*rows)])
+        # the model saw the end of it, with numbered lines, and has room for a long answer
+        self.assertIn("35| 12. Piece of work 12", self.prompts[0][1])
+        self.assertEqual(self.budgets, [lookup.ANSWER_TOKENS])
+        card = chat[-1]["card"]
+        self.assertEqual(chat[-1]["status"], "Proposed")
+        self.assertEqual(len(card["items"]), 12)
+        self.assertEqual(
+            card["items"][11]["text"],
+            "12. Piece of work 12\n" + ("What to do in 12. " * 65).strip(),
+        )
+        self.assertFalse(self.calls)
+        dates = [getdate(item["input"]["value"]) for item in card["items"]]
+        # one after another for the same person, never on a day off
+        self.assertEqual(dates[1:], sorted(set(dates[1:])))
+        self.assertTrue(all(is_working_day(day) for day in dates))
+        self.assertGreaterEqual(dates[0], getdate(nowdate()))
+
+        result = self.press_yes(card)
+        made = frappe.get_all(
+            "Task",
+            {"project": self.project},
+            ["subject", "exp_end_date", "description", "_assign"],
+            order_by="creation asc, name asc",
+        )
+        self.assertEqual(len(made), 12)
+        self.assertEqual([getdate(t.exp_end_date) for t in made], dates)
+        self.assertIn(self.dev, made[0]._assign)
+        self.assertIn(self.mate, made[11]._assign)
+        self.assertIn("What to do in 12.", made[11].description)
+        self.assertIn("12 tasks are made.", result["replies"][0]["lines"][0])
+        self.assertFalse(any("input" in item for item in result["card"]["items"]))
+
+        # a second Yes makes nothing
+        self.press_yes(card)
+        self.assertEqual(frappe.db.count("Task", {"project": self.project}), 12)
+
+    def test_the_date_on_the_card_counts(self):
+        reply = self.ask(
+            "make a task",
+            script=[self.tasks({"subject": "Check"}, assign_to=self.mate)],
+        )[0]
+        field = reply["items"][0]["input"]
+        self.assertTrue(field["suggested"])
+        yes = reply["actions"][0]
+        past = {field["id"]: "2020-01-01"}
+        result = assistant.press(self.dev, "Web", yes["verb"], yes["data"], past)
+        self.assertIn("from today on", result["replies"][0]["lines"][0])
+        self.assertFalse(self.calls)
+        day = str(next_working_day(add_days(nowdate(), 40)))
+        result = assistant.press(
+            self.dev, "Web", yes["verb"], yes["data"], {field["id"]: day}
+        )
+        task = frappe.get_last_doc("Task", {"project": self.project})
+        self.assertEqual(str(task.exp_end_date), day)
+        self.assertIn(["Due", day], result["card"]["items"][0]["facts"])
+
+    def test_not_after_the_project_ends(self):
+        end = next_working_day(add_days(nowdate(), 3))
+        frappe.db.set_value("Project", self.project, "expected_end_date", end)
+        rows = [{"subject": f"T{n}", "days": 10} for n in range(3)]
+        reply = self.ask("make tasks", script=[self.tasks(*rows, assign_to=self.mate)])[
+            0
+        ]
+        self.assertEqual(
+            {item["input"]["value"] for item in reply["items"]}, {str(end)}
+        )
+
+    def test_every_problem_is_said_at_once(self):
+        change = self.tasks(
+            {"subject": "A", "assign_to": "nobody@example.com"},
+            {"subject": "B", "nonsense": 1},
+            {"subject": "", "assign_to": self.mate},
+            {"subject": "D", "description_lines": [[5, 900]]},
+        )
+        self.refused(change, "task 1: nobody@example.com is not an active agent")
+        for why in ("task 2: Task has no field", "task 3: it needs", "task 4: desc"):
+            self.assertIn(why, self.prompts[-1][1])
+
+    def test_all_of_them_or_none(self):
+        rows = [{"subject": "First"}, {"subject": "Second"}]
+        reply = self.ask("make tasks", script=[self.tasks(*rows, assign_to=self.mate)])[
+            0
+        ]
+        real = self.call_tool
+
+        def second_fails(name, arguments):
+            if arguments["values"]["subject"] == "Second":
+                raise FakeToolError("A field is missing")
+            return real(name, arguments)
+
+        part = SimpleNamespace(
+            available_tools=dict, call_tool=second_fails, ToolError=FakeToolError
+        )
+        with assistant.as_user(self.dev):
+            tasks = frappe.parse_json(
+                frappe.db.get_value(assistant.MESSAGE, reply["message"], "action")
+            )["arguments"]["tasks"]
+            with self.assertRaisesRegex(frappe.ValidationError, "No task was made"):
+                lookup._apply_tasks(part, tasks)
+        self.assertFalse(frappe.db.count("Task", {"project": self.project}))
+
+    def test_words_of_an_earlier_long_message_can_be_copied(self):
+        self.ask_long(self.plan(), [{"answer": "Which project?"}])
+        row = {"subject": "Piece 2", "description_lines": [5, 6]}
+        reply = self.ask(
+            "the servers one", script=[self.tasks(row, assign_to=self.mate)]
+        )[0]
+        self.assertTrue(reply["items"][0]["text"].startswith("2. Piece of work 2"))
+
+    def test_in_teams_the_tasks_fit_and_have_their_dates(self):
+        rows = [{"subject": f"T{n}", "description": "word " * 900} for n in range(12)]
+        reply = self.ask("make tasks", script=[self.tasks(*rows, assign_to=self.mate)])[
+            0
+        ]
+        drawn = teams.adaptive(reply)
+        dates = [b for b in drawn["body"] if b["type"] == "Input.Date"]
+        self.assertEqual([d["id"] for d in dates], [f"due_{n}" for n in range(1, 13)])
+        self.assertLess(len(json.dumps(drawn)), 28000)
 
 
 class TestRating(LookupCase):
