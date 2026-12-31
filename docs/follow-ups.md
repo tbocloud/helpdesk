@@ -3,8 +3,9 @@
 The owner's direction (2026-10-10): the company follows the **work**, not people's hours.
 Everyone must follow through on their tasks and tickets; when something isn't done, the
 reminders keep coming, in the app and in Teams, and the longer it waits the more people
-hear about it. The same approach for tasks and for tickets. There is no timer policing and
-no hour budget here: the rules look at due dates, status, SLAs and replies.
+hear about it. The same approach for tasks and for tickets. The rules
+here look at due dates, status, SLAs and replies, not at hours: a task that takes longer than
+expected is asked about on its own (docs/task-time.md, 2026-12-31).
 
 One engine does all of it: `helpdesk/follow_ups.py`, run every 15 minutes
 (`helpdesk.follow_ups.run` in `hooks.py`). It replaced the old scheduled reminders

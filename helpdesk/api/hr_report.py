@@ -13,7 +13,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Date, Sum
+from frappe.query_builder.functions import Date, IfNull, Sum
 from frappe.utils import (
     add_days,
     cint,
@@ -44,7 +44,7 @@ from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_
 from helpdesk.team_dashboard import assignees, logged_hours, send_backs
 from helpdesk.utils import only_active
 from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cutoff
-from helpdesk.work_hours import max_hours
+from helpdesk.work_hours import day_limit, max_hours
 
 ERP_API = "tbo_smart.api.hub_reports"
 # the report's sections, as on the page; a download can hold just some of them
@@ -798,7 +798,8 @@ class HrMonth:
         """{user: {"hours", "billable", "by_project": {project: hours},
         "logged_days", "overtime"}}. Hours are the Scoreboard's (logged_hours: a day
         never counts for more than the work day); billable is the billable share of
-        what was logged, overtime what was logged past the work day."""
+        what was logged, overtime what was logged past the work day and
+        the approved overtime sheets (docs/overtime.md)."""
         out = defaultdict(
             lambda: {
                 "hours": 0.0,
@@ -813,6 +814,7 @@ class HrMonth:
             out[row["user"]]["by_project"][row["project"]] += row["hours"]
         Log = frappe.qb.DocType("Timesheet Detail")
         Sheet = frappe.qb.DocType("Timesheet")
+        on_sheet = IfNull(Sheet.overtime_sheet, "") != ""
         raw = (
             frappe.qb.from_(Log)
             .join(Sheet)
@@ -821,6 +823,7 @@ class HrMonth:
                 Sheet.owner.as_("user"),
                 Date(Log.from_time).as_("day"),
                 Log.custom_billable.as_("billable"),
+                on_sheet.as_("overtime"),
                 Sum(Log.hours).as_("hours"),
             )
             .where(
@@ -830,19 +833,22 @@ class HrMonth:
                     f"{self.first} 00:00:00", f"{self.last} 23:59:59"
                 )
             )
-            .groupby(Sheet.owner, Date(Log.from_time), Log.custom_billable)
+            .groupby(Sheet.owner, Date(Log.from_time), Log.custom_billable, on_sheet)
             .run(as_dict=True)
         )
         days, billable = defaultdict(float), defaultdict(float)
         logged = defaultdict(float)
         for r in raw:
-            days[(r.user, getdate(r.day))] += flt(r.hours)
+            if r.overtime:
+                out[r.user]["overtime"] += flt(r.hours)
+            else:
+                days[(r.user, getdate(r.day))] += flt(r.hours)
             logged[r.user] += flt(r.hours)
             if r.billable:
                 billable[r.user] += flt(r.hours)
         for (user, day), hours in days.items():
             out[user]["logged_days"] += 1
-            out[user]["overtime"] += max(0.0, hours - max_hours(day))
+            out[user]["overtime"] += max(0.0, hours - day_limit(day))
         for user, total in logged.items():
             if total:
                 out[user]["billable"] = out[user]["hours"] * billable[user] / total

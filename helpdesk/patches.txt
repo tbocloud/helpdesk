@@ -124,3 +124,4 @@ helpdesk.patches.v16_0_3.won_value_targets_count_invoiced
 helpdesk.patches.v16_0_3.hr_email_defaults
 helpdesk.patches.v16_0_3.company_role_names_match_job_roles
 helpdesk.patches.v16_0_3.record_chat_replies_on_tickets
+helpdesk.patches.v16_0_3.task_time_warnings_on

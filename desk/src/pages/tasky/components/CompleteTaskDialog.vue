@@ -495,7 +495,7 @@ const hoursError = computed(() => {
     const free = leftFor(row.date);
     if (free !== undefined && h > free + 0.01)
       return __(
-        "{0}: you can log at most {1} more; a working day has a limit.",
+        "{0}: you can log at most {1} more; a working day has a limit. Time past it goes on an overtime sheet, in Timesheets.",
         row.date,
         timeLabel(free)
       );

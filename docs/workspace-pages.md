@@ -1002,8 +1002,10 @@ dialog and the reports (`helpdesk/work_hours.py`):
 - **Days and hours:** the hub's working days (HD Work Settings' weekly off and Saturdays off, and
   the default SLA's holiday list, as the follow-ups use) and the default SLA's hours for that
   weekday; without a default SLA, 10:00 to 18:00. `work_windows(day)` returns the day's
-  `(start, end)` windows (none on a day off) and `max_hours(day)` is the **daily maximum**: the
+  `(start, end)` windows (none on a day off) and `max_hours(day)` is the day's work hours: the
   smaller of HD Work Settings' **Most Hours a Day** (`max_hours_per_day`, 8) and the windows' sum.
+  What a person's day can *hold* is `day_limit(day)`: the same without taking the lunch break off,
+  so 8 at 10:00 to 18:00 (2026-12-31). Time past it goes on an overtime sheet (docs/overtime.md).
 - **Lunch is optional.** HD Work Settings' `lunch_start` and `lunch_end` are empty by default, so
   the day is one window. Set them (say 13:00 and 14:00) and the day has two windows, time at
   lunch isn't counted, and the timers stop at lunch.
@@ -1023,7 +1025,7 @@ dialog and the reports (`helpdesk/work_hours.py`):
   (owner's request, 2026-12-19; it used to pause the other timer). Start is refused outside a
   window; moving a task to In progress then leaves its timer paused.
 - **Daily cap:** per person per day, timesheet hours plus not-yet-logged sessions can't pass
-  `max_hours(day)`. `complete_task` checks every day's hours against what is left (the task's own
+  `day_limit(day)`, approved overtime aside. `complete_task` checks every day's hours against what is left (the task's own
   sessions are replaced by the dialog's rows, so they don't count against it). Typed-in hours
   are for today and the last **N working days** (HD Work Settings → Days Hours Can Be Typed
   In, `hand_entry_days`, 7 by default, 1 to 60; owner's request, 2026-11-03, as staff found
@@ -1060,7 +1062,7 @@ dialog and the reports (`helpdesk/work_hours.py`):
 - **Saturdays Off** takes "2nd" (only the 2nd Saturday), "2nd and 4th", "1st and 3rd" or "All".
 - **Reports:** hours per person per day come from timesheets (one per day worked, see above) and
   sessions, never from a completed task's `custom_actual_hours`. The Scoreboard's and the
-  stand-up's hours (`team_dashboard.logged_hours`) scale a person's day down to `max_hours` for
+  stand-up's hours (`team_dashboard.logged_hours`) scale a person's day down to `day_limit` for
   logs older than the cap. The done list in My Work shows a task's own total, not a day's hours,
   and has no per-day source.
 - **Old data:** the patch `clip_unlogged_time_sessions` clips sessions not yet logged to the

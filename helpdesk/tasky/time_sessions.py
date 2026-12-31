@@ -15,7 +15,7 @@ from itertools import pairwise
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Date, Sum
+from frappe.query_builder.functions import Date, IfNull, Sum
 from frappe.utils import (
     add_to_date,
     cint,
@@ -30,6 +30,7 @@ from helpdesk.work_calendar import day_off_reason
 from helpdesk.work_hours import (
     clip_to_windows,
     day_label,
+    day_limit,
     hours_between,
     in_work_window,
     max_hours,
@@ -89,7 +90,8 @@ def counted_hours(start, end=None) -> float:
 
 
 def timesheet_hours(user: str, day) -> float:
-    """Hours in the person's draft and submitted timesheets on `day`."""
+    """Hours in the person's draft and submitted timesheets on `day`, without approved
+    overtime, which has its own sheet (docs/overtime.md)."""
     log = frappe.qb.DocType("Timesheet Detail")
     sheet = frappe.qb.DocType("Timesheet")
     logged = (
@@ -101,6 +103,7 @@ def timesheet_hours(user: str, day) -> float:
             (log.parenttype == "Timesheet")
             & (sheet.docstatus < 2)
             & (sheet.owner == user)
+            & (IfNull(sheet.overtime_sheet, "") == "")
             & (Date(log.from_time) == getdate(day))
         )
         .run()[0][0]
@@ -132,8 +135,8 @@ def day_logged_hours(user: str, day, exclude_task: str | None = None) -> float:
 
 
 def day_left(user: str, day, exclude_task: str | None = None) -> float:
-    """Hours the person can still put on `day`: the day's work hours less what they have."""
-    return max(max_hours(day) - day_logged_hours(user, day, exclude_task), 0.0)
+    """Hours the person can still put on `day`: what the day holds less what they have."""
+    return max(day_limit(day) - day_logged_hours(user, day, exclude_task), 0.0)
 
 
 def hand_entry_days() -> int:
@@ -226,16 +229,20 @@ def check_day_left(user: str, day, hours: float, exclude_task: str | None = None
     if hours <= left + TOLERANCE:
         return
     label = frappe.utils.formatdate(day)
-    if not max_hours(day):
-        frappe.throw(_("{0} is not a working day.").format(label))
+    if not day_limit(day):
+        frappe.throw(
+            _(
+                "{0} is not a working day. Time worked on it goes on an overtime sheet, in Timesheets."
+            ).format(label)
+        )
     frappe.throw(
         _(
-            "{0}: you can log at most {1} h more. A working day is {2} h, and you have {3} h on it already."
+            "{0}: you can log at most {1} h more. A working day is {2} h, and you have {3} h on it already. Time past that goes on an overtime sheet, in Timesheets."
         ).format(
             label,
             f"{round(left, 2):g}",
-            f"{max_hours(day):g}",
-            f"{round(max_hours(day) - left, 2):g}",
+            f"{day_limit(day):g}",
+            f"{round(day_limit(day) - left, 2):g}",
         )
     )
 

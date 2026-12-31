@@ -13,7 +13,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.query_builder import Order
-from frappe.query_builder.functions import Date, Sum
+from frappe.query_builder.functions import Date, IfNull, Sum
 from frappe.utils import (
     add_days,
     date_diff,
@@ -51,7 +51,7 @@ from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE, ticked_projects
 from helpdesk.team_dashboard import assignees
 from helpdesk.utils import only_active
 from helpdesk.work_calendar import counted_to, done_by, period_cutoff
-from helpdesk.work_hours import max_hours
+from helpdesk.work_hours import day_limit
 
 NOT_ALLOWED = "The Project Head report is for project managers and team leads."
 MAX_RANGE_DAYS = 366
@@ -866,6 +866,7 @@ class ProjectPeriod(HrMonth):
     def load_hours(self) -> dict:
         Log = frappe.qb.DocType("Timesheet Detail")
         Sheet = frappe.qb.DocType("Timesheet")
+        on_sheet = IfNull(Sheet.overtime_sheet, "") != ""
         rows = (
             frappe.qb.from_(Log)
             .join(Sheet)
@@ -874,6 +875,7 @@ class ProjectPeriod(HrMonth):
                 Sheet.owner.as_("user"),
                 Log.project,
                 Date(Log.from_time).as_("day"),
+                on_sheet.as_("overtime"),
                 Log.custom_billable.as_("billable"),
                 Sum(Log.hours).as_("hours"),
             )
@@ -884,7 +886,13 @@ class ProjectPeriod(HrMonth):
                     f"{self.first} 00:00:00", f"{self.last} 23:59:59"
                 )
             )
-            .groupby(Sheet.owner, Log.project, Date(Log.from_time), Log.custom_billable)
+            .groupby(
+                Sheet.owner,
+                Log.project,
+                Date(Log.from_time),
+                Log.custom_billable,
+                on_sheet,
+            )
             .run(as_dict=True)
         )
         out = defaultdict(
@@ -900,10 +908,12 @@ class ProjectPeriod(HrMonth):
         kept_days = defaultdict(lambda: defaultdict(float))
         for r in rows:
             hours, day = flt(r.hours), getdate(r.day)
-            whole_days[(r.user, day)] += hours
+            # an approved overtime sheet is overtime whole (docs/overtime.md)
+            whole_days[(r.user, day)] += 0 if r.overtime else hours
             if not self.counts(r.project):
                 continue
             entry = out[r.user]
+            entry["overtime"] += hours if r.overtime else 0
             entry["hours"] += hours
             entry["by_project"][r.project] += hours
             entry["billable"] += hours if r.billable else 0
@@ -911,7 +921,7 @@ class ProjectPeriod(HrMonth):
         for (user, day), hours in whole_days.items():
             if user in out:
                 out[user]["logged_days"] += 1
-                out[user]["overtime"] += max(0.0, hours - max_hours(day))
+                out[user]["overtime"] += max(0.0, hours - day_limit(day))
         self.by_day = {
             user: {day: round(hours, 2) for day, hours in days.items() if hours}
             for user, days in kept_days.items()
@@ -1256,6 +1266,7 @@ def payment_figures(money: dict | None, erp) -> dict:
     terms = rules.split_terms(
         money.get("terms") or [], received, overdue, outstanding - overdue
     )
+
     # nothing invoiced yet: the money read "—", not 0, so it isn't taken for a figure
     def billed(value):
         return round(value, 2) if invoices else None

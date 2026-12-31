@@ -1,0 +1,174 @@
+{
+	"actions": [],
+	"creation": "2026-12-31 13:00:00.000000",
+	"description": "A task whose time passed a step of what it was expected to take (80, 100, 150, 200 or 300%), and what its person said is taking the time. Written by helpdesk.task_time (docs/task-time.md).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"task",
+		"project",
+		"user",
+		"column_break_1",
+		"step",
+		"expected_hours",
+		"taken_hours",
+		"section_break_1",
+		"reason",
+		"answered_on",
+		"manager_told",
+		"column_break_2",
+		"proposed_hours",
+		"agreed_by",
+		"section_break_2",
+		"note"
+	],
+	"fields": [
+		{
+			"fieldname": "task",
+			"fieldtype": "Link",
+			"label": "Task",
+			"options": "Task",
+			"in_list_view": 1,
+			"search_index": 1,
+			"reqd": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"label": "Project",
+			"options": "Project",
+			"in_standard_filter": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "user",
+			"fieldtype": "Link",
+			"label": "Person",
+			"options": "User",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"search_index": 1,
+			"reqd": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_1",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "step",
+			"fieldtype": "Int",
+			"label": "Step (%)",
+			"in_list_view": 1,
+			"reqd": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "expected_hours",
+			"fieldtype": "Float",
+			"label": "Expected Hours",
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "taken_hours",
+			"fieldtype": "Float",
+			"label": "Taken Hours",
+			"description": "When the step was passed; when answered, by then",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_1",
+			"fieldtype": "Section Break",
+			"label": "What is taking the time"
+		},
+		{
+			"fieldname": "reason",
+			"fieldtype": "Select",
+			"label": "Reason",
+			"options": "\nI'm stuck on something\nThe client changed what they want\nMore work than it looked\nI left the timer running\nI haven't used Claude for it yet\nThe expected time is too short\nOther",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "answered_on",
+			"fieldtype": "Datetime",
+			"label": "Answered On",
+			"read_only": 1
+		},
+		{
+			"fieldname": "manager_told",
+			"fieldtype": "Check",
+			"label": "Manager Told",
+			"default": "0",
+			"read_only": 1
+		},
+		{
+			"fieldname": "column_break_2",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "proposed_hours",
+			"fieldtype": "Float",
+			"label": "Proposed Hours",
+			"description": "What the person says it should take",
+			"read_only": 1
+		},
+		{
+			"fieldname": "agreed_by",
+			"fieldtype": "Link",
+			"label": "Agreed By",
+			"options": "User",
+			"description": "Who made the proposed hours the task's estimate; the task is left out of the time figures",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_2",
+			"fieldtype": "Section Break"
+		},
+		{
+			"fieldname": "note",
+			"fieldtype": "Small Text",
+			"label": "Note",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-31 13:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Task Time Warning",
+	"naming_rule": "Random",
+	"autoname": "hash",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"share": 1,
+			"role": "System Manager",
+			"create": 1,
+			"delete": 1,
+			"write": 1
+		},
+		{
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"share": 1,
+			"role": "Agent Manager"
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"track_changes": 0
+}

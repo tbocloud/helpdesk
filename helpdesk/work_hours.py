@@ -106,6 +106,18 @@ def max_hours(day) -> float:
     return round(min(max_hours_per_day(), windows / 3600), 2)
 
 
+def day_limit(day) -> float:
+    """The most a person's normal timesheets hold on `day`: the daily maximum (8), or the time
+    from the day's start to its end when that is shorter. Unlike `max_hours` the lunch break
+    is not taken off, so someone who worked through it can log it. What is worked past this is
+    overtime (docs/overtime.md). 0 on a day off."""
+    windows = work_windows(day)
+    if not windows:
+        return 0.0
+    span = (windows[-1][1] - windows[0][0]).total_seconds() / 3600
+    return round(min(max_hours_per_day(), span), 2)
+
+
 def in_work_window(moment) -> bool:
     moment = get_datetime(moment)
     return any(start <= moment < end for start, end in work_windows(moment.date()))

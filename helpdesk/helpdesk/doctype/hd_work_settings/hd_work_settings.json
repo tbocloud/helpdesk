@@ -5,6 +5,7 @@
 	"engine": "InnoDB",
 	"field_order": [
 		"ai_task_estimates",
+		"task_time_warnings",
 		"max_task_days",
 		"ai_task_descriptions",
 		"weekly_off",
@@ -37,6 +38,13 @@
 			"label": "AI sets the time for new tasks",
 			"default": "1",
 			"description": "When a task is created without a due date, the AI estimates the working days and hours from the task, the project type and how long similar tasks took."
+		},
+		{
+			"fieldname": "task_time_warnings",
+			"fieldtype": "Check",
+			"label": "Ask why when a task takes longer than expected",
+			"default": "1",
+			"description": "While the timer runs: a reminder at 80% of the expected time, a question at 100%, and the project manager is told at 150% (docs/task-time.md)."
 		},
 		{
 			"fieldname": "max_task_days",
@@ -197,7 +205,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-29 12:00:00.000000",
+	"modified": "2026-12-31 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",

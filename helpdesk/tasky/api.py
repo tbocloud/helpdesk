@@ -8,7 +8,7 @@ from frappe import _
 from frappe.query_builder import Order
 from frappe.utils import cint
 
-from helpdesk import task_activity
+from helpdesk import task_activity, task_time
 from helpdesk.api.content_board import user_full_names
 from helpdesk.api.project_files import file_counts
 from helpdesk.api.task_attachments import attachment_counts
@@ -1065,6 +1065,7 @@ def get_task_detail(task: str):
         **add_assigners([_format_task(_task_dict(doc))])[0],
         "pull_requests": get_pull_requests([doc.name]).get(doc.name, []),
         "quality": task_quality_info(doc),
+        "time": task_time.of_task(doc),
     }
 
 
@@ -1290,7 +1291,8 @@ def hand_over_task(task: str, teammate: str, reason: str) -> dict:
         [
             u
             for u in dict.fromkeys([*doc.leads_or_managers(), assigner])
-            if u and u not in (giver, teammate)
+            if u
+            and u not in (giver, teammate)
             # the reason and subject go only to people who may still read the task
             and frappe.has_permission("Task", "read", doc=doc, user=u)
         ],
@@ -3231,9 +3233,7 @@ def create_timesheet(
     ts.insert()
     try:
         ts.submit()
-    except (
-        Exception
-    ):  # noqa: BLE001 - keep the draft timesheet, but say why it wasn't submitted
+    except Exception:  # noqa: BLE001 - keep the draft timesheet, but say why it wasn't submitted
         frappe.log_error(
             title=f"Timesheet submit failed for {ts.name}",
             message=frappe.get_traceback(),

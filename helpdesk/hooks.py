@@ -108,6 +108,8 @@ scheduler_events = {
             # pauses every running timer once the work day (or the morning, with a lunch
             # break set) has closed
             "helpdesk.tasky.time_sessions.stop_timers_outside_work_hours",
+            # running timers against the time their task should take (docs/task-time.md)
+            "helpdesk.task_time.watch",
             "helpdesk.tasks.push_ticket_statuses",
             "helpdesk.tasks.sync_conversations",
             "helpdesk.content_sync.sync_content_approvals",
@@ -176,6 +178,8 @@ scheduler_events = {
         # docs/tbo-smart-api.md, "Offboarding")
         "40 * * * *": [
             "helpdesk.offboarding.run",
+            # open tasks nobody estimated get their expected hours (docs/task-time.md)
+            "helpdesk.task_time.queue_fill",
         ],
         # hourly at :20: the AI gateway's usage as totals per day, for AI models (Phase 31; off
         # until a gateway address and read-only key are set)
@@ -507,6 +511,8 @@ ignore_links_on_delete = [
     "HD Ticket Comment",
     # why a deleted task or ticket was late no longer matters
     "HD Escalation Answer",
+    # why a deleted task took long no longer matters
+    "HD Task Time Warning",
     # who opened a deleted task when no longer matters
     "HD Task Seen",
     # AI cost records are an audit trail; they keep the old ticket number

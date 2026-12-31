@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Count, Date, Sum
+from frappe.query_builder.functions import Count, Date, IfNull, Sum
 from frappe.utils import (
     add_days,
     flt,
@@ -36,7 +36,7 @@ from helpdesk.api.content_performance import members, scored_posts
 from helpdesk.api.ticket_ai import truncate
 from helpdesk.division_overview import reporting_currency
 from helpdesk.work_calendar import overdue_cutoff
-from helpdesk.work_hours import max_hours
+from helpdesk.work_hours import day_limit
 from helpdesk.work_reminders import SKIP, notify_users
 
 # period key -> (HD Team Champion period type, least weighted work delivered to be
@@ -381,11 +381,13 @@ def overdue_tasks(today) -> list[dict]:
 
 def logged_hours(start, end) -> list[dict]:
     """Hours in draft and submitted time logs of the period, per person and project. A
-    person's day never counts for more than the work day (helpdesk.work_hours.max_hours):
-    older logs that run past it are scaled down, so no one shows 16 hours in a day."""
+    person's day never counts for more than the work day (helpdesk.work_hours.day_limit):
+    older logs that run past it are scaled down, so no one shows 16 hours in a day. Approved
+    overtime comes on top, whole."""
     log = frappe.qb.DocType("Timesheet Detail")
     sheet = frappe.qb.DocType("Timesheet")
     project = frappe.qb.DocType("Project")
+    overtime = IfNull(sheet.overtime_sheet, "") != ""
     rows = (
         frappe.qb.from_(log)
         .join(sheet)
@@ -397,6 +399,7 @@ def logged_hours(start, end) -> list[dict]:
             log.project,
             project.custom_department.as_("department"),
             Date(log.from_time).as_("day"),
+            overtime.as_("overtime"),
             Sum(log.hours).as_("hours"),
         )
         .where(
@@ -405,22 +408,29 @@ def logged_hours(start, end) -> list[dict]:
             & log.from_time.between(f"{start} 00:00:00", f"{end} 23:59:59")
         )
         .groupby(
-            sheet.owner, log.project, project.custom_department, Date(log.from_time)
+            sheet.owner,
+            log.project,
+            project.custom_department,
+            Date(log.from_time),
+            overtime,
         )
         .run(as_dict=True)
     )
     day_totals: dict = {}
     for r in rows:
+        if r.overtime:
+            continue
         key = (r.user, r.day)
         day_totals[key] = day_totals.get(key, 0) + flt(r.hours)
     share = {
-        key: min(1.0, max_hours(key[1]) / total) if total else 1.0
+        key: min(1.0, day_limit(key[1]) / total) if total else 1.0
         for key, total in day_totals.items()
     }
     combined: dict = {}
     for r in rows:
         key = (r.user, r.project, r.department)
-        combined[key] = combined.get(key, 0) + flt(r.hours) * share[(r.user, r.day)]
+        counted = 1.0 if r.overtime else share[(r.user, r.day)]
+        combined[key] = combined.get(key, 0) + flt(r.hours) * counted
     return [
         {"user": u, "project": p, "department": d, "hours": h}
         for (u, p, d), h in combined.items()
