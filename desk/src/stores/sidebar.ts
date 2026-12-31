@@ -3,10 +3,10 @@ import { defineStore } from "pinia";
 import { useStorage } from "@vueuse/core";
 import { useAuthStore } from "@/stores/auth";
 
-// The rail is 3.5rem and the panel 15rem open or 3.5rem folded to icons; the
+// The rail is 4rem and the panel 16.5rem open or 3.5rem folded to icons; the
 // Notifications panel anchors against their sum.
-const RAIL_WIDTH = 3.5;
-const PANEL_WIDTH = 15;
+const RAIL_WIDTH = 4;
+const PANEL_WIDTH = 16.5;
 const FOLDED_PANEL_WIDTH = 3.5;
 
 export const useSidebarStore = defineStore("sidebar", () => {
@@ -17,7 +17,7 @@ export const useSidebarStore = defineStore("sidebar", () => {
   // The keys follow the signed-in person: the user loads after the store is made.
   const auth = useAuthStore();
   const who = computed(() => auth.userId || "guest");
-  // Until the person chooses, the panel starts folded below lg: on a tablet its 15rem
+  // Until the person chooses, the panel starts folded below lg: on a tablet its 16.5rem
   // would leave the page too narrow to use.
   const isPanelOpen = useStorage(
     computed(() => `nav_panel_open:${who.value}`),
@@ -40,8 +40,16 @@ export const useSidebarStore = defineStore("sidebar", () => {
 
   // trees open until their person closes them
   const isTreeOpen = (id: string) => openTrees.value[id] !== false;
-  // an item's sub-items (an HR step's stages) stay folded until opened or navigated into
-  const isFoldOpen = (id: string) => openTrees.value[id] === true;
+  // an item's sub-items (an HR step's stages): one item's at a time, so the menu stays short
+  const openFold = useStorage<string>(
+    computed(() => `nav_fold:${who.value}`),
+    ""
+  );
+  const isFoldOpen = (id: string) => openFold.value === id;
+  function setFoldOpen(id: string, open: boolean) {
+    if (open) openFold.value = id;
+    else if (openFold.value === id) openFold.value = "";
+  }
   function setTreeOpen(id: string, open: boolean) {
     openTrees.value = { ...openTrees.value, [id]: open };
   }
@@ -52,6 +60,7 @@ export const useSidebarStore = defineStore("sidebar", () => {
     width,
     isTreeOpen,
     isFoldOpen,
+    setFoldOpen,
     setTreeOpen,
   };
 });

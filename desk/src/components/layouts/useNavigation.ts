@@ -242,6 +242,8 @@ export function useNavigation() {
     areaId: string;
     itemId: string;
     treeId?: string;
+    /** the item whose sub-pages hold the page */
+    foldId?: string;
   } | null>(() => {
     const view = route.query.view as string | undefined;
     const name = route.name as string;
@@ -262,12 +264,12 @@ export function useNavigation() {
           return {
             areaId: area.id,
             itemId: item.id,
-            treeId: item.children?.length ? item.id : undefined,
+            foldId: item.children?.length ? item.id : undefined,
           };
         for (const parent of group.items) {
           const child = parent.children?.find((c) => c.to.name === name);
           if (child)
-            return { areaId: area.id, itemId: child.id, treeId: parent.id };
+            return { areaId: area.id, itemId: child.id, foldId: parent.id };
         }
       }
     }
@@ -284,6 +286,9 @@ export function useNavigation() {
       sidebarStore.selectedAreaId = active.value.areaId;
       if (active.value.treeId) {
         sidebarStore.setTreeOpen(active.value.treeId, true);
+      }
+      if (active.value.foldId) {
+        sidebarStore.setFoldOpen(active.value.foldId, true);
       }
     },
     { immediate: true }

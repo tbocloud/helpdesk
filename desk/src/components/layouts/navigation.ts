@@ -168,6 +168,20 @@ export interface NavArea {
 
 /** A step of the employee journey in the HR area: its page, with its stages' lists folded
  * beneath it, for the HR report's people. */
+/** Record types whose full name would be cut off in the menu. */
+const SHORT_NAMES: Record<string, string> = {
+  "Compensatory Leave Request": __("Compensatory leave"),
+  "Employee Benefit Application": __("Benefit application"),
+  "Employee Benefit Claim": __("Benefit claim"),
+  "Employee Other Income": __("Other income"),
+  "Employee Performance Feedback": __("Performance feedback"),
+  "Employee Tax Exemption Declaration": __("Tax declaration"),
+  "Employee Tax Exemption Proof Submission": __("Tax proof"),
+  "Full and Final Statement": __("Full and final"),
+  "Salary Structure Assignment": __("Structure assignment"),
+  "Shift Schedule Assignment": __("Schedule assignment"),
+};
+
 function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
   return {
     id: `hr-${step}`,
@@ -177,7 +191,7 @@ function hrStep(step: HrStepKey, label: string, icon: Component): NavItem {
     hrReportOnly: true,
     children: HR_STAGES[step].map((doctype) => ({
       id: hrStageRoute(step, doctype),
-      label: __(doctype),
+      label: SHORT_NAMES[doctype] ?? __(doctype),
       to: { name: hrStageRoute(step, doctype) },
     })),
   };
@@ -714,14 +728,14 @@ export const agentNavAreas: NavArea[] = [
         ],
       },
       {
-        label: __("1 · Hire"),
+        label: __("Hire"),
         items: [
           recruitmentStep(),
           hrStep("onboarding", __("Onboarding"), LucideUserPlus),
         ],
       },
       {
-        label: __("2 · Work"),
+        label: __("Work"),
         items: [
           hrStep("employees", __("Employees"), LucideUsers),
           hrStep("attendance", __("Attendance & shifts"), LucideClock),
@@ -730,14 +744,14 @@ export const agentNavAreas: NavArea[] = [
         ],
       },
       {
-        label: __("3 · Grow"),
+        label: __("Grow"),
         items: [
           hrStep("performance", __("Performance"), LucideTrendingUp),
           hrStep("engagement", __("Engagement"), LucideHeart),
         ],
       },
       {
-        label: __("4 · Pay & exit"),
+        label: __("Pay & exit"),
         items: [
           hrStep("expenses", __("Expenses & advances"), LucideReceipt),
           hrStep("separation", __("Separation"), LucideLogOut),

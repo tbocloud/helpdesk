@@ -128,10 +128,27 @@ const pages = computed<PaletteItem[]>(() => {
   return out;
 });
 
+// the pages under an item (an HR step's lists), found once something is typed
+const subPages = computed<PaletteItem[]>(() =>
+  props.areas.flatMap((area) =>
+    area.groups.flatMap((group) =>
+      group.items.flatMap((item) =>
+        (item.children ?? []).map((child) => ({
+          key: `page:${child.id}`,
+          title: child.label,
+          description: `${area.label} · ${item.label}`,
+          icon: item.icon,
+          route: child.to,
+        }))
+      )
+    )
+  )
+);
+
 const matchingPages = computed(() => {
   const q = term.value.toLowerCase();
   if (!q) return pages.value;
-  return pages.value.filter(
+  return [...pages.value, ...subPages.value].filter(
     (p) =>
       p.title.toLowerCase().includes(q) ||
       p.description?.toLowerCase().includes(q)
