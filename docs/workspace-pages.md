@@ -34,8 +34,9 @@ Shared building blocks, in `desk/src/components/`:
 a deactivated agent. A list the server builds goes through `only_active(rows, keep, key)`
 (`helpdesk/utils.py`; `keep` holds the person already picked). `Link` and the list filters search
 through `helpdesk.api.agent.search_users` and `search_agents` (`PEOPLE_SEARCH` in `filter.ts`).
-Reports still count the work of someone who left. Two exceptions: Settings → Agents, which
-reactivates people, and the handover's "Person", whose work may need handing over after they leave.
+Reports still count the work of someone who left (the CEO report never names them). Two
+exceptions: Settings → Agents, which reactivates people, and the handover's "Person", whose
+work may need handing over after they leave.
 
 A failed call's message comes from `errorText(error, fallback)` in `desk/src/utils.ts`.
 

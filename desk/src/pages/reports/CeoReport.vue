@@ -61,6 +61,7 @@
             <CeoPartState v-slot="{ data }" :request="part('finance').resource">
               <CeoCards
                 :cards="data.cards.filter((c) => MONEY_CARDS.includes(c.key))"
+                :month="data.month"
               />
             </CeoPartState>
           </section>

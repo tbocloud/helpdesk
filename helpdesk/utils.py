@@ -102,8 +102,8 @@ def inactive_people(users) -> set[str]:
 
 def only_active(rows: list[dict], keep=(), key: str = "user") -> list[dict]:
     """`rows` (each with a person in `key`) as a picker or filter offers them: without the
-    people who left (`inactive_people`), except anyone in `keep` (already picked). Only for
-    the choices: a report still counts the work of someone who left."""
+    people who left (`inactive_people`), except anyone in `keep` (already picked). A report
+    still counts the work of someone who left; the CEO report just doesn't name them."""
     gone = inactive_people(r.get(key) for r in rows)
     return [r for r in rows if (r.get(key) or "").lower() not in gone or r[key] in keep]
 

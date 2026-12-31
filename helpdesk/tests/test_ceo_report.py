@@ -90,6 +90,9 @@ class TestCeoReport(FrappeTestCase):
         found = next(c for c in part["charts"] if c["key"] == key)
         return {row["label"]: row["value"] for row in found["rows"]}
 
+    def missing(self, part):
+        return {m["label"]: m["reason"] for m in part["missing"]}
+
     def test_only_admins_and_managers_see_it(self):
         self.assertTrue(api.can_see_report(BOSS))
         self.assertFalse(api.can_see_report(AGENT))
@@ -130,9 +133,10 @@ class TestCeoReport(FrappeTestCase):
         self.crm.lead_answers["get_finance_report"] = make_finance_report(
             payroll=0, expenses=0
         )
-        _part, cards = self.part("finance")
-        self.assertEqual(cards["cover"]["value"], "—")
-        self.assertIsNone(cards["cover"]["tone"])
+        part, cards = self.part("finance")
+        # a card with no figure isn't shown; the part says which, and why
+        self.assertNotIn("cover", cards)
+        self.assertIn("no costs last month", self.missing(part)["Cash cover"])
 
     def test_an_older_erp_site_says_why_instead_of_zero(self):
         self.crm.lead_answers["get_finance_report"] = OLDER_ERP
@@ -164,15 +168,14 @@ class TestCeoReport(FrappeTestCase):
         self.assertTrue(part["available"], part["reason"])
         self.assertEqual(cards["people"]["value"], "1")
         self.assertEqual(self.rows(part, "leave_types"), {"Casual Leave": 1})
-        # HRMS isn't on this ERP site: the chart says so, and the part still shows
-        hiring = next(c for c in part["charts"] if c["key"] == "hiring")
-        self.assertEqual(hiring["rows"], [])
-        self.assertIn("HRMS", hiring["empty"])
+        # HRMS isn't on this ERP site: the part says so, and still shows the rest
+        self.assertNotIn("hiring", [c["key"] for c in part["charts"]])
+        self.assertIn("HRMS", self.missing(part)["Hiring"])
         part, cards = self.part("projects")
         self.assertTrue(part["available"], part["reason"])
         # the ERP site is older: no payments, not "0 overdue"
-        self.assertEqual(cards["payments"]["value"], "—")
-        self.assertTrue(cards["payments"]["sub"])
+        self.assertNotIn("payments", cards)
+        self.assertTrue(self.missing(part)["Overdue payments"])
 
     def test_support_counts_this_months_tickets(self):
         _part, before = self.part("support")
@@ -202,8 +205,10 @@ class TestCeoReport(FrappeTestCase):
         with patch.object(api.dm_report, "get_report", side_effect=refused):
             part, cards = self.part("marketing")
         self.assertTrue(part["available"])
-        self.assertEqual(cards["published"]["value"], "—")
-        self.assertIn("Digital Marketing Head", cards["published"]["sub"])
+        self.assertNotIn("published", cards)
+        self.assertIn(
+            "Digital Marketing Head", self.missing(part)["Client posts published"]
+        )
         with patch.object(api.dm_report, "get_report", side_effect=refused):
             with patch.object(api, "lead_overview", side_effect=refused):
                 part, _cards = self.part("marketing")
@@ -250,6 +255,45 @@ class TestCeoReport(FrappeTestCase):
             answer = api.get_scoreboard()
         self.assertEqual([p["name"] for p in answer["top"]], ["Ann", "Bea", "Cy"])
         self.assertEqual([p["name"] for p in answer["departments"]], ["Ann", "Bea"])
+
+    def test_someone_who_left_is_never_named(self):
+        def person(user, score):
+            return {
+                "user": user,
+                "name": user,
+                "department": "CRM",
+                "score": score,
+                "eligible": True,
+            }
+
+        def champion(user):
+            return {
+                "user": user,
+                "name": user,
+                "score": 9,
+                "period_type": "Month",
+                "start": "2026-01-01",
+            }
+
+        frappe.db.set_value("HD Agent", {"user": AGENT}, "is_active", 0)
+        board = {
+            "period": {"closed": False},
+            "history": [champion(AGENT), champion(BOSS)],
+            "people": [person(AGENT, 357.5), person(BOSS, 120)],
+        }
+        with patch.object(api, "get_team_dashboard", return_value=board):
+            answer = api.get_scoreboard()
+        for named in ("top", "departments", "champions"):
+            with self.subTest(named):
+                self.assertEqual([p["user"] for p in answer[named]], [BOSS])
+
+        self.crm.lead_answers["get_overview"]["by_owner"][0] = {
+            **SELLERS[0],
+            "won": 5,
+        }
+        part, _cards = self.part("sales")
+        self.assertEqual([p["user"] for p in part["top"]["people"]], [SELLER])
+        self.assertNotIn("Abe Agent", " ".join(n["text"] for n in part["notes"]))
 
     def test_the_slides_carry_every_part_and_say_what_is_missing(self):
         self.crm.lead_answers["get_finance_report"] = OLDER_ERP

@@ -39,10 +39,7 @@
             <h3 class="text-sm font-semibold text-ink-gray-9">
               {{ list.title }}
             </h3>
-            <p v-if="!list.rows.length" class="text-p-sm text-ink-gray-6">
-              {{ list.empty }}
-            </p>
-            <ul v-else class="flex flex-col gap-2.5">
+            <ul class="flex flex-col gap-2.5">
               <li
                 v-for="row in list.rows"
                 :key="row.label"
@@ -103,16 +100,15 @@ const places = (data: CeoScoreboardData) =>
     ),
   }));
 
-const lists = (data: CeoScoreboardData) => [
-  {
-    title: __("Best in each department"),
-    rows: data.departments.map((d) => ({ ...d, label: d.department })),
-    empty: __("No department has a champion this month yet."),
-  },
-  {
-    title: __("Champion each month"),
-    rows: data.champions.map((c) => ({ ...c, label: monthLabel(c.month) })),
-    empty: __("No month of this year has closed with a champion yet."),
-  },
-];
+const lists = (data: CeoScoreboardData) =>
+  [
+    {
+      title: __("Best in each department"),
+      rows: data.departments.map((d) => ({ ...d, label: d.department })),
+    },
+    {
+      title: __("Champion each month"),
+      rows: data.champions.map((c) => ({ ...c, label: monthLabel(c.month) })),
+    },
+  ].filter((list) => list.rows.length);
 </script>

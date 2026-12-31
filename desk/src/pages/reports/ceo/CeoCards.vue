@@ -16,13 +16,18 @@
       :icon-tone="card.tone ?? 'info'"
       :delta="card.delta"
       :delta-text="card.delta_text ?? undefined"
+      :to="cardLink(card, month)"
     />
   </div>
 </template>
 
 <script setup lang="ts">
 import StatTile from "@/components/StatTile.vue";
-import { CARD_ICONS, type CeoCard } from "./ceoReport";
+import { CARD_ICONS, cardLink, type CeoCard } from "./ceoReport";
 
-defineProps<{ cards: CeoCard[] }>();
+defineProps<{
+  cards: CeoCard[];
+  /** the month the cards are of, which the records they open are of too */
+  month: string;
+}>();
 </script>

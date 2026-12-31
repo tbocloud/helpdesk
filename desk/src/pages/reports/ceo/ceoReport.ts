@@ -4,6 +4,10 @@
  * the slides show the same ones.
  */
 import type { Tone } from "@/components/tone";
+import {
+  ticketsLink,
+  type TicketCondition,
+} from "@/pages/ticket/ticketFilters";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 import type { Component } from "vue";
@@ -80,6 +84,8 @@ export interface CeoPart {
   cards: CeoCard[];
   notes: Observation[];
   charts: CeoChartData[];
+  /** the cards and charts with nothing to show this month, and why */
+  missing: { label: string; reason: string }[];
   /** the department's best people, first first */
   top: {
     title: string;
@@ -184,6 +190,104 @@ export const PARTS: (ReportSection<PartKey> & {
     link: (month) => ({ name: "ContentDmReport", query: { month } }),
   },
 ];
+
+/** One section of a department's own report, for the month. */
+function reportSection(
+  key: PartKey,
+  section: string,
+  query: Record<string, string> = {}
+): (month: string) => RouteLocationRaw {
+  const { link } = PARTS.find((p) => p.key === key)!;
+  return (month) => {
+    const to = link(month) as { name: string; query: Record<string, string> };
+    return { ...to, query: { ...to.query, section, ...query } };
+  };
+}
+
+/** The Leads list behind a sales figure: the month's, or as of now. */
+function leadsBehind(metric: string, inMonth = true) {
+  return (month: string, source?: string): RouteLocationRaw => {
+    const last = dayjs(`${month}-01`).endOf("month");
+    const today = dayjs();
+    return {
+      name: "Leads",
+      query: {
+        view: "all",
+        metric,
+        source,
+        ...(inMonth
+          ? {
+              period: "custom",
+              from: `${month}-01`,
+              to: (last.isAfter(today) ? today : last).format("YYYY-MM-DD"),
+            }
+          : {}),
+      },
+    };
+  };
+}
+
+/** The month's tickets, by the day of `field`. */
+function ticketsIn(field: string, more: TicketCondition[] = []) {
+  return (month: string): RouteLocationRaw =>
+    ticketsLink([
+      [field, ">=", `${month}-01`],
+      [field, "<", dayjs(`${month}-01`).add(1, "month").format("YYYY-MM-DD")],
+      ...more,
+    ]);
+}
+const RESOLVED: TicketCondition = ["status_category", "=", "Resolved"];
+
+/** What each number card opens, by its key: the records it counts where a list can show
+ * just those, else the section of the report it is read from. */
+const CARD_LINKS: Record<
+  string,
+  (month: string, value: string) => RouteLocationRaw
+> = {
+  invoiced: reportSection("finance", "billing"),
+  collected: reportSection("finance", "receivables"),
+  outstanding: reportSection("finance", "receivables"),
+  costs: reportSection("finance", "costs"),
+  net_cash: reportSection("finance", "cash"),
+  cash: reportSection("finance", "cash"),
+  cover: reportSection("finance", "cash"),
+  per_person: reportSection("finance", "costs"),
+  new_leads: (month) => leadsBehind("new")(month),
+  // a past month's pipeline is kept by stage only, so the report shows it
+  pipeline: (month) =>
+    month === dayjs().format("YYYY-MM")
+      ? leadsBehind("open", false)(month)
+      : reportSection("sales", "pipeline")(month),
+  meetings: (month) => leadsBehind("meetings")(month),
+  proposals: (month) => leadsBehind("quotations")(month),
+  won: (month) => leadsBehind("won")(month),
+  follow_ups: (month) => leadsBehind("overdue", false)(month),
+  people: reportSection("people", "people"),
+  score: reportSection("people", "people"),
+  utilization: reportSection("people", "people"),
+  on_time: reportSection("people", "timeliness"),
+  leave: reportSection("people", "leave"),
+  need_support: reportSection("people", "metrics"),
+  open: reportSection("projects", "projects"),
+  delayed: reportSection("projects", "projects", { status: "delayed" }),
+  progress: reportSection("projects", "projects"),
+  attention: reportSection("projects", "insights"),
+  payments: reportSection("projects", "finance"),
+  amc: reportSection("projects", "amc"),
+  tickets: ticketsIn("creation"),
+  resolved: ticketsIn("resolution_date", [RESOLVED]),
+  open_tickets: () => ticketsLink([["status_category", "=", "Open"]]),
+  sla: ticketsIn("creation", [RESOLVED]),
+  source_leads: (month) => leadsBehind("new")(month),
+  // the leads with no source can't be listed apart
+  best_source: (month, value) =>
+    leadsBehind("new")(month, value === __("No source") ? undefined : value),
+  published: reportSection("marketing", "clients"),
+  posts_on_time: reportSection("marketing", "clients"),
+};
+
+export const cardLink = (card: CeoCard, month: string) =>
+  CARD_LINKS[card.key]?.(month, card.value);
 
 export const STATUS_LABELS: Record<Status, string> = {
   success: __("On track"),
