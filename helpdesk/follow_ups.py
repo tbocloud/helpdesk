@@ -56,6 +56,7 @@ from helpdesk.api.work import (
 )
 from helpdesk.automation import automation_user
 from helpdesk.consts import ALERT_TICKET_TYPE
+from helpdesk.escalations import answer_card, drop_answered, latest_answers
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
 from helpdesk.project_status import CLIENT_HOLD_REASON, PAGE_PATH, stale_projects
 from helpdesk.recurrence import working_day_checker
@@ -1257,7 +1258,7 @@ def process(ctx: Context) -> None:
     record_handoffs(follow_ups, ctx)
     cache(follow_ups, ctx.today)
     # after the cache: the banner and the manager views still show snoozed work
-    follow_ups = drop_snoozed(follow_ups, ctx.today)
+    follow_ups = drop_answered(drop_snoozed(follow_ups, ctx.today), ctx.today)
     if not ctx.calendar.in_working_hours(ctx.now):
         if settings.breach_pings_outside_hours:
             post_notices([f for f in follow_ups if f.severity == "breach"], ctx.today)
@@ -1804,7 +1805,7 @@ def email_digest(user: str, subject: str, sections) -> str | None:
 def summary_for(user: str, follow_ups: list[FollowUp] | None = None) -> dict:
     """The banner: the user's own overdue, escalated and breached work, and what waits
     on them as a reviewer, lead or head."""
-    follow_ups = current() if follow_ups is None else follow_ups
+    follow_ups = drop_answered(current() if follow_ups is None else follow_ups)
     mine = items_by_user(follow_ups).get(user, [])
     own = [f for f in mine if user in f.owners]
     return {
@@ -1822,22 +1823,25 @@ def attention_for(
     """What the banner counts, as a list: the user's items, the most pressing first (by
     severity, then level, then the longest wait). `limit` rows at most; `total` is all of
     them. `yours` is False for work that waits on them as a reviewer, lead or head."""
-    follow_ups = current() if follow_ups is None else follow_ups
+    follow_ups = drop_answered(current() if follow_ups is None else follow_ups)
     mine = sorted(
         items_by_user(follow_ups).get(user, []),
         key=lambda f: (*f.rank(), f.days),
         reverse=True,
     )
+    shown = mine[:limit] if limit else mine
+    answers = latest_answers(shown)
     return {
         "total": len(mine),
         "rows": [
             {
                 **_row(f),
+                "answer": answer_card(answers.get((f.doctype, f.name))),
                 "rule": f.rule,
                 "rule_label": f.rule_label(),
                 "yours": user in f.owners,
             }
-            for f in (mine[:limit] if limit else mine)
+            for f in shown
         ],
     }
 
@@ -1866,13 +1870,17 @@ def overview(follow_ups: list[FollowUp] | None = None) -> dict:
             for owner in f.owners:
                 counts[owner] = counts.get(owner, 0) + 1
     people = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    answers = latest_answers(escalated[:8])
     return {
         "counts": {
             "escalated": len(escalated),
             "breached": sum(f.severity == "breach" for f in follow_ups),
             "overdue": len(overdue),
         },
-        "escalated": [_row(f) for f in escalated[:8]],
+        "escalated": [
+            {**_row(f), "answer": answer_card(answers.get((f.doctype, f.name)))}
+            for f in escalated[:8]
+        ],
         "oldest_overdue": [_row(f) for f in overdue[:5]],
         "people": [
             {"user": user, "full_name": get_fullname(user), "count": count}

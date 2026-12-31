@@ -641,8 +641,9 @@ def file_rows(message: dict) -> list[dict]:
                 "A story mentioning us. Its media isn't kept (Meta's rule)."
             )
         elif file_type == "Location":
-            lat, lng = attachment.get("coordinates_lat"), attachment.get(
-                "coordinates_long"
+            lat, lng = (
+                attachment.get("coordinates_lat"),
+                attachment.get("coordinates_long"),
             )
             if lat is not None and lng is not None:
                 row["note"] = _("Location: {0}, {1}").format(lat, lng)
@@ -736,6 +737,7 @@ def keep(
     # the event in a new transaction, which then finds the row
     doc.insert(ignore_permissions=True)
     touch(conversation, doc, files, time_known=stamp is not None)
+    tell_ticket(conversation, doc)
     if any(row["file_type"] in COPY_TYPES and row["source_url"] for row in files):
         frappe.enqueue(
             "helpdesk.chat_messages.copy_files",
@@ -907,6 +909,53 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
             values["waiting_since"] = None
     if values:
         conversation.set_values(values)
+
+
+def tell_ticket(conversation, doc):
+    """A person's reply in a Messages chat is the ticket's reply, as an email is a Support
+    ticket's (HDTicket.on_communication_update): its first response is recorded and the ticket
+    waits on the customer, so an answered chat stops escalating. The AI's replies don't count."""
+    if (
+        doc.direction != "Out"
+        or doc.sender_type != "Staff"
+        or doc.kind not in ("Text", "Template")
+        or not doc.hd_ticket
+        or not in_messages(doc.hd_ticket)
+    ):
+        return
+    # the customer already has the message: whatever the ticket's rules say, it stays kept
+    frappe.db.savepoint("tell_ticket")
+    try:
+        record_reply(
+            str(doc.hd_ticket),
+            get_datetime(doc.sent_at),
+            answered=conversation.row.get("waiting_on") == "Customer",
+        )
+    except Exception:  # noqa: BLE001 - the ticket's clock must not lose a sent message
+        frappe.db.rollback(save_point="tell_ticket")
+        frappe.log_error(
+            title=_("Reply not recorded on ticket {0}").format(doc.hd_ticket)
+        )
+
+
+def record_reply(name: str, when, answered: bool):
+    """`answered`: nothing came from the customer after it."""
+    ticket = frappe.get_doc(TICKET, name)
+    if ticket.status_category == "Resolved" or when < get_datetime(ticket.creation):
+        return
+    ticket.first_responded_on = ticket.first_responded_on or when
+    if not ticket.last_agent_response or when > get_datetime(
+        ticket.last_agent_response
+    ):
+        ticket.last_agent_response = when
+    if answered and cint(
+        frappe.db.get_single_value("HD Settings", "auto_update_status")
+    ):
+        ticket.status = (
+            frappe.db.get_single_value("HD Settings", "update_status_to")
+            or ticket.status
+        )
+    ticket.save(ignore_permissions=True)
 
 
 def person_replied_since(row, when) -> bool:

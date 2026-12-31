@@ -8,7 +8,7 @@ from frappe import _
 from frappe.model import no_value_fields
 from frappe.utils import cint, get_fullname
 
-from helpdesk import follow_ups
+from helpdesk import escalations, follow_ups
 from helpdesk.recurrence import time_label
 from helpdesk.tasky.permissions import is_tasky_admin
 from helpdesk.utils import agent_only
@@ -183,3 +183,32 @@ def get_follow_up_overview() -> dict:
     """The Overview's Follow-ups section, for managers."""
     check_admin()
     return follow_ups.overview()
+
+
+@frappe.whitelist()
+@agent_only
+def get_escalation_questions() -> dict:
+    """The person's own escalated work they haven't said anything about yet, for the dialog
+    that asks why: {questions, outcomes}."""
+    return {
+        "questions": escalations.questions_for(frappe.session.user),
+        "outcomes": list(escalations.OUTCOMES),
+    }
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def answer_escalation(
+    doctype: str, name: str, reason: str, until: str, note: str = ""
+) -> dict:
+    """Why it isn't done yet, and the day it will be."""
+    return escalations.answer(frappe.session.user, doctype, name, reason, until, note)
+
+
+@frappe.whitelist(methods=["POST"])
+@agent_only
+def close_escalated_tickets(tickets: list | str, outcome: str, note: str = "") -> dict:
+    """Tickets that need nothing more, closed with why: {closed, failed}."""
+    return escalations.close_tickets(
+        frappe.session.user, frappe.parse_json(tickets), outcome, note
+    )

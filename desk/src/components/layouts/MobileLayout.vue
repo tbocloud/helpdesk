@@ -8,9 +8,11 @@
     <PendingCalls v-if="authStore.canUseLeads" />
     <CallBox v-if="authStore.canUseLeads" />
     <WelcomeCelebration v-if="authStore.isAgent" />
+    <EscalationQuestions v-if="authStore.isAgent" />
   </div>
 </template>
 <script setup>
+import EscalationQuestions from "@/components/EscalationQuestions.vue";
 import WelcomeCelebration from "@/components/WelcomeCelebration.vue";
 import CallBox from "@/pages/leads/CallBox.vue";
 import PendingCalls from "@/pages/leads/PendingCalls.vue";

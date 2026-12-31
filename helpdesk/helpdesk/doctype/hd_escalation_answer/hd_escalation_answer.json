@@ -1,0 +1,125 @@
+{
+	"actions": [],
+	"creation": "2026-12-31 12:00:00.000000",
+	"description": "Why an escalated task or ticket isn't done yet, in its assignee's words, and the day they will have it done. Written through helpdesk.api.follow_ups.answer_escalation (docs/follow-ups.md, Answering an escalation).",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"user",
+		"reference_doctype",
+		"reference_name",
+		"column_break_1",
+		"reason",
+		"until",
+		"level",
+		"section_break_1",
+		"note"
+	],
+	"fields": [
+		{
+			"fieldname": "user",
+			"fieldtype": "Link",
+			"label": "Person",
+			"options": "User",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"search_index": 1,
+			"read_only": 1,
+			"reqd": 1
+		},
+		{
+			"fieldname": "reference_doctype",
+			"fieldtype": "Link",
+			"label": "Reference Type",
+			"options": "DocType",
+			"read_only": 1,
+			"reqd": 1
+		},
+		{
+			"fieldname": "reference_name",
+			"fieldtype": "Dynamic Link",
+			"label": "Reference",
+			"options": "reference_doctype",
+			"in_list_view": 1,
+			"search_index": 1,
+			"read_only": 1,
+			"reqd": 1
+		},
+		{
+			"fieldname": "column_break_1",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "reason",
+			"fieldtype": "Select",
+			"label": "Reason",
+			"options": "\nWaiting for the customer\nWaiting for someone in the team\nMore work than expected\nOther work came first\nNot my work\nI missed it\nOther",
+			"in_list_view": 1,
+			"in_standard_filter": 1,
+			"read_only": 1,
+			"reqd": 1
+		},
+		{
+			"fieldname": "until",
+			"fieldtype": "Date",
+			"label": "Will Be Done By",
+			"description": "Asked again after this day if it is still escalated",
+			"in_list_view": 1,
+			"read_only": 1,
+			"reqd": 1
+		},
+		{
+			"fieldname": "level",
+			"fieldtype": "Int",
+			"label": "Level",
+			"description": "The escalation's level when it was answered",
+			"read_only": 1
+		},
+		{
+			"fieldname": "section_break_1",
+			"fieldtype": "Section Break"
+		},
+		{
+			"fieldname": "note",
+			"fieldtype": "Small Text",
+			"label": "Note",
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-31 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Escalation Answer",
+	"naming_rule": "Random",
+	"autoname": "hash",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "System Manager",
+			"share": 1,
+			"create": 1,
+			"delete": 1,
+			"write": 1
+		},
+		{
+			"email": 1,
+			"export": 1,
+			"print": 1,
+			"read": 1,
+			"report": 1,
+			"role": "Agent Manager",
+			"share": 1
+		}
+	],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"track_changes": 0
+}

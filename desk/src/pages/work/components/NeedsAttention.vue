@@ -30,8 +30,29 @@
           )
     "
   >
-    <template v-if="total > SHORT_LIST" #actions>
+    <template v-if="total > SHORT_LIST || closable.length" #actions>
       <Button
+        v-if="selected.length"
+        variant="solid"
+        :label="__('Close {0} selected', String(selected.length))"
+        @click="closeSelected"
+      />
+      <Button
+        v-if="closable.length > 1"
+        :label="
+          selected.length === closable.length
+            ? __('Select none')
+            : __('Select all tickets')
+        "
+        @click="
+          selected =
+            selected.length === closable.length
+              ? []
+              : closable.map((r) => r.name)
+        "
+      />
+      <Button
+        v-if="total > SHORT_LIST"
         :label="showAll ? __('Show fewer') : __('Show all {0}', String(total))"
         :loading="attention.loading"
         :aria-expanded="showAll"
@@ -39,13 +60,19 @@
       />
     </template>
     <FollowUpList
+      v-model:selected="selected"
+      selectable
       :rows="rows"
       :empty="delegate ? __('Nothing has come back to you.') : ''"
+      @close="(row) => (closing = [{ name: row.name, title: row.title }])"
     />
   </SectionCard>
+  <CloseEscalationDialog v-model:tickets="closing" />
 </template>
 
 <script setup lang="ts">
+import CloseEscalationDialog from "@/components/CloseEscalationDialog.vue";
+import { canClose, escalationsChanged } from "@/components/escalations";
 import type { FollowUpRow } from "@/components/followUps";
 import SectionCard from "@/components/SectionCard.vue";
 import { __ } from "@/translation";
@@ -65,8 +92,25 @@ const attention = createResource({
 });
 watch(showAll, () => attention.reload());
 
+// closing or answering one, here or in the dialog that asks why
+watch(escalationsChanged, () => attention.reload());
+
+const selected = ref<string[]>([]);
+const closing = ref<{ name: string; title: string }[]>([]);
+const closable = computed(() => rows.value.filter(canClose));
+function closeSelected() {
+  closing.value = closable.value
+    .filter((r) => selected.value.includes(r.name))
+    .map((r) => ({ name: r.name, title: r.title }));
+}
+
 const total = computed<number>(() => attention.data?.total ?? 0);
 const rows = computed<FollowUpRow[]>(() => attention.data?.rows ?? []);
+// what was closed, or left the list, is no longer picked
+watch(rows, (now) => {
+  const names = new Set(now.map((r) => r.name));
+  selected.value = selected.value.filter((name) => names.has(name));
+});
 const delegate = computed<{
   user: string;
   full_name: string;
