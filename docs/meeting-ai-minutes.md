@@ -64,6 +64,12 @@ Microsoft's calls: the "Malayalam meeting minutes with Azure LLM Speech" doc. Se
    - Azure busy (429), an outage, Teams unreachable, the AI failing: back to waiting, tried
      again 15 minutes on (`_rest`; not at the next run, which would download the recording
      again), until the day is out. A job lost (a worker restarted) is queued again.
+   - The AI's answer cut off or not the JSON asked for (`AIAnswerError`): an AI failure,
+     tried again 15 minutes on from the text Azure gave before; never an empty draft. The
+     answer has room for a model that thinks first (`MINUTES_TOKEN_BUDGETS`, 16,384 then
+     32,768 tokens): with the usual 8,192, DeepSeek used it all on an 8-minute meeting.
+   - An answer with no discussion and no action items (`has_content`): Failed, "The AI found
+     nothing to note…", so nobody opens an empty MOM; the organizer writes it with Create MOM.
    - Azure refusing the key (401), a recording over 500 MB of sound, ffmpeg failing, Teams
      refusing the recording (403: the access policy), almost no speech: Failed, with the
      reason in the meeting's AI MOM note and the Error Log. The key never appears in either.

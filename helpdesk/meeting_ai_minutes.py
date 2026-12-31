@@ -65,6 +65,9 @@ RECORDING_CACHE_KEY = "helpdesk:ai_mom_recording:{0}:{1}"
 MIN_TRANSCRIPT_CHARS = 40
 # meetings drafted per run, so one run stays short
 BATCH = 10
+# the answer's room: a model that thinks first (DeepSeek, translating Malayalam) used all
+# of the usual 8,192 on an 8-minute meeting and was cut off before the MOM
+MINUTES_TOKEN_BUDGETS = (16384, 32768)
 # an hour's talk is about 60,000 characters; a much longer one is cut, its end kept out
 MAX_TRANSCRIPT_CHARS = 150_000
 SAVEPOINT = "ai_meeting_minutes"
@@ -253,6 +256,9 @@ def draft_one(name: str):
         )
         return
     draft = write_minutes(meeting, text)
+    if not has_content(draft):
+        _give_up(name, nothing_to_note())
+        return
     _keep_draft(meeting, draft, _("the Teams transcript"), found)
 
 
@@ -402,8 +408,12 @@ def draft_from_recording(name: str):
         )
         return
     draft = write_minutes(meeting, text)
-    _keep_draft(meeting, draft, _("the meeting's recording"), found)
     # only the MOM is kept
+    if not has_content(draft):
+        frappe.cache.delete_value(key)
+        _give_up(name, nothing_to_note())
+        return
+    _keep_draft(meeting, draft, _("the meeting's recording"), found)
     frappe.cache.delete_value(key)
 
 
@@ -480,8 +490,37 @@ def write_minutes(meeting, transcript: str) -> dict:
         "people": meeting_people(meeting),
         "transcript": transcript[:MAX_TRANSCRIPT_CHARS],
     }
-    answer = call_haiku(SYSTEM_PROMPT, json.dumps(message, ensure_ascii=False), job=JOB)
-    return clean_draft(answer.get("response"))
+    answer = call_haiku(
+        SYSTEM_PROMPT,
+        json.dumps(message, ensure_ascii=False),
+        job=JOB,
+        budgets=MINUTES_TOKEN_BUDGETS,
+    )
+    response = answer.get("response")
+    if not isinstance(response, dict) or response.get("parse_error"):
+        # cut off (out of room) or not the JSON asked for: an AI failure, tried again in a
+        # while, never an empty draft
+        raise AIAnswerError(
+            _(
+                "The AI's answer wasn't a MOM: it was cut off, or not in the form asked for."
+            )
+        )
+    return clean_draft(response)
+
+
+class AIAnswerError(Exception):
+    """The AI answered, but not with a MOM that can be read."""
+
+
+def has_content(draft: dict) -> bool:
+    """A draft worth reviewing: something discussed, or something to do."""
+    return bool(draft["discussion_points"] or draft["action_items"])
+
+
+def nothing_to_note() -> str:
+    return _(
+        "The AI found nothing to note in what was said (no discussion, no actions), so no MOM was drafted. Write it with Create MOM."
+    )
 
 
 def clean_draft(response) -> dict:
