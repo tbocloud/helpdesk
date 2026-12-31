@@ -19,10 +19,10 @@ const typography = JSON.parse(
   )
 );
 const COMPACT = {
-  "2xs": "10.5px",
-  xs: "11.5px",
-  sm: "12.5px",
-  base: "13px",
+  "2xs": "11px",
+  xs: "12px",
+  sm: "13px",
+  base: "13.5px",
   md: "14px",
   lg: "15px",
   xl: "16px",

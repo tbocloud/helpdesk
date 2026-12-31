@@ -258,6 +258,23 @@ colour rules above where they disagree. What it allows, and nothing beyond it:
   current menu item; status colours keep their meaning, always with an icon or words; the
   highlight orange stays the focus ring; still no gradients (a glow is one colour).
 
+### Depth, over the command center's cards (2026-12-31)
+
+The owner asked for the weight and texture of Frappe v16. Where this and the command center
+look disagree, this wins:
+
+- **Depth tokens** (`theme.css`): `--depth-card`, `--depth-card-hover`, `--depth-button`,
+  `--depth-primary`, `--depth-pressed` and `--depth-field`. Cards are lit from above and rest on
+  the canvas, buttons have a firm foot and give way when pressed, fields are cut in. Use the
+  tokens; don't write a new shadow.
+- **A plain card has no coloured edge.** Only a card that sets its own `--accent`, and the
+  number cards (`StatTile`), carry the 3 px top edge and the dark theme's glow.
+- **A card's own heading** is 15 px, semibold, in sentence case; no longer uppercase.
+- **Surfaces:** the light canvas is `#e9eef4`, borders `#d6dee7` and `#c9d2dc`, so white cards
+  stand out. `ink-gray-6` on the canvas is still over 4.5:1.
+- **Type** is half a pixel larger: body 13.5 px, small 13 px, captions 12 px. Buttons are
+  semibold.
+
 ### The owner's exception: soft status circles (2026-10-10)
 
 The owner asked for the Scoreboard mockup's feel across the app, so a soft tinted circle
