@@ -13,6 +13,55 @@
     >
       {{ line }}
     </p>
+    <ol
+      v-if="card.items?.length"
+      class="mt-2 divide-y divide-outline-gray-2 border-y border-outline-gray-2"
+    >
+      <li v-for="(item, i) in card.items" :key="i" class="py-2">
+        <div class="flex gap-2">
+          <span
+            v-if="card.items.length > 1"
+            class="min-w-4 shrink-0 tabular-nums text-ink-gray-5"
+            >{{ i + 1 }}</span
+          >
+          <div class="min-w-0 flex-1">
+            <p class="break-words font-medium text-ink-gray-9">
+              {{ item.title }}
+            </p>
+            <dl v-if="item.facts?.length" class="mt-0.5 text-sm">
+              <div v-for="([k, v], j) in item.facts" :key="j">
+                <dt class="inline text-ink-gray-5">{{ k }}:</dt>
+                <dd class="ml-1 inline break-words text-ink-gray-8">{{ v }}</dd>
+              </div>
+            </dl>
+            <label
+              v-if="item.input"
+              class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
+            >
+              <span class="text-ink-gray-5">{{ item.input.label }}</span>
+              <input
+                v-model="values[item.input.id]"
+                type="date"
+                :aria-label="`${item.title}: ${item.input.label}`"
+                class="rounded border-outline-gray-2 bg-surface-white py-1 text-sm text-ink-gray-8"
+              />
+            </label>
+            <details v-if="item.text" class="mt-1.5 text-sm">
+              <summary
+                class="w-fit cursor-pointer rounded text-ink-gray-6 hover:text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              >
+                {{ __("Description") }}
+              </summary>
+              <p
+                class="mt-1 max-h-72 overflow-y-auto whitespace-pre-line break-words text-ink-gray-8"
+              >
+                {{ item.text }}
+              </p>
+            </details>
+          </div>
+        </div>
+      </li>
+    </ol>
     <dl
       v-if="card.facts?.length"
       class="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm"
@@ -54,7 +103,13 @@
             <input
               type="checkbox"
               :checked="ticked(field.id).includes(value)"
-              @change="tick(field.id, value, ($event.target as HTMLInputElement).checked)"
+              @change="
+                tick(
+                  field.id,
+                  value,
+                  ($event.target as HTMLInputElement).checked
+                )
+              "
             />
             {{ title }}
           </label>
@@ -111,6 +166,7 @@
 </template>
 
 <script setup lang="ts">
+import type { CopilotItem } from "@/stores/copilotChat";
 import { Button } from "frappe-ui";
 import { computed, reactive } from "vue";
 
@@ -135,6 +191,8 @@ export type CopilotCardData = {
     value?: string;
   }[];
   tone?: string;
+  /** several things on one card: the new tasks a Yes makes */
+  items?: CopilotItem[];
 };
 
 const props = defineProps<{
@@ -149,11 +207,14 @@ const emit = defineEmits<{
 
 const values = reactive<Record<string, string>>(
   // a list starts on its "Choose…" line, unless a value is already filled in
-  Object.fromEntries(
-    (props.card.inputs || [])
+  Object.fromEntries([
+    ...(props.card.inputs || [])
       .filter((field) => field.type === "choice" || field.value)
-      .map((field) => [field.id, field.value || ""])
-  )
+      .map((field) => [field.id, field.value || ""]),
+    ...(props.card.items || []).flatMap(({ input }) =>
+      input ? [[input.id, input.value]] : []
+    ),
+  ])
 );
 
 function ticked(id: string): string[] {

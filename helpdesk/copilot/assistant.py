@@ -82,6 +82,9 @@ TICKET_KINDS = (
 # in Teams, these go to the person's current ticket when they name none
 CURRENT_TICKET_KINDS = ("question", "change_request", "fix", "build")
 MESSAGES_PER_MINUTE = 30
+# a message is kept whole (a pasted plan is made into tasks from it), as far as its column holds:
+# 64 KB, and a Malayalam letter takes 3 bytes
+MAX_TEXT = 20000
 PROPOSAL_HOURS = 24  # a confirmation card older than this does nothing
 TASK_RE = re.compile(r"\bTASK-\d{4}-\d{3,6}\b", re.I)
 # "report a problem: …" or "feedback: …" is read without the model: the person asked for it in so many words
@@ -134,7 +137,8 @@ my_work: they ask what they are working on or what is pending for them across th
 memory: they ask what Copilot remembers about them, or ask it to remember or forget something about them or how to answer them.
 lookup: they ask about, or want to make or change, any other record or figure in the system: tickets in general ("how many
 tickets are open?", "tickets of Alpha this week"), customers, projects, tasks of others, leads, leave, meetings; or a general
-question, a greeting or thanks. A question about one ticket or task is question.
+question, a greeting or thanks. A question about one ticket or task is question. Making tasks for people is always
+lookup, one or many, also from a long plan or a forwarded message ("make these tasks for Arun").
 unclear: anything else, or when you are not sure.
 When they say "it" or "this fix", they mean the one fix waiting for them, when there is exactly one; for fix, the
 ticket of the last diagnosis they got. Otherwise "it" and "this" are the thing they talked about last (their
@@ -169,9 +173,12 @@ def card(
     actions=(),
     inputs=(),
     tone: str = "default",
+    items=(),
 ) -> dict:
-    """A reply: a title, a few lines, label/value facts, links, buttons and text inputs (e.g. a reason)."""
+    """A reply: a title, a few lines, label/value facts, links, buttons and text inputs (e.g. a
+    reason). `items`: several things on one card, each {title, facts, text, input} (new tasks)."""
     return {
+        **({"items": list(items)} if items else {}),
         "title": title,
         "lines": [str(line) for line in lines if line],
         "facts": [[str(k), str(v)] for k, v in facts if v not in (None, "")],
@@ -208,7 +215,7 @@ def record(chat, direction: str, text: str = "", reply: dict | None = None, **fi
             "chat": chat.name,
             "user": chat.user,
             "direction": direction,
-            "text": (text or "")[:5000],
+            "text": (text or "")[:MAX_TEXT],
             "card": json.dumps(reply, ensure_ascii=False) if reply else None,
             **{k: v for k, v in fields.items() if v is not None},
         }
@@ -253,7 +260,7 @@ def history(user: str, channel: str, limit: int = 30) -> list[dict]:
             "name": row.name,
             "direction": row.direction,
             "text": row.text,
-            "card": frappe.parse_json(row.card) if row.card else None,
+            "card": _card_now(row),
             "status": row.action_status or None,
             "rating": row.rating or None,
             "at": str(row.creation),
@@ -261,6 +268,19 @@ def history(user: str, channel: str, limit: int = 30) -> list[dict]:
         }
         for row in reversed(rows)
     ]
+
+
+def _card_now(row) -> dict | None:
+    """A message's card; one that still says "working" long after its job must have ended is the
+    answer that never came."""
+    from helpdesk.copilot import lookup
+
+    kept = frappe.parse_json(row.card) if row.card else None
+    if (kept or {}).get("working") and row.creation < add_to_date(
+        now_datetime(), seconds=-2 * lookup.JOB_SECONDS
+    ):
+        return lookup.not_found()
+    return kept
 
 
 def check_rate(user: str):
@@ -650,8 +670,9 @@ def _earlier_line(m, longest: int = 400) -> str:
     card_ = frappe.parse_json(m.card or "{}") if m.card else {}
     if card_:
         first = next((line for line in card_.get("lines") or [] if line), "")
+        items = "; ".join(item["title"] for item in card_.get("items") or [])
         words = " · ".join(
-            part for part in (card_.get("title") or words, first) if part
+            part for part in (card_.get("title") or words, first, items) if part
         )
     return f"{who}: {words[:longest]}" if words else ""
 
@@ -678,6 +699,13 @@ APPROVE_RE = re.compile(
     re.I,
 )
 REJECT_RE = re.compile(r"^\s*(reject|rejected|reject it)\b", re.I)
+
+
+def _ends(text: str, longest: int = 4000) -> str:
+    """A long message's beginning and end: what they want done with it is said in one of them."""
+    if len(text) <= longest:
+        return text
+    return f"{text[: longest - 1000]}\n…\n{text[-1000:]}"
 
 
 def read_intent(
@@ -712,7 +740,7 @@ def read_intent(
     try:
         result = call_haiku(
             INTENT_PROMPT,
-            f"{known}Waiting for their decision (fixes, actions, releases, pull requests):\n{listed}\n\nEarlier in this chat:\n{earlier}{note}\n\nThe message:\n<<<\n{text[:4000]}\n>>>",
+            f"{known}Waiting for their decision (fixes, actions, releases, pull requests):\n{listed}\n\nEarlier in this chat:\n{earlier}{note}\n\nThe message:\n<<<\n{_ends(text)}\n>>>",
             job="chat",
         )
     except Exception:
@@ -758,15 +786,7 @@ def look_up(
     )
     # the reply is written already: colleague.personalize leaves it as it is
     intent["intent"] = "lookup"
-    return [
-        reply
-        or text_card(
-            _(
-                "I could not find that just now. Please try again, or ask it another way."
-            ),
-            "warning",
-        )
-    ]
+    return [reply or lookup.not_found()]
 
 
 def handle(
@@ -789,7 +809,10 @@ def handle(
                 "warning",
             )
         ]
-    if kind == "lookup":
+    from helpdesk.copilot.lookup import LONG_TEXT
+
+    # a long text is never "not understood": the look at the records reads all of it
+    if kind == "lookup" or (kind == "unclear" and len(text) >= LONG_TEXT and not files):
         found = look_up(user, channel, chat, intent, text, memory, page_ticket)
         if found is not None:
             return found
@@ -1959,7 +1982,7 @@ def snooze(user: str, approval, hours, channel: str = "Teams") -> dict:
 # --- proposals: nothing happens until the person presses Yes ------------------------------------------
 
 
-def propose(chat, title: str, lines, action: dict, **links) -> dict:
+def propose(chat, title: str, lines, action: dict, items=(), **links) -> dict:
     """Records a proposed action and returns its confirmation card (Yes / Cancel)."""
     message = record(
         chat,
@@ -1976,6 +1999,7 @@ def propose(chat, title: str, lines, action: dict, **links) -> dict:
             button(_("Yes"), "confirm", "positive", message=message.name),
             button(_("Cancel"), "cancel", message=message.name),
         ],
+        items=items,
     )
     message.db_set("card", json.dumps(reply, ensure_ascii=False), update_modified=False)
     reply["message"] = message.name
@@ -2322,7 +2346,8 @@ def _press(user: str, channel: str, chat, verb: str, data: dict, inputs: dict) -
             "replies": press_reply(user, channel, "press_action", intent, ""),
             "card": None,
         }
-    message = frappe.get_doc(MESSAGE, data.get("message"))
+    # locked: a second press (Teams sends one again when the first is slow) waits, then finds it done
+    message = frappe.get_doc(MESSAGE, data.get("message"), for_update=True)
     if (
         message.chat != chat.name
         and frappe.db.get_value(CHAT, message.chat, "user") != user
@@ -2365,6 +2390,11 @@ def _press(user: str, channel: str, chat, verb: str, data: dict, inputs: dict) -
                 update_modified=False,
             )
             return {"replies": [], "card": closed_card(message)}
+        from helpdesk.copilot import lookup
+
+        problem = lookup.take_dates(message, inputs)
+        if problem:
+            return {"replies": [text_card(problem, "warning")], "card": None}
         return execute(user, channel, message)
     frappe.throw(_("Unknown button {0}").format(verb))
 
@@ -2375,6 +2405,10 @@ def closed_card(message) -> dict:
     )
     reply["actions"] = []
     reply["inputs"] = []
+    for item in reply.get("items") or []:
+        field = item.pop("input", None)
+        if field:
+            item["facts"] = [*item.get("facts", []), [field["label"], field["value"]]]
     reply["lines"] = list(reply.get("lines") or []) + [
         message.result or _(message.action_status or "")
     ]

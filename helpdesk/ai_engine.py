@@ -1842,6 +1842,7 @@ def call_haiku(
     job=None,
     images=None,
     models_of=None,
+    budgets=None,
 ):
     """The cheap, always-on AI call behind triage, drafts and summaries.
 
@@ -1857,6 +1858,8 @@ def call_haiku(
             models_of: Another job whose models answer, when `job` has none that can (a voice
                     note's English is written by the AI receptionist's models); the usage is
                     still counted as `job`
+            budgets: The answer's token limits, tried in order, when TRIAGE_TOKEN_BUDGETS are too
+                    small for it (many tasks from one long message)
 
     Returns:
             dict with keys: response (parsed JSON), usage (token counts), cost (USD)
@@ -1883,6 +1886,7 @@ def call_haiku(
         ticket_name,
         job,
         images,
+        budgets,
     )
 
 
@@ -1893,6 +1897,7 @@ def _answer(
     ticket_name,
     job,
     images,
+    budgets=None,
 ):
     """The first provider that answers, in order; each failure is recorded and alerted."""
     ready = [provider for provider in providers if not circuit_open(provider)]
@@ -1916,6 +1921,7 @@ def _answer(
                 job=job,
                 fallback=provider is not providers[0],
                 images=images,
+                budgets=budgets,
             )
         except AIProviderError as e:
             if (
