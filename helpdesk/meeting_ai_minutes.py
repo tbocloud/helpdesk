@@ -34,6 +34,7 @@ from helpdesk import meeting_speech, teams_meetings
 from helpdesk.helpdesk.doctype.hd_meeting.hd_meeting import (
     CANCELLED,
     COMPLETED,
+    IN_PROGRESS,
     SCHEDULED,
 )
 
@@ -42,8 +43,16 @@ JOB = "minutes"
 READY = "Ready"
 FAILED = "Failed"
 TRANSCRIBING = "Transcribing"
-# Teams saves the recording and the transcript a few minutes after the meeting; look from then
-WAIT_AFTER_END_MINUTES = 10
+# Teams saves the recording and the transcript a minute or two after the meeting; look
+# from then. A meeting stopped here ends when it was stopped, any other at its planned end
+WAIT_AFTER_END_MINUTES = 3
+# one started here but never stopped: taken as over an hour after its planned end
+FORGOTTEN_STOP_MINUTES = 60
+# looked at every run for an hour after it ended; still waiting then, every 15 minutes.
+# A failed try (Azure busy, the AI down) also waits 15 minutes before the next
+LOOK_OFTEN_FOR_MINUTES = 60
+LOOK_LATER_EVERY_MINUTES = 15
+LOOKED_CACHE_KEY = "helpdesk:ai_mom_looked:{0}"
 # and give up a day after it ended (nothing to read: not recorded, or nobody spoke)
 GIVE_UP_AFTER_HOURS = 24
 # the long job: downloading an hour's recording and transcribing it takes minutes
@@ -134,29 +143,15 @@ def prepare_recording(meeting):
 
 
 def draft_minutes():
-    """Every 15 minutes: drafts the MOM of the Teams meetings that have ended (with Azure
-    Speech, hands each one with a recording to the long job)."""
+    """Every scheduler run (a few minutes apart): drafts the MOM of the Teams meetings
+    that ended a few minutes ago (with Azure Speech, hands each one with a recording to
+    the long job), so it is there soon after the meeting."""
     if not is_enabled():
         return
     azure = uses_azure()
     if azure:
         _requeue_lost_jobs()
-    now = now_datetime()
-    Meeting = frappe.qb.DocType("HD Meeting")
-    Minutes = frappe.qb.DocType(MINUTES)
-    names = (
-        frappe.qb.from_(Meeting)
-        .select(Meeting.name)
-        .where(Meeting.online_meeting_id.isnotnull())
-        .where(Meeting.online_meeting_id != "")
-        .where(Meeting.status != CANCELLED)
-        .where(Meeting.ai_minutes_status.isnull() | (Meeting.ai_minutes_status == ""))
-        .where(Meeting.ends_on <= add_to_date(now, minutes=-WAIT_AFTER_END_MINUTES))
-        .where(Meeting.name.notin(frappe.qb.from_(Minutes).select(Minutes.meeting)))
-        .orderby(Meeting.ends_on)
-        .limit(BATCH)
-        .run(pluck=True)
-    )
+    names = _due_meetings(now_datetime())
     for name in names:
         frappe.db.savepoint(SAVEPOINT)
         try:
@@ -173,11 +168,74 @@ def draft_minutes():
             what = _("the recording") if azure else _("the transcript")
             _give_up(name, _("Teams refused {0}: {1}").format(what, e))
         except Exception:
-            # the AI failed (a key, a limit, an outage): try again next run, until the day is out
+            # the AI failed (a key, a limit, an outage): try again in a while, until the
+            # day is out
             frappe.db.rollback(save_point=SAVEPOINT)
             frappe.log_error(title=_("AI MOM failed for {0}").format(name))
             _maybe_give_up(name, _("The AI couldn't write the MOM. It will try again."))
+            _rest(name)
         frappe.db.commit()
+
+
+def _due_meetings(now) -> list[str]:
+    """The Teams meetings to draft now, newest first: ended WAIT_AFTER_END_MINUTES ago
+    (stopped here, or past their planned end) and without a MOM; one still waiting an
+    hour after it ended only every LOOK_LATER_EVERY_MINUTES, so it doesn't crowd out the
+    rest nor ask Teams every few minutes all day; one whose last try failed (`_rest`)
+    not until that wait is over."""
+    Meeting = frappe.qb.DocType("HD Meeting")
+    Minutes = frappe.qb.DocType(MINUTES)
+    looked_from = add_to_date(now, minutes=-WAIT_AFTER_END_MINUTES)
+    stopped_here = (Meeting.status == COMPLETED) & Meeting.completed_at.isnotnull()
+    not_stopped_here = (Meeting.status != COMPLETED) | Meeting.completed_at.isnull()
+    ended = (
+        (stopped_here & (Meeting.completed_at <= looked_from))
+        | (
+            not_stopped_here
+            & (Meeting.status != IN_PROGRESS)
+            & (Meeting.ends_on <= looked_from)
+        )
+        | (
+            (Meeting.status == IN_PROGRESS)
+            & (Meeting.ends_on <= add_to_date(now, minutes=-FORGOTTEN_STOP_MINUTES))
+        )
+    )
+    rows = (
+        frappe.qb.from_(Meeting)
+        .select(Meeting.name, Meeting.status, Meeting.ends_on, Meeting.completed_at)
+        .where(Meeting.online_meeting_id.isnotnull())
+        .where(Meeting.online_meeting_id != "")
+        .where(Meeting.status != CANCELLED)
+        .where(Meeting.ai_minutes_status.isnull() | (Meeting.ai_minutes_status == ""))
+        .where(ended)
+        .where(Meeting.name.notin(frappe.qb.from_(Minutes).select(Minutes.meeting)))
+        .orderby(Meeting.ends_on, order=frappe.qb.desc)
+        .limit(BATCH * 5)
+        .run(as_dict=True)
+    )
+    long_ago = add_to_date(now, minutes=-LOOK_OFTEN_FOR_MINUTES)
+    names = []
+    for row in rows:
+        if len(names) == BATCH:
+            break
+        ended_at = (
+            row.completed_at
+            if row.status == COMPLETED and row.completed_at
+            else row.ends_on
+        )
+        if frappe.cache.get_value(LOOKED_CACHE_KEY.format(row.name), expires=True):
+            continue
+        if get_datetime(ended_at) <= long_ago:
+            _rest(row.name)
+        names.append(row.name)
+    return names
+
+
+def _rest(name: str):
+    """The meeting isn't looked at again for LOOK_LATER_EVERY_MINUTES."""
+    frappe.cache.set_value(
+        LOOKED_CACHE_KEY.format(name), 1, expires_in_sec=LOOK_LATER_EVERY_MINUTES * 60
+    )
 
 
 def draft_one(name: str):
@@ -387,7 +445,8 @@ def transcribe_recordings(meeting, found: list[dict]) -> str:
 
 
 def _try_later(name: str, note: str):
-    """Back to waiting, for the next run to try again; given up a day after the meeting."""
+    """Back to waiting, tried again in LOOK_LATER_EVERY_MINUTES (not at the next run, a
+    minute on, downloading the recording again); given up a day after the meeting."""
     if _past_give_up(name):
         _give_up(name, note)
         return
@@ -397,6 +456,7 @@ def _try_later(name: str, note: str):
         {"ai_minutes_status": "", "ai_minutes_note": note},
         update_modified=False,
     )
+    _rest(name)
 
 
 def meeting_people(meeting) -> list[str]:
