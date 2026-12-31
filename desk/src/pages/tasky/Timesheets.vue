@@ -3,7 +3,9 @@
     <LayoutHeader
       :title="__('Timesheets')"
       :subtitle="
-        scope === 'team'
+        section !== 'sheets'
+          ? SECTIONS.find((s) => s.value === section)?.about
+          : scope === 'team'
           ? __(
               'Hours your team logged on the projects you lead or manage, as a record of the work. Pick dates to see a period.'
             )
@@ -14,6 +16,18 @@
     >
       <template #right-header>
         <Button
+          v-if="section === 'overtime'"
+          variant="solid"
+          size="md"
+          :label="__('Overtime sheet')"
+          @click="askingOvertime = true"
+        >
+          <template #prefix>
+            <LucidePlus class="size-[18px]" aria-hidden="true" />
+          </template>
+        </Button>
+        <Button
+          v-if="section === 'sheets'"
           size="md"
           :aria-label="__('Refresh')"
           :loading="(timesheets.loading && !!timesheets.data) || days.loading"
@@ -23,7 +37,11 @@
             <LucideRefreshCw class="size-[18px]" aria-hidden="true" />
           </template>
         </Button>
-        <Dropdown :options="exportOptions" align="end">
+        <Dropdown
+          v-if="section === 'sheets'"
+          :options="exportOptions"
+          align="end"
+        >
           <Button
             size="md"
             :label="__('Export')"
@@ -42,6 +60,7 @@
           </Button>
         </Dropdown>
         <Button
+          v-if="section === 'sheets'"
           variant="solid"
           size="md"
           :label="__('Log time')"
@@ -56,8 +75,22 @@
 
     <div class="relative flex-1 overflow-auto">
       <div class="flex w-full flex-col gap-4 px-4 pb-8 pt-4 md:px-8">
+        <TabButtons
+          v-model="section"
+          class="self-start"
+          size="md"
+          :aria-label="__('Timesheets, overtime or task time')"
+          :options="SECTIONS.map(({ label, value }) => ({ label, value }))"
+        />
+        <OvertimePanel
+          v-if="section === 'overtime'"
+          ref="overtimePanel"
+          @ask="askingOvertime = true"
+        />
+        <TimePerformance v-else-if="section === 'time'" />
+
         <TaskyState
-          v-if="timesheets.error && !timesheets.data"
+          v-else-if="timesheets.error && !timesheets.data"
           class="rounded-xl border border-outline-gray-2 bg-surface-base py-14"
           error
           :icon="LucideCircleAlert"
@@ -560,6 +593,10 @@
       </div>
     </div>
 
+    <OvertimeDialog
+      v-model:open="askingOvertime"
+      @asked="overtimePanel?.reload()"
+    />
     <Dialog v-model:open="showForm" :title="__('Log time')" size="md">
       <form
         id="tasky-new-timesheet"
@@ -690,6 +727,10 @@ import LucideSearchX from "~icons/lucide/search-x";
 import LucideTimer from "~icons/lucide/timer";
 import LucideX from "~icons/lucide/x";
 
+import OvertimeDialog from "./components/OvertimeDialog.vue";
+import OvertimePanel from "./components/OvertimePanel.vue";
+import TimePerformance from "./components/TimePerformance.vue";
+
 interface TimesheetRow {
   name: string;
   title?: string;
@@ -762,6 +803,44 @@ function queryValue(key: string) {
   const value = route.query[key];
   return typeof value === "string" ? value : "";
 }
+
+type Section = "sheets" | "overtime" | "time";
+const SECTIONS: { value: Section; label: string; about?: string }[] = [
+  { value: "sheets", label: __("Timesheets") },
+  {
+    value: "overtime",
+    label: __("Overtime"),
+    about: __(
+      "Time worked outside the work day. It counts once a lead or manager approves it."
+    ),
+  },
+  {
+    value: "time",
+    label: __("Task time"),
+    about: __("How long finished tasks took against what was expected."),
+  },
+];
+const section = ref<Section>(
+  SECTIONS.find((s) => s.value === queryValue("section"))?.value ?? "sheets"
+);
+watch(section, (value) =>
+  router.replace({
+    query: {
+      ...route.query,
+      section: value === "sheets" ? undefined : value,
+      sheet: undefined,
+    },
+  })
+);
+// a notice opened while this page is shown
+watch(
+  () => queryValue("section"),
+  (value) => {
+    section.value = SECTIONS.find((s) => s.value === value)?.value ?? "sheets";
+  }
+);
+const askingOvertime = ref(false);
+const overtimePanel = ref<InstanceType<typeof OvertimePanel> | null>(null);
 
 const SCOPES = [
   { key: "mine", label: __("Mine") },

@@ -137,6 +137,11 @@
             </dd>
           </div>
         </dl>
+        <TaskTimeCard
+          v-if="detail.time"
+          :time="detail.time"
+          @changed="changed"
+        />
         <TaskQuality
           v-if="detail.quality"
           v-model:pending="pendingRating"
@@ -271,6 +276,7 @@ import {
 import { useApproveTask } from "../useApproveTask";
 import AiDraftedChip from "./AiDraftedChip.vue";
 import CompleteTaskDialog from "./CompleteTaskDialog.vue";
+import type { TaskTime } from "@/components/taskTime";
 import DeclineExtraHoursDialog from "./DeclineExtraHoursDialog.vue";
 import EditTaskDialog from "./EditTaskDialog.vue";
 import HandOverTaskDialog from "./HandOverTaskDialog.vue";
@@ -286,6 +292,7 @@ import TaskActivity from "./TaskActivity.vue";
 import TaskAttachments from "./TaskAttachments.vue";
 import TaskPlanDialog from "./TaskPlanDialog.vue";
 import TaskPullRequests from "./TaskPullRequests.vue";
+import TaskTimeCard from "./TaskTimeCard.vue";
 import TaskQuality, { type TaskQualityInfo } from "./TaskQuality.vue";
 
 /** What the opener knows about the task; the dialog loads the rest. */
@@ -335,6 +342,7 @@ interface TaskDetail {
   custom_recurring_task?: string | null;
   content_post?: string | null;
   quality?: TaskQualityInfo;
+  time?: TaskTime;
   /** hours over the estimate waiting for the project manager */
   extra_hours?: number;
   extra_hours_reason?: string | null;

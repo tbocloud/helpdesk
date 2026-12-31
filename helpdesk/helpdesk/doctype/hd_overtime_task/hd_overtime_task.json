@@ -1,0 +1,71 @@
+{
+	"actions": [],
+	"creation": "2026-12-31 13:00:00.000000",
+	"description": "A task worked on in overtime",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"task",
+		"project",
+		"hours",
+		"approved_hours",
+		"work_done"
+	],
+	"fields": [
+		{
+			"fieldname": "task",
+			"fieldtype": "Link",
+			"label": "Task",
+			"options": "Task",
+			"in_list_view": 1,
+			"reqd": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"label": "Project",
+			"options": "Project",
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "hours",
+			"fieldtype": "Float",
+			"label": "Hours",
+			"in_list_view": 1,
+			"reqd": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "approved_hours",
+			"fieldtype": "Float",
+			"label": "Approved Hours",
+			"in_list_view": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "work_done",
+			"fieldtype": "Small Text",
+			"label": "Work Done",
+			"in_list_view": 1,
+			"read_only": 1
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2026-12-31 13:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Overtime Task",
+	"naming_rule": "Random",
+	"autoname": "hash",
+	"owner": "Administrator",
+	"permissions": [],
+	"sort_field": "creation",
+	"sort_order": "DESC",
+	"states": [],
+	"track_changes": 0,
+	"istable": 1,
+	"editable_grid": 1
+}

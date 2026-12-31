@@ -13,6 +13,7 @@
 		"column_break_1",
 		"status",
 		"total_hours",
+		"overtime_sheet",
 		"time_logs_section",
 		"time_logs",
 		"note_section",
@@ -74,6 +75,16 @@
 			"in_list_view": 1
 		},
 		{
+			"fieldname": "overtime_sheet",
+			"fieldtype": "Link",
+			"label": "Overtime Sheet",
+			"options": "HD Overtime Sheet",
+			"read_only": 1,
+			"no_copy": 1,
+			"search_index": 1,
+			"description": "These hours were worked outside the work day and approved; they don't use up the day's normal hours."
+		},
+		{
 			"fieldname": "time_logs_section",
 			"fieldtype": "Section Break",
 			"label": "Time Sheets"
@@ -107,7 +118,7 @@
 	"index_web_pages_for_search": 0,
 	"is_submittable": 1,
 	"links": [],
-	"modified": "2026-12-22 13:00:00.000000",
+	"modified": "2026-12-31 13:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "Timesheet",

@@ -37,7 +37,7 @@ Without them the page and the PDF say "Restricted" / "HR only", never 0.
 | Tasks | Tasks with an assignee due in the month (or, with no due date, made in it), cancelled left out: the Digital report's rule for every department |
 | Hours | `team_dashboard.logged_hours` (a day never counts for more than the work day), so the report and the Scoreboard agree |
 | Billable | the share of the month's logged hours with `custom_billable` |
-| Overtime | per person and day, what was logged past `work_hours.max_hours(day)` (raw hours) |
+| Overtime | per person and day, what was logged past `work_hours.day_limit(day)` (raw hours), and the approved overtime sheets (docs/overtime.md) |
 | Working days | days of the month (up to today for this month) with `max_hours(day) > 0`: the hub calendar's weekly offs, Saturdays off and holidays excluded |
 | Leave | HD Leave (the ERP's approved leave, mirrored), counted on working days, half days 0.5; the ERP's Leave Applications (type) when it answers; the reason given is never shown |
 | Balances, attendance, salaries, project amounts | TBO Smart `hub_reports.get_hr_data` (docs/hub-leads-api.md §2.36) |

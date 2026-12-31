@@ -17,6 +17,7 @@
     <PendingCalls v-if="authStore.canUseLeads" />
     <CallBox v-if="authStore.canUseLeads" />
     <WelcomeCelebration v-if="!isCustomerPortal && authStore.isAgent" />
+    <TaskTimeQuestion v-if="!isCustomerPortal && authStore.isAgent" />
     <EscalationQuestions v-if="!isCustomerPortal && authStore.isAgent" />
   </div>
 </template>
@@ -26,6 +27,7 @@ import { useRoute } from "vue-router";
 import { Notifications } from "@/components";
 import CopilotChatPanel from "@/components/copilot/CopilotChatPanel.vue";
 import EscalationQuestions from "@/components/EscalationQuestions.vue";
+import TaskTimeQuestion from "@/components/TaskTimeQuestion.vue";
 import WelcomeCelebration from "@/components/WelcomeCelebration.vue";
 import CallBox from "@/pages/leads/CallBox.vue";
 import PendingCalls from "@/pages/leads/PendingCalls.vue";

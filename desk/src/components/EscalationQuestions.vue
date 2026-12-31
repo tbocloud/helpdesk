@@ -2,7 +2,7 @@
   <!-- asks whose work has escalated why, one at a time, until each has an answer
        (docs/follow-ups.md, "Answering an escalation") -->
   <Dialog
-    :open="open && !!current && !closing.length"
+    :open="turn && !closing.length"
     :title="__('Why is this still waiting?')"
     size="lg"
     @update:open="(value: boolean) => !value && later()"
@@ -153,6 +153,7 @@ import { computed, ref, useId, watch } from "vue";
 import { useRouter } from "vue-router";
 import CloseEscalationDialog from "./CloseEscalationDialog.vue";
 import EscalationBadge from "./EscalationBadge.vue";
+import { useTurn } from "./oneQuestion";
 import {
   ESCALATION_REASONS,
   REASONS_WITH_NOTE,
@@ -193,6 +194,10 @@ const questions = computed<EscalationQuestion[]>(
   () => asked.data?.questions ?? []
 );
 const current = computed(() => questions.value[0]);
+const turn = useTurn(
+  "escalation",
+  computed(() => open.value && !!current.value)
+);
 const isTicket = computed(() => current.value?.doctype === "HD Ticket");
 const noteRequired = computed(() => REASONS_WITH_NOTE.includes(reason.value));
 

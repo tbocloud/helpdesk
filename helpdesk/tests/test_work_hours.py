@@ -594,7 +594,7 @@ class TestManualLog(WorkHoursCase):
         for day in (add_days(self.today, 1), add_days(self.today, -30), "not a date"):
             with self.subTest(day=day), self.assertRaises(frappe.ValidationError):
                 self.log(date=str(day))
-        with patch("helpdesk.tasky.time_sessions.max_hours", return_value=0):
+        with patch("helpdesk.tasky.time_sessions.day_limit", return_value=0):
             with self.assertRaisesRegex(frappe.ValidationError, "not a working day"):
                 self.log()
 
