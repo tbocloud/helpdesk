@@ -35,6 +35,7 @@ from helpdesk.api.dm_report import (
     previous_period,
 )
 from helpdesk.api.team_dashboard import get_team_dashboard
+from helpdesk.ceo_report_deck import send_deck
 from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.project_report_rules import OPEN_STATES
@@ -133,11 +134,9 @@ def export_pdf(month: str | None = None, sections: str | None = None):
     picked = slides.read_sections(sections, PARTS)
     first = month_start(month)
     parts = [read_part(key, first) for key in PARTS if key in picked]
-    slides.send_deck(
-        ceo_deck(parts, month_label(first)),
-        _("CEO report"),
-        f"ceo-report-{str(first)[:7]}",
-    )
+    # the page's Overview comes with the whole report only
+    board = get_scoreboard(month) if picked == set(PARTS) else None
+    send_deck(parts, board, month_label(first), f"ceo-report-{str(first)[:7]}")
 
 
 # -------------------------------------------------------------------- the parts --
@@ -1272,112 +1271,3 @@ def part_titles() -> dict:
         "support": _("Support"),
         "marketing": _("Marketing"),
     }
-
-
-# ------------------------------------------------------------------- the slides --
-
-
-def tone_labels() -> dict:
-    return {GOOD: _("Good"), WATCH: _("Watch"), BAD: _("Act now")}
-
-
-def ceo_deck(parts: list[dict], month: str) -> "slides.Deck":
-    title = _("CEO report")
-    deck = slides.Deck(f"{title} · {month}", _("Confidential") + " · " + month)
-    ready = {p["key"]: {c["key"]: c for c in p["cards"]} for p in parts}
-    # the cover takes the first four there are: the later ones stand in for a refused part
-    hero = [
-        (ready[part][key]["label"], ready[part][key]["value"])
-        for part, key in (
-            ("finance", "invoiced"),
-            ("finance", "cash"),
-            ("sales", "won"),
-            ("projects", "open"),
-            ("people", "people"),
-            ("support", "tickets"),
-        )
-        if key in ready.get(part, {})
-    ]
-    deck.cover(
-        title,
-        month,
-        _("Every department on a few pages.")
-        if len(parts) == len(PARTS)
-        else " · ".join(p["title"] for p in parts),
-        hero,
-    )
-    labels = tone_labels()
-    status = {GOOD: _("On track"), WATCH: _("Watch"), BAD: _("Act now")}
-    deck.tiles(
-        _("How each department is doing"),
-        _("Each one is as well as its most serious point on the next slide."),
-        [
-            {
-                "label": p["title"],
-                "value": status[p["status"]] if p["available"] else _("Not available"),
-                "sub": first_point(p),
-                "tone": p["status"] or "neutral",
-            }
-            for p in parts
-        ],
-        per_row=3,
-    )
-    points = [
-        {"text": f"{p['title']}: {n['text']}", "tone": n["tone"]}
-        for p in parts
-        for n in p["notes"]
-    ]
-    decide = sorted(
-        (n for n in points if n["tone"] != GOOD), key=lambda n: n["tone"] != BAD
-    )
-    well = [n for n in points if n["tone"] == GOOD]
-    if decide:
-        deck.notes(_("Needs your attention"), None, decide, labels)
-    if well:
-        deck.notes(_("Going well"), None, well, labels)
-    for p in parts:
-        if not p["available"]:
-            deck.notes(
-                p["title"],
-                None,
-                [{"text": p["reason"], "tone": WATCH}],
-                {WATCH: _("Not available")},
-            )
-            continue
-        deck.tiles(
-            p["title"],
-            _("{0}, with last month under the figures that have one.").format(month),
-            [
-                {
-                    "label": c["label"],
-                    "value": c["value"],
-                    "sub": " · ".join(filter(None, (c["delta_text"], c["sub"]))),
-                    # a card that says neither good nor bad is blue, never a palette red
-                    "tone": c["tone"] or "info",
-                }
-                for c in p["cards"]
-            ],
-            chart=p["charts"]
-            and {
-                "title": p["charts"][0]["title"],
-                "kind": "bars",
-                "data": slides.bar_chart(
-                    [
-                        (row["label"], row["value"], row["text"], row["tone"])
-                        for row in p["charts"][0]["rows"]
-                    ]
-                ),
-                "empty": p["charts"][0]["empty"],
-                # clear of the foot when a card's small print takes two lines
-                "height": 185,
-            },
-            per_row=4 if len(p["cards"]) in (4, 8) else 3,
-        )
-    return deck
-
-
-def first_point(part: dict) -> str:
-    if not part["available"]:
-        return part["reason"]
-    worst = next((n for n in part["notes"] if n["tone"] == part["status"]), None)
-    return worst["text"] if worst else _("Nothing needs attention.")
