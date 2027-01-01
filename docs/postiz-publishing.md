@@ -1,18 +1,19 @@
-# Publish through Postiz (LinkedIn, YouTube, X, Threads, TikTok, Pinterest)
+# Publish through Postiz (LinkedIn, YouTube, Threads)
 
 **Status: design note (Step 1), for agreement with Sammish. Not built yet.** In Step 2 this
 file becomes the spec for what is actually implemented.
 
 In the content calendar, an **Approved** or **Scheduled** post already has **Publish to Meta**.
-This adds a second publisher, so the same post can go to LinkedIn, YouTube, X, Threads, TikTok
-and Pinterest through our self-hosted Postiz. The hub keeps the calendar, the approvals and
+This adds a second publisher, so the same post can go to LinkedIn, YouTube and Threads through
+our self-hosted Postiz (TikTok later, for clients outside India). The hub keeps the calendar, the approvals and
 the delivery report. Postiz only posts.
 
 Facebook and Instagram never go through Postiz: the [Meta module](meta-publishing.md) owns
 them, and the hub refuses them as Postiz targets.
 
 **Out of scope:** ads, Postiz analytics, creating Postiz customers by API (there is no such
-API), changing Postiz's code.
+API), changing Postiz's code. **X and Pinterest** are out too: Sammish decided on 1 Jan 2027
+not to buy X's paid API plan and not to use Pinterest.
 
 ## Our Postiz server
 
@@ -76,9 +77,9 @@ These are the facts Arun gave on 15 Dec 2026, from his "Postiz for developers" r
 | --- | --- |
 | LinkedIn (profile and Page) | App not created yet. Page posting needs LinkedIn's Community Management API approval; until then no LinkedIn account can connect at all |
 | YouTube | App not created yet. Video only. Uploads stay private until Google's YouTube audit passes; in testing mode a channel must reconnect every 7 days (the hub shows it as Expired, with Reconnect) |
-| X | Needs a paid API plan: waiting for Sammish |
+| X | Out: no paid API plan (Sammish, 1 Jan 2027) |
 | Threads | **Connected in TBO Postiz test** (19 Dec, the test account). The Meta app is in development mode, so only that test account can connect. Clients' accounts work only after Meta's App Review, which isn't submitted yet. Posts text, images or video; the account must be public. Connect only through Postiz's screen or the hub's connect link, never the Meta developer portal's token generator |
-| Pinterest | Only if Sammish says yes |
+| Pinterest | Out (Sammish, 1 Jan 2027) |
 | TikTok | On hold: blocked in India. Kept in the design; it just won't connect |
 | Facebook, Instagram | Never in Postiz |
 | Bluesky | No developer app needed, so it is how the whole path (post, poll, webhook) is tested until the other apps are ready. Connected in the Postiz screen (it can't use connect links), then found by Refresh. Proposed as a test channel only |
@@ -121,8 +122,8 @@ Arun, 15 Dec). This has four consequences:
 | Doctype | Fields |
 | --- | --- |
 | **HD Postiz Settings** (single) | `enabled`, `base_url` (`https://social.teambackoffice.com/api/public/v1`), `api_key` (Password), `webhook_secret` (Password), `webhook_url` (read-only, to paste into Postiz) |
-| **HD Postiz Channel** | `customer`, `branch`, `project`, `platform` (LinkedIn, LinkedIn Page, YouTube, X, Threads, TikTok, Pinterest, Bluesky), `postiz_integration_id` (unique), `display_name`, `profile_url` (built from the channel's `profile` on Refresh; the post's link when a platform returns none), `status` (Connected / Expired / Error), `last_error`, `connected_by`, `connected_on`. **Proposed addition:** `defaults` (JSON) for the settings a person picks once per channel: Pinterest board, YouTube visibility, TikTok privacy level |
-| **HD Content Publish** (existing child, `meta_publishes`) | New `provider` (Meta / Postiz; a patch sets Meta on existing rows), `external_id` (Postiz post id), `postiz_channel` (Link). `target` gains the six platforms. Status gains **Sent** (Postiz accepted it, not yet live). `permalink` holds the live link |
+| **HD Postiz Channel** | `customer`, `branch`, `project`, `platform` (LinkedIn, LinkedIn Page, YouTube, Threads, TikTok, Bluesky), `postiz_integration_id` (unique), `display_name`, `profile_url` (built from the channel's `profile` on Refresh; the post's link when a platform returns none), `status` (Connected / Expired / Error), `last_error`, `connected_by`, `connected_on`. **Proposed addition:** `defaults` (JSON) for the settings a person picks once per channel: YouTube visibility, TikTok privacy level |
+| **HD Content Publish** (existing child, `meta_publishes`) | New `provider` (Meta / Postiz; a patch sets Meta on existing rows), `external_id` (Postiz post id), `postiz_channel` (Link). `target` gains the Postiz platforms. Status gains **Sent** (Postiz accepted it, not yet live). `permalink` holds the live link |
 
 **Which project a channel belongs to.** This reuses the Meta logic:
 `content_project_for(customer, branch)` finds the post's project. The fallback copies
@@ -167,8 +168,8 @@ provider:
   `platforms`.
 
 Each target that can't take this post shows why. The dialog also shows the caption and media
-that will go out, plus the per-platform fields: YouTube title and made-for-kids, Pinterest
-board, TikTok privacy. Then **Now** or **Schedule** with date and time, defaulting to the
+that will go out, plus the per-platform fields: YouTube title and made-for-kids, TikTok
+privacy. Then **Now** or **Schedule** with date and time, defaulting to the
 post's planned time.
 
 Each target has a status chip: Queued, Publishing, Sent, Published with a link, Failed with
@@ -187,11 +188,9 @@ says what to change.
 | --- | --- |
 | Facebook, Instagram | Always: "Use Publish to Meta" |
 | Any | An image over 10 MB or a video over 1 GB (Postiz's upload limits); no text and no media; text over the channel's limit from `GET /integration-settings/{id}`; images mixed with video; a file type Postiz won't take (JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF, MP4 only; documents and design files never) |
-| X | Text over 280 characters; more than 4 images or more than one video |
 | YouTube | Not exactly one video; title missing or outside 2 to 100 characters; made-for-kids not answered |
 | TikTok | Client's country is India (see [TikTok and India](#tiktok-and-india)); no video (photo posts: see open questions); privacy level not set; title over 90 characters |
 | LinkedIn | Video over LinkedIn's size or length limit; more than one video |
-| Pinterest | No image; no board; title over 100 characters |
 | Threads | Text over 500 characters |
 | Bluesky | Text over 300 characters; more than 4 images |
 
@@ -274,9 +273,8 @@ Head(s) are notified (`tell_failure`).
     the final link, which doesn't change later.
     - `releaseURL` is empty only on TikTok. The row is then Published without a link, and the
       post goes straight to the profile link.
-    - Two links aren't the post itself: an X article gives `https://x.com/i/articles`, and
-      Threads gives the profile page when Postiz can't fetch the post's link. Both are
-      stored as they come.
+    - One link isn't the post itself: Threads gives the profile page when Postiz can't
+      fetch the post's link. It is stored as it comes.
   - `ERROR`: the row becomes Failed with Postiz's `error`, and the failure is notified. The
     error `Refresh channel needed` also marks the channel **Expired** (see
     [Connecting a client](#connecting-a-client-project--social-tab)).
@@ -312,9 +310,7 @@ Head(s) are notified (`tell_failure`).
   | LinkedIn | `https://www.linkedin.com/in/<profile>` |
   | LinkedIn Page | `https://www.linkedin.com/company/<profile>` |
   | YouTube | `https://www.youtube.com/<profile>` (the handle includes its `@`) |
-  | X | `https://x.com/<profile>` |
   | Threads | `https://www.threads.net/@<profile>` |
-  | Pinterest | `https://www.pinterest.com/<profile>/` |
   | Bluesky | `https://bsky.app/profile/<profile>` |
   | TikTok | `https://www.tiktok.com/@<profile>` |
 
@@ -422,12 +418,12 @@ reach and engagement for these platforms into the Client report, the way Meta in
 
 ## Pilot
 
-LinkedIn first, then YouTube and X. Done when a client's approved post publishes from the
+LinkedIn first, then YouTube. Done when a client's approved post publishes from the
 calendar and its live link is written back, and CI is green on the PR.
 
 **Risk:** no LinkedIn account can connect until LinkedIn approves the Community Management
 API, and the LinkedIn app isn't created yet. The build can be finished and proven end to end
-with Bluesky by 8 Jan. A real LinkedIn post depends on LinkedIn's approval date.
+with the Threads test channel by 8 Jan. A real LinkedIn post depends on LinkedIn's approval date.
 
 ## For Sammish to agree
 
@@ -435,17 +431,17 @@ with Bluesky by 8 Jan. A real LinkedIn post depends on LinkedIn's approval date.
    (unchanged) and a Social section, rather than a second footer button.
 2. **One Postiz call per platform** instead of the task's one call per post. Our limit is 300
    an hour, not 30, so each platform can be cancelled and retried on its own.
-3. **`defaults` on HD Postiz Channel**, so the Pinterest board, YouTube visibility and TikTok
-   privacy are chosen once per channel, not on every post.
+3. **`defaults` on HD Postiz Channel**, so YouTube visibility and TikTok privacy are chosen
+   once per channel, not on every post.
 4. **TikTok:** banned in India since 2020. Leave it out of the pilot, and later add it only for
    clients outside India (such as UAE clients), if our Postiz server can reach TikTok? If
    yes: video only, or photo posts too?
 5. **The pilot-ready date of Fri 8 Jan 2027**, which the task asks me to confirm. The build
-   can be ready and proven with Bluesky by then. A real LinkedIn post waits for LinkedIn's
+   can be ready and proven with the Threads test channel by then. A real LinkedIn post waits for LinkedIn's
    approval.
 6. **The Digital Marketing Head may edit Settings → Postiz**, to paste the live key.
-7. **Your decisions, which Arun is waiting on:** who creates and owns the platform test accounts (Arun then adds them as testers); the X paid
-   API plan; Pinterest yes or no.
+7. **Answered by Sammish (1 Jan 2027):** no X paid API plan, so X is out; no Pinterest; Arun
+   adds the platform test accounts as testers.
 8. **Bluesky as a test channel only.** It can't use connect links: a client would have to
    give their Bluesky app password to someone with a Postiz login. Arun and I suggest keeping
    it for testing. Do you agree?
