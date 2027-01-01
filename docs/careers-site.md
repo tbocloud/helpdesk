@@ -16,13 +16,20 @@ account.
   the open roles, "How to apply" in three steps, and a link to the website's contact page. With
   no open roles only the headline shows, saying so. "Full-time roles" shows only while every
   open role is Full-time.
-- **Each role** shows an icon picked from its title (`ICONS` in `www/careers.py`, a briefcase
+- **Each role** shows an icon picked from its title (`ICONS` in `api/careers.py`, a briefcase
   when no word matches), the first real paragraph of its description cut to 160 characters
   (`summary_text`), its facts, and "Closes in N days" in its last week. "Apply now" opens the
   role at its form; "View details" opens it at the top.
-- **The website's Career links** (About → Career, the footer and `/career`) open this page. They
-  are in the website's own repository, `teambackoffice/teambackoffice-website`; in
-  this page's menu Career is an item of its own beside About, not inside it (owner, 2026-12-30).
+- **The website has its own career page** (owner, 2026-12-31): teambackoffice.com/career.html
+  lists the same openings in the website's design, and `career.html?job=<Job Opening name>` is
+  one with its form. All the website's Career links open it. It is in the website's repository,
+  `teambackoffice/teambackoffice-website` (`career.html`, `assets/js/career.js`, `career.css`).
+  It reads `helpdesk.api.careers.openings` and sends to `apply` from the browser. The
+  `allow_website` after_request hook sets Access-Control-Allow-Origin on those two calls only,
+  for `WEBSITE_ORIGINS` only, errors and preflights included; Frappe Cloud's proxy keeps an
+  app's own header. The site's `allow_cors` setting isn't used, as it would open every call.
+  Deploy the hub before the website. This page stays, so links already shared keep working;
+  in its menu Career is an item of its own beside About (owner, 2026-12-30).
 - On a wide screen the form sits beside the description; on a phone it is below, and an Apply
   bar stays at the bottom until the form is on screen. The CV box takes a click or a dropped
   file, and says at once when it isn't a PDF or Word file or is over 5 MB. What the browser
