@@ -8147,6 +8147,22 @@ def render_deck(deck, title: str = "Report") -> str:
     )
 
 
+def render_ceo_deck(parts: list[dict], board: dict | None) -> str:
+    """The CEO report's slides (helpdesk.ceo_report_deck) as the HTML its PDF is made from,
+    without the letterhead."""
+    from helpdesk import ceo_report_deck
+
+    return frappe.render_template(
+        ceo_report_deck.TEMPLATE,
+        {
+            **ceo_report_deck.deck_context(parts, board, "December 2026"),
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
 def render_project_deck(report: dict, sections: set[str] | None = None) -> str:
     """The Project Head report's slides (helpdesk.project_report_deck) as the HTML its PDF
     is made from, without the letterhead; only the `sections` when given."""

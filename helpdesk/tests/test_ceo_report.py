@@ -1,9 +1,11 @@
+from html import unescape
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_months, get_first_day, get_last_day, nowdate
 
+from helpdesk import ceo_report_deck
 from helpdesk.api import ceo_report as api
 from helpdesk.integrations.crm.client import CRMError
 from helpdesk.test_utils import (
@@ -18,7 +20,7 @@ from helpdesk.test_utils import (
     make_sales_overview,
     make_team_champion,
     make_ticket,
-    render_deck,
+    render_ceo_deck,
 )
 
 BOSS = "ceo.boss@report.example"
@@ -295,22 +297,83 @@ class TestCeoReport(FrappeTestCase):
         self.assertEqual([p["user"] for p in part["top"]["people"]], [SELLER])
         self.assertNotIn("Abe Agent", " ".join(n["text"] for n in part["notes"]))
 
-    def test_the_slides_carry_every_part_and_say_what_is_missing(self):
-        self.crm.lead_answers["get_finance_report"] = OLDER_ERP
-        first = api.month_start(None)
-        parts = [api.read_part(key, first) for key in api.PARTS]
-        html = render_deck(api.ceo_deck(parts, "December 2026"), "CEO report")
-        for title in api.part_titles().values():
+    def test_the_slides_show_what_the_page_shows(self):
+        parts = [api.get_part(key) for key in api.PARTS]
+        board = {
+            "closed": True,
+            "top": [{"name": "Cara Chief", "score": 91, "department": "Digital"}],
+            "departments": [{"name": "Dana", "score": 90, "department": "Design"}],
+            "champions": [{"name": "Moe", "score": 88, "month": "2026-11"}],
+        }
+        html = unescape(render_ceo_deck(parts, board))
+        shown = [w for p in parts for c in p["cards"] for w in (c["label"], c["value"])]
+        shown += [c["title"] for p in parts for c in p["charts"]]
+        shown += [r["label"] for p in parts for c in p["charts"] for r in c["rows"]]
+        shown += [n["text"] for p in parts for n in p["notes"]]
+        shown += [m["label"] for p in parts for m in p["missing"]]
+        for words in (*shown, "Cara Chief", "Dana", "November 2026", "Sia Seller"):
+            with self.subTest(words):
+                self.assertIn(words, html)
+        for title in ("Money", "Top performers", "Against the month before"):
             self.assertIn(title, html)
+
+    def test_a_refused_part_says_why_on_its_slide(self):
+        self.crm.lead_answers["get_finance_report"] = OLDER_ERP
+        parts = [api.get_part(key) for key in api.PARTS]
+        board = {"closed": False, "top": [], "departments": [], "champions": []}
+        html = unescape(render_ceo_deck(parts, board))
+        refused = next(p for p in parts if p["key"] == "finance")
+        self.assertIn(refused["reason"], html)
         self.assertIn("Not available", html)
-        self.assertIn("Follow-ups overdue", html)
-        self.assertIn("Needs your attention", html)
+        self.assertIn("Nobody has finished enough work yet", html)
 
     def test_the_slides_hold_only_the_picked_parts(self):
-        with patch.object(api.slides, "send_deck") as send:
+        with patch.object(api, "send_deck") as send:
             api.export_pdf(sections="support,people")
-        deck = send.call_args.args[0]
-        self.assertEqual(deck.slides[0]["lede"], "HR · Support")
-        html = render_deck(deck, "CEO report")
-        for left_out in ("Amount invoiced", "Follow-ups overdue"):
+        parts, board = send.call_args.args[:2]
+        self.assertIsNone(board)
+        html = unescape(render_ceo_deck(parts, board))
+        self.assertIn("HR · Support", html)
+        for left_out in ("Amount invoiced", "Follow-ups overdue", "Top performers"):
             self.assertNotIn(left_out, html)
+
+    def test_blocks_stay_on_their_slide_and_off_each_other(self):
+        part = api.get_part("support")
+        for cards, bars, notes in ((0, 1, 1), (7, 8, 9), (8, 5, 2), (5, 8, 0)):
+            part["cards"] = [
+                api.card(str(i), "Card", "5", "small print " * 9, now=5, before=4)
+                for i in range(cards)
+            ]
+            rows = [(f"Bar {i}", i + 1) for i in range(bars)]
+            part["charts"] = [api.chart(str(i), "Bars", rows) for i in range(3)]
+            part["notes"] = [api.note("A long remark. " * 12, api.BAD)] * notes
+            people = [
+                {"name": f"P {i}", "score": 9, "department": "D", "month": "2026-01"}
+                for i in range(12)
+            ]
+            board = {
+                "closed": True,
+                "top": people[:3],
+                "departments": people,
+                "champions": people,
+            }
+            parts = [{**part, "key": key} for key in api.PARTS]
+            context = ceo_report_deck.deck_context(parts, board, "December 2026")
+            for slide in context["slides"]:
+                end = 0
+                for block in slide["blocks"]:
+                    with self.subTest(cards=cards, block=block["kind"]):
+                        self.assertGreaterEqual(block["y"], end)
+                        end = block["y"] + block["h"]
+                        self.assertLessEqual(end, ceo_report_deck.BOTTOM)
+
+    def test_a_change_reads_as_on_the_page(self):
+        for now, before, text, expected in (
+            (5, 5, str, "Same"),
+            (9, 23, api.percent, "↓ 14 pts"),
+            (3, 2, str, "↑ 50%"),
+            (3, 0, str, "↑ from 0"),
+        ):
+            with self.subTest(expected):
+                card = api.card("x", "X", text(now), now=now, before=before, text=text)
+                self.assertEqual(ceo_report_deck.change_text(card), expected)
