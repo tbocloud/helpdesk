@@ -452,7 +452,11 @@ class TestHrDashboard(FrappeTestCase):
                 }
             ],
         )
-        self.assertEqual([p["user"] for p in board["out_today"]], [OTHER])
+        # the worker's two days are the month's first two: then both are out today
+        out = [OTHER]
+        if self.today <= add_days(get_first_day(self.today), 1):
+            out.append(WORKER)
+        self.assertCountEqual([p["user"] for p in board["out_today"]], out)
         casual = next(
             t for t in board["balances"]["types"] if t["leave_type"] == "Casual Leave"
         )
@@ -460,7 +464,7 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(board["balances"]["total"], 7.5)
         day = next(d for d in board["calendar"] if d["date"] == str(self.today))
         if is_working_day(self.today):
-            self.assertEqual(day["people"], 1)
+            self.assertEqual(day["people"], len(out))
         # reasons stay on the ERP site
         self.assertNotIn("Fever", frappe.as_json(board))
         self.assertNotIn("Flu", frappe.as_json(board))
