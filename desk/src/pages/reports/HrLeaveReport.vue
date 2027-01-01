@@ -122,13 +122,17 @@
                 v-for="p in shown"
                 :key="p.key"
                 class="flex flex-col gap-2 px-4 py-3"
+                :class="p.employee ? ROW_CLASS : ''"
+                @click="openRow($event, employeeRoute(p))"
               >
                 <span class="flex items-center gap-3">
                   <PersonAvatar :name="p.name" size="md" />
                   <span class="flex min-w-0 flex-1 flex-col">
-                    <span
-                      class="truncate text-sm font-medium text-ink-gray-9"
-                      >{{ p.name }}</span
+                    <component
+                      :is="p.employee ? RouterLink : 'span'"
+                      :to="employeeRoute(p)"
+                      class="truncate text-sm rounded font-medium text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                      >{{ p.name }}</component
                     >
                     <span class="truncate text-xs text-ink-gray-6">{{
                       p.department || __("No department")
@@ -195,7 +199,9 @@
                   <tr
                     v-for="p in shown"
                     :key="p.key"
-                    class="border-b border-outline-gray-1 align-top hover:bg-surface-gray-1"
+                    class="border-b border-outline-gray-1 align-top"
+                    :class="p.employee ? ROW_CLASS : ''"
+                    @click="openRow($event, employeeRoute(p))"
                   >
                     <th
                       scope="row"
@@ -204,9 +210,12 @@
                       <span class="flex items-center gap-2.5">
                         <PersonAvatar :name="p.name" size="md" />
                         <span class="flex flex-col whitespace-nowrap">
-                          <span class="font-medium text-ink-gray-9">{{
-                            p.name
-                          }}</span>
+                          <component
+                            :is="p.employee ? RouterLink : 'span'"
+                            :to="employeeRoute(p)"
+                            class="rounded font-medium text-ink-gray-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                            >{{ p.name }}</component
+                          >
                           <span class="text-xs text-ink-gray-6">{{
                             p.department || __("No department")
                           }}</span>
@@ -294,13 +303,15 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import LucideCircleAlert from "~icons/lucide/circle-alert";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
 import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import { numberText, type LeaveReport } from "./hr-dashboard/hrDashboard";
+import { recordRoute } from "./hr-dashboard/hrRecord";
 import MonthLeaveLines from "./hr-dashboard/MonthLeaveLines.vue";
+import { ROW_CLASS, useOpenRow } from "./hr-dashboard/rowClick";
 import {
   sectionParams,
   useReportSections,
@@ -330,6 +341,10 @@ const SECTIONS: ReportSection<SectionKey>[] = [
 const route = useRoute();
 const router = useRouter();
 const { isMobileView } = useScreenSize();
+
+const openRow = useOpenRow();
+const employeeRoute = (p: LeaveReport["people"][number]) =>
+  p.employee ? recordRoute("Employee", p.employee) : undefined;
 
 const month = ref(
   /^\d{4}-\d{2}$/.test(String(route.query.month))

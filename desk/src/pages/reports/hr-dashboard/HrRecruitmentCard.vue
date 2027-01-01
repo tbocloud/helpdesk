@@ -95,12 +95,16 @@
                 v-for="o in data.openings"
                 :key="o.name"
                 class="flex flex-col gap-2 rounded-lg border border-outline-gray-2 px-3 py-2.5"
+                :class="ROW_CLASS"
+                @click="openRow($event, recordRoute('Job Opening', o.name))"
               >
                 <div class="flex items-start justify-between gap-3">
                   <span class="flex min-w-0 flex-col">
-                    <span class="truncate font-medium text-ink-gray-9">{{
-                      o.job_title || o.designation || o.name
-                    }}</span>
+                    <RouterLink
+                      :to="recordRoute('Job Opening', o.name)"
+                      class="truncate rounded font-medium text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                      >{{ o.job_title || o.designation || o.name }}</RouterLink
+                    >
                     <span class="truncate text-xs text-ink-gray-6">{{
                       [o.department, o.location, o.employment_type]
                         .filter(Boolean)
@@ -164,6 +168,8 @@
                 v-for="i in data.upcoming_interviews"
                 :key="i.name"
                 class="flex items-center gap-3 py-2.5"
+                :class="ROW_CLASS"
+                @click="openRow($event, recordRoute('Interview', i.name))"
               >
                 <span
                   class="flex w-12 shrink-0 flex-col items-center rounded-lg py-1"
@@ -184,9 +190,11 @@
                   >
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="truncate font-medium text-ink-gray-9">{{
-                    i.applicant_name
-                  }}</span>
+                  <RouterLink
+                    :to="recordRoute('Interview', i.name)"
+                    class="truncate rounded font-medium text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    >{{ i.applicant_name }}</RouterLink
+                  >
                   <span class="truncate text-xs text-ink-gray-6">{{
                     [i.interview_round, i.designation]
                       .filter(Boolean)
@@ -223,12 +231,15 @@
                   v-for="o in data.offers"
                   :key="o.name"
                   class="flex items-center gap-3 py-2"
+                  :class="ROW_CLASS"
+                  @click="openRow($event, recordRoute('Job Offer', o.name))"
                 >
                   <PersonAvatar :name="o.applicant_name" size="sm" />
                   <span class="flex min-w-0 flex-1 flex-col">
-                    <span
-                      class="truncate text-sm font-medium text-ink-gray-9"
-                      >{{ o.applicant_name }}</span
+                    <RouterLink
+                      :to="recordRoute('Job Offer', o.name)"
+                      class="truncate text-sm rounded font-medium text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                      >{{ o.applicant_name ?? o.name }}</RouterLink
                     >
                     <span class="truncate text-xs text-ink-gray-6">{{
                       [o.designation, dayText(o.offer_date)]
@@ -267,12 +278,14 @@ import {
   daysText,
   type Recruitment,
 } from "./hrDashboard";
-import { timeText } from "./hrRecord";
+import { recordRoute, timeText } from "./hrRecord";
+import { ROW_CLASS, useOpenRow } from "./rowClick";
 
 const props = defineProps<{
   part: { loading: boolean; error: unknown; data: Recruitment | null };
 }>();
 const emit = defineEmits<{ (e: "retry"): void }>();
+const openRow = useOpenRow();
 
 const data = computed(() =>
   props.part.data && !props.part.data.error && !props.part.data.missing

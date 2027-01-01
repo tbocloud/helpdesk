@@ -21,16 +21,19 @@
           <li
             v-for="a in today"
             :key="a.employee"
-            class="flex items-center gap-3 rounded-lg px-3 py-3"
+            class="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-3"
+            @click="openRow($event, recordRoute('Employee', a.employee))"
             :style="{
               background: 'color-mix(in srgb, var(--cc-pink) 9%, transparent)',
             }"
           >
             <PersonAvatar :name="a.name" size="lg" />
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate font-semibold text-ink-gray-9">{{
-                a.name
-              }}</span>
+              <RouterLink
+                :to="recordRoute('Employee', a.employee)"
+                class="truncate rounded font-semibold text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >{{ a.name }}</RouterLink
+              >
               <span class="truncate text-xs text-ink-gray-7">
                 {{ __("{0} today", yearsText(a.years)) }}
                 <template v-if="a.department"> · {{ a.department }}</template>
@@ -59,12 +62,16 @@
             v-for="a in later"
             :key="a.employee"
             class="flex items-center gap-3 py-2.5"
+            :class="ROW_CLASS"
+            @click="openRow($event, recordRoute('Employee', a.employee))"
           >
             <PersonAvatar :name="a.name" size="sm" />
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate font-medium text-ink-gray-9">{{
-                a.name
-              }}</span>
+              <RouterLink
+                :to="recordRoute('Employee', a.employee)"
+                class="truncate rounded font-medium text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                >{{ a.name }}</RouterLink
+              >
               <span class="truncate text-xs text-ink-gray-6">
                 {{
                   [a.department, a.designation].filter(Boolean).join(" · ") ||
@@ -120,12 +127,15 @@ import LucideInfo from "~icons/lucide/info";
 import LucidePartyPopper from "~icons/lucide/party-popper";
 import HrCard from "./HrCard.vue";
 import { dayText, inDays, yearsText, type Dashboard } from "./hrDashboard";
+import { recordRoute } from "./hrRecord";
+import { ROW_CLASS, useOpenRow } from "./rowClick";
 
 const props = defineProps<{
   anniversaries: Dashboard["anniversaries"];
   hrPeople: number;
 }>();
 
+const openRow = useOpenRow();
 const today = computed(() =>
   props.anniversaries.rows.filter((a) => a.in_days === 0)
 );

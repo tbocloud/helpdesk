@@ -598,6 +598,14 @@ doctype's title, the fields HRMS lists and its status (at most six, never privat
 actions (Approve and Reject where it has an approval, else Submit where it is submittable),
 and a submitted row what it offers after (`done_actions`, see onboarding above).
 
+**Rows** (asked for on 2026-12-31): on every HR page, a row or list line that stands for a record
+or a person opens it from a click anywhere on it, not only on its ID or name (`rowClick.ts`):
+these lists, the leave approvals, the leave report (the Employee), Employee leave and the
+department hours (which unfold), a form's child rows, the offer letters, the recruitment and
+anniversary cards, and the HR and recruitment reports. Links and buttons in a row keep their own
+action, Cmd or Ctrl opens a new tab, and dragging over text to copy it opens nothing. Totals and
+charts have no record, so they neither light up nor open.
+
 **Filters** (asked for on 2026-12-18) sit above the list and are asked of the ERP site, so they
 reach past the latest 100: a search in the ID and title, a filter for each Select column (its
 options) and Link column (a record searched as in a form), and the state (draft, submitted,

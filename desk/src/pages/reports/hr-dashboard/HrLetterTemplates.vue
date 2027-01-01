@@ -44,14 +44,13 @@
             v-for="letter in letters.data.letters"
             :key="letter.name"
             class="flex flex-wrap items-center gap-3 px-4 py-3"
+            :class="letter.built_in ? '' : ROW_CLASS"
+            @click="openRow($event, letterRoute(letter))"
           >
             <div class="min-w-0 flex-1">
               <router-link
                 v-if="!letter.built_in"
-                :to="{
-                  name: 'HrLetterTemplate',
-                  params: { name: letter.name },
-                }"
+                :to="letterRoute(letter)!"
                 class="rounded text-base-medium text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
                 >{{ letter.label }}</router-link
               >
@@ -100,8 +99,17 @@ import { errorText } from "@/utils";
 import { Badge, Button } from "frappe-ui";
 import LucidePlus from "~icons/lucide/plus";
 import { offerLetters, type LetterTemplate } from "./hrOffer";
+import { ROW_CLASS, useOpenRow } from "./rowClick";
 
 const letters = offerLetters();
+const openRow = useOpenRow();
+
+// a built-in letter can only be copied, so it has no page
+function letterRoute(letter: LetterTemplate) {
+  return letter.built_in
+    ? null
+    : { name: "HrLetterTemplate", params: { name: letter.name } };
+}
 
 function usedFor(letter: LetterTemplate) {
   if (letter.name === "standard")

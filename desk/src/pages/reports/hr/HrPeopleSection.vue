@@ -53,11 +53,13 @@
             <tr
               v-for="p in people"
               :key="p.user"
-              class="border-b border-outline-gray-1 last:border-0"
+              class="group border-b border-outline-gray-1 last:border-0"
+              :class="ROW_CLASS"
+              @click="isRowClick($event) && emit('drill', p.user)"
             >
               <th
                 scope="row"
-                class="sticky left-0 z-10 bg-surface-base px-3 py-2.5 pl-4 text-left font-normal"
+                class="sticky left-0 z-10 bg-surface-base px-3 py-2.5 group-hover:bg-surface-gray-1 pl-4 text-left font-normal"
               >
                 <button
                   type="button"
@@ -101,7 +103,8 @@
         <li
           v-for="p in people"
           :key="p.user"
-          class="rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+          class="cursor-pointer rounded-xl border border-outline-gray-2 bg-surface-base p-4"
+          @click="isRowClick($event) && emit('drill', p.user)"
         >
           <button
             type="button"
@@ -147,6 +150,7 @@
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import { __ } from "@/translation";
 import { useId } from "vue";
+import { isRowClick, ROW_CLASS } from "../hr-dashboard/rowClick";
 import { numberText, pctText, type Person } from "./hrReport";
 import LevelBadge from "./LevelBadge.vue";
 

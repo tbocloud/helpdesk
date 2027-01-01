@@ -48,6 +48,8 @@
             v-for="(row, index) in rows.slice(0, shown)"
             :key="row[idKey] ?? index"
             class="h-12 border-b border-outline-gray-1 last:border-b-0 hover:bg-surface-gray-1"
+            :class="recordOf(row) ? 'cursor-pointer' : ''"
+            @click="openRow($event, recordOf(row))"
           >
             <td
               v-for="(column, c) in table.columns"
@@ -86,7 +88,11 @@
               </span>
               <template v-else>{{ cell(row, column) }}</template>
             </td>
-            <td v-if="hasActions && table.doctype" class="pr-4">
+            <td
+              v-if="hasActions && table.doctype"
+              class="cursor-default pr-4"
+              @click.stop
+            >
               <!-- only a record still in draft waits on a decision -->
               <HrRecordActions
                 v-if="
@@ -143,6 +149,7 @@ import LucideExternalLink from "~icons/lucide/external-link";
 import HrRecordActions from "./HrRecordActions.vue";
 import { recordRoute } from "./hrRecord";
 import { moneyText } from "./hrDashboard";
+import { useOpenRow } from "./rowClick";
 import type { Accent, Column, Table } from "./hrSteps";
 
 const PAGE = 20;
@@ -160,6 +167,7 @@ const emit = defineEmits<{
   (e: "create", doctype: string, name: string): void;
 }>();
 
+const openRow = useOpenRow();
 const headingId = `hr-records-${useId()}`;
 const shown = ref(PAGE);
 const idKey = computed(() => props.table.id ?? "name");
@@ -168,6 +176,13 @@ const hasActions = computed(
     !!props.table.actions?.length ||
     props.rows.some((row) => row.done_actions?.length)
 );
+
+function recordOf(row: Record<string, any>) {
+  const name = row[idKey.value];
+  return props.table.doctype && name
+    ? recordRoute(props.table.doctype, name)
+    : null;
+}
 
 function link(row: Record<string, any>) {
   const name = row[idKey.value];

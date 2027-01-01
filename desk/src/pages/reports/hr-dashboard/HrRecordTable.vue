@@ -43,7 +43,11 @@
         </thead>
         <tbody>
           <template v-for="(row, index) in rows" :key="rowKey(row)">
-            <tr class="h-10 border-t border-outline-gray-1">
+            <tr
+              class="h-10 border-t border-outline-gray-1"
+              :class="ROW_CLASS"
+              @click="isRowClick($event) && toggle(row)"
+            >
               <td class="pl-3 font-mono text-xs tabular-nums text-ink-gray-6">
                 {{ index + 1 }}
               </td>
@@ -164,6 +168,7 @@ import {
   type Doc,
   type RecordField,
 } from "./hrRecord";
+import { isRowClick, ROW_CLASS } from "./rowClick";
 
 const MAX_COLUMNS = 5;
 

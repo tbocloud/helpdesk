@@ -63,10 +63,19 @@
           <li
             v-for="person in busy"
             :key="person.user"
-            class="flex flex-col gap-1"
+            class="flex flex-col gap-1 rounded"
+            :class="ROW_CLASS"
+            @click="isRowClick($event) && emit('drill', person.user)"
           >
             <span class="flex items-center justify-between gap-2 text-sm">
-              <span class="truncate text-ink-gray-8">{{ person.name }}</span>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                class="truncate rounded text-left text-ink-gray-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                @click="emit('drill', person.user)"
+              >
+                {{ person.name }}
+              </button>
               <span class="flex shrink-0 items-center gap-2">
                 <span
                   v-if="person.workload"
@@ -115,6 +124,8 @@
             v-for="person in list.people"
             :key="person.user"
             class="flex items-start justify-between gap-3 border-t border-outline-gray-1 py-2 first:border-0"
+            :class="ROW_CLASS"
+            @click="isRowClick($event) && emit('drill', person.user)"
           >
             <button
               type="button"
@@ -192,6 +203,7 @@ import StatTile from "@/components/StatTile.vue";
 import { INK } from "@/components/tone";
 import { __ } from "@/translation";
 import { computed, useId } from "vue";
+import { isRowClick, ROW_CLASS } from "../hr-dashboard/rowClick";
 import {
   change,
   numberText,

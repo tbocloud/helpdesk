@@ -195,7 +195,9 @@
                 <tbody>
                   <template v-for="p in shown" :key="p.user">
                     <tr
-                      class="h-14 border-b border-outline-gray-1 hover:bg-surface-gray-1"
+                      class="h-14 border-b border-outline-gray-1"
+                      :class="ROW_CLASS"
+                      @click="isRowClick($event) && toggle(p.user)"
                     >
                       <th scope="row" class="pl-4 pr-3 text-left font-normal">
                         <button
@@ -316,6 +318,7 @@ import LucidePlane from "~icons/lucide/plane";
 import LucideRefreshCw from "~icons/lucide/refresh-cw";
 import LucideSearch from "~icons/lucide/search";
 import EmployeeLeaveHistory from "./hr-dashboard/EmployeeLeaveHistory.vue";
+import { isRowClick, ROW_CLASS } from "./hr-dashboard/rowClick";
 import {
   daysText,
   numberText,

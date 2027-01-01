@@ -36,7 +36,11 @@
         </thead>
         <tbody>
           <template v-for="d in departments" :key="d.department">
-            <tr class="border-b border-outline-gray-1 hover:bg-surface-gray-1">
+            <tr
+              class="border-b border-outline-gray-1"
+              :class="ROW_CLASS"
+              @click="isRowClick($event) && toggle(d.department)"
+            >
               <th scope="row" class="py-3 pl-4 pr-3 text-left font-normal">
                 <button
                   type="button"
@@ -163,6 +167,7 @@ import HrCard from "./HrCard.vue";
 import { levelOf, pctText, type Department } from "./hrDashboard";
 import LevelChip from "../hr/LevelBadge.vue";
 import LevelMix from "./LevelMix.vue";
+import { isRowClick, ROW_CLASS } from "./rowClick";
 
 defineProps<{ departments: Department[] }>();
 

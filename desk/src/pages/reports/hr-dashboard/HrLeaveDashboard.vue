@@ -635,6 +635,7 @@ const waitingPeople = computed(() =>
       .join(" · "),
     days: r.days,
     leaves: [r],
+    to: recordRoute("Leave Application", r.name),
   }))
 );
 async function reviewRequests() {
