@@ -1,29 +1,19 @@
-import re
-
 import frappe
 from frappe import _
 from frappe.sessions import get_csrf_token
-from frappe.utils import date_diff, get_url, today
+from frappe.utils import get_url
 
 from helpdesk.api.careers import (
     MAX_RESUME_BYTES,
     CareersUnavailableError,
     published_openings,
+    shown,
 )
 from helpdesk.api.config import get_config
 from helpdesk.www.content_portal import to_script_json
 from helpdesk.www.project_signoff import public_file
 
 no_cache = 1
-
-# the icon beside a job, by a word in its title; any other job gets a briefcase
-ICONS = {
-    "write": r"writer|content|copy",
-    "art": r"design|artist|video",
-    "code": r"developer|software|programmer|engineer",
-    "chat": r"sales|support|marketing",
-}
-CLOSES_SOON_DAYS = 7
 
 
 def get_context(context):
@@ -66,24 +56,6 @@ def get_context(context):
             }
         )
     return context
-
-
-def shown(opening: dict) -> dict:
-    """The opening with what only this page adds: its icon and how soon it closes."""
-    title = opening["title"].lower()
-    icon = next((i for i, words in ICONS.items() if re.search(words, title)), "work")
-    return {**opening, "icon": icon, "closes_soon": closes_soon(opening["closes_on"])}
-
-
-def closes_soon(closes_on: str | None) -> str | None:
-    if not closes_on:
-        return None
-    days = date_diff(closes_on, today())
-    if days > CLOSES_SOON_DAYS:
-        return None
-    if days < 1:
-        return _("Closes today")
-    return _("Closes tomorrow") if days == 1 else _("Closes in {0} days").format(days)
 
 
 def job_posting(opening: dict) -> dict:

@@ -32,7 +32,10 @@ after_migrate = [
 ]
 
 # a lead photo's bytes are cached by the browser, for that person only
-after_request = ["helpdesk.api.leads.cache_lead_photo"]
+after_request = [
+    "helpdesk.api.leads.cache_lead_photo",
+    "helpdesk.api.careers.allow_website",
+]
 
 # Full Text Search
 # ------------------
