@@ -15,6 +15,7 @@ from helpdesk.company_roles import (
     erp_sales_role,
     make_presets,
     opens_leads,
+    role_erp_roles,
     role_permissions,
     sync_job_roles,
     tell_access_changed,
@@ -162,6 +163,12 @@ class HDDivision(Document):
         return ERP_SALES_ROLES.get(member.role)
 
     @staticmethod
+    def erp_roles_of(member) -> set[str]:
+        """The other roles on the ERP site a member's company role gives (an Accountant's
+        Accounts Manager and Accounts User)."""
+        return set(role_erp_roles(member.get("company_role")))
+
+    @staticmethod
     def keeps_sales_manager(member) -> bool:
         """Whether a Sales Manager role they were given on the ERP site stays: their company
         role says nothing about whose leads they see (a Sales Head, say)."""
@@ -276,7 +283,7 @@ class HDDivision(Document):
         person (members without a sales role and without a user there are skipped quietly:
         they may not use the ERP); nothing is undone."""
         targets = {
-            m.user: self.erp_role_of(m)
+            m.user: (self.erp_role_of(m), self.erp_roles_of(m))
             for m in self.members
             if users is None or m.user in users
         }
@@ -288,10 +295,10 @@ class HDDivision(Document):
         except CRMError as e:
             return [str(e)]
         problems = []
-        for user, role in targets.items():
+        for user, (role, others) in targets.items():
             try:
                 problem = self.apply_erp_access(
-                    client, user, role, user in keep_manager
+                    client, user, role, user in keep_manager, others
                 )
             except CRMError as e:
                 problem = _("{0}: {1}").format(
@@ -302,23 +309,32 @@ class HDDivision(Document):
         return problems
 
     def apply_erp_access(
-        self, client, user: str, erp_role: str | None, keep_manager: bool = False
+        self,
+        client,
+        user: str,
+        erp_role: str | None,
+        keep_manager: bool = False,
+        others: set[str] | None = None,
     ) -> str | None:
         """Give `user` this company on the ERP site and `erp_role` there (their company
-        role's). A Sales User also loses Sales Manager there, which would show them every
-        lead, unless `keep_manager` (`keeps_sales_manager`)."""
+        role's), and the `others` their company role gives there. A Sales User also loses
+        Sales Manager there, which would show them every lead, unless `keep_manager`
+        (`keeps_sales_manager`)."""
         name = frappe.utils.get_fullname(user)
         erp_user = client.get_user(user)
         if not erp_user or not erp_user.get("enabled"):
-            if not erp_role:
+            if not (erp_role or others):
                 return None
             return _(
                 "{0} has no enabled user on the ERP site. Add them there first."
             ).format(name)
         client.add_company_permission(user, self.erp_company)
+        have = {row.get("role") for row in erp_user.get("roles") or []}
+        # one Has Role row each, so the roles read above stay right for what follows
+        for role in sorted((others or set()) - have):
+            client.add_role(user, role)
         if not erp_role:
             return None
-        have = {row.get("role") for row in erp_user.get("roles") or []}
         manager = ERP_SALES_ROLES[DIVISION_ADMIN]
         sales_user = ERP_SALES_ROLES[DIVISION_SALES_USER]
         # removed first: the removal writes back the roles read above
@@ -333,7 +349,10 @@ class HDDivision(Document):
         return None
 
     def revoke_erp_access(
-        self, lost: dict[str, str | None], company: str | None = None
+        self,
+        lost: dict[str, str | None],
+        company: str | None = None,
+        lost_others: dict[str, set[str]] | None = None,
     ) -> list[str]:
         """Take back on the ERP site what `apply_erp_roles` gave the people in `lost`
         ({user: the ERP sales role they lost, or None}), as things stand now (after the save, or
@@ -341,21 +360,31 @@ class HDDivision(Document):
         ERP company by default; its old one when it changed) of whoever is no longer in a
         company on it, and the sales role of the role they lost unless another company
         role still calls for it. With no company left both sales roles go: without a User
-        Permission on Company the site would show them every company's records. Returns
-        what couldn't be done, one line per person; nothing is undone."""
+        Permission on Company the site would show them every company's records.
+        `lost_others`: {user: the other ERP roles (`erp_roles_of`) of the role they lost},
+        each taken back unless a company role they still have gives it. Returns what
+        couldn't be done, one line per person; nothing is undone."""
         company = company or self.erp_company
-        if not (company and lost):
+        lost_others = {u: r for u, r in (lost_others or {}).items() if r}
+        if not (company and (lost or lost_others)):
             return []
         try:
             client = CRMClient.from_settings()
         except CRMError as e:
             return [str(e)]
-        held = self.erp_memberships(list(lost))
+        users = list(set(lost) | set(lost_others))
+        held = self.erp_memberships(users)
+        held_others = self.erp_other_memberships(users)
         problems = []
-        for user, role in lost.items():
+        for user in users:
             try:
                 self.revoke_user_erp_access(
-                    client, user, company, role, held.get(user, {})
+                    client,
+                    user,
+                    company,
+                    lost.get(user),
+                    held.get(user, {}),
+                    lost_others.get(user, set()) - held_others.get(user, set()),
                 )
             except CRMError as e:
                 problems.append(
@@ -367,10 +396,15 @@ class HDDivision(Document):
 
     @staticmethod
     def revoke_user_erp_access(
-        client, user: str, company: str, lost: str | None, held: dict[str, str]
+        client,
+        user: str,
+        company: str,
+        lost: str | None,
+        held: dict[str, str],
+        others: set[str] | None = None,
     ):
         """`held`: {ERP company: ERP sales role or None} of the companies `user` is still
-        in."""
+        in; `others`: the other ERP roles to take back."""
         if company not in held:
             client.remove_company_permission(user, company)
         if not held:
@@ -379,6 +413,7 @@ class HDDivision(Document):
             drop = {lost} - set(held.values())
         else:
             drop = set()
+        drop |= others or set()
         for role in sorted(drop):
             # read each time: a removal writes back the roles it read
             erp_user = client.get_user(user)
@@ -391,9 +426,26 @@ class HDDivision(Document):
     def erp_memberships(users: list[str]) -> dict[str, dict[str, str]]:
         """{user: {ERP company: ERP sales role or None}} of the companies with an ERP
         company `users` are in."""
+        held: dict[str, dict[str, str]] = {}
+        for row in HDDivision.erp_member_rows(users):
+            held.setdefault(row.user, {})[row.erp_company] = HDDivision.erp_role_of(row)
+        return held
+
+    @staticmethod
+    def erp_other_memberships(users: list[str]) -> dict[str, set[str]]:
+        """{user: the other ERP roles (`erp_roles_of`) their company roles still give} in
+        the companies with an ERP company `users` are in."""
+        held: dict[str, set[str]] = {}
+        for row in HDDivision.erp_member_rows(users):
+            held.setdefault(row.user, set()).update(HDDivision.erp_roles_of(row))
+        return held
+
+    @staticmethod
+    def erp_member_rows(users: list[str]) -> list:
+        """Each membership of `users` in a company with an ERP company."""
         division = frappe.qb.DocType(DIVISION)
         member = frappe.qb.DocType(MEMBER)
-        rows = (
+        return (
             frappe.qb.from_(member)
             .join(division)
             .on(division.name == member.parent)
@@ -405,10 +457,6 @@ class HDDivision(Document):
                 & (division.erp_company != "")
             )
         ).run(as_dict=True)
-        held: dict[str, dict[str, str]] = {}
-        for row in rows:
-            held.setdefault(row.user, {})[row.erp_company] = HDDivision.erp_role_of(row)
-        return held
 
 
 def update_exchange_rates():

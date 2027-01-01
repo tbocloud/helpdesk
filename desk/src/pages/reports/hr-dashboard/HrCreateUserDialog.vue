@@ -162,9 +162,70 @@
           }}
         </p>
 
-        <p v-if="erpRole" class="text-p-sm text-ink-gray-7">
-          {{ __("This role is also {0} on the ERP site, for leads.", erpRole) }}
-        </p>
+        <section
+          class="flex flex-col gap-4 rounded-2xl border border-outline-gray-2 bg-surface-base p-5"
+          aria-labelledby="gets-heading"
+        >
+          <h3 id="gets-heading" class="flex flex-wrap items-center gap-3">
+            <span
+              class="flex size-[26px] items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-on"
+              aria-hidden="true"
+              >2</span
+            >
+            <span class="text-base font-semibold text-ink-gray-9">{{
+              __("They get")
+            }}</span>
+            <span class="text-sm text-ink-gray-6">{{
+              __("What the job gives, on each site")
+            }}</span>
+          </h3>
+          <dl class="flex flex-col gap-3" aria-live="polite">
+            <div
+              v-for="site in given"
+              :key="site.label"
+              class="flex flex-col gap-1.5 sm:flex-row sm:gap-4"
+            >
+              <dt class="shrink-0 pt-1 text-sm text-ink-gray-6 sm:w-32">
+                {{ site.label }}
+              </dt>
+              <dd class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="chip in site.chips"
+                  :key="chip.label"
+                  class="inline-flex h-7 items-center rounded-full px-3 text-sm"
+                  :class="
+                    chip.strong
+                      ? 'border border-brand-soft-border bg-brand-soft text-brand-ink'
+                      : 'bg-surface-gray-2 text-ink-gray-8'
+                  "
+                  :title="chip.title"
+                  >{{ chip.label }}</span
+                >
+              </dd>
+            </div>
+          </dl>
+          <p
+            v-if="erpRoles.length"
+            class="flex items-start gap-2 rounded-xl bg-surface-gray-1 px-3.5 py-3 text-p-sm text-ink-gray-7"
+          >
+            <LucideShieldCheck
+              class="mt-0.5 size-4 shrink-0 text-ink-gray-6"
+              aria-hidden="true"
+            />
+            {{
+              __(
+                "No System Manager: the ERP site's users and settings stay with its admins."
+              )
+            }}
+          </p>
+          <p class="text-p-xs text-ink-gray-6">
+            {{
+              __(
+                "The hub shows them only what the job opens. Their roles on the ERP site decide what they can do there, not what the hub shows."
+              )
+            }}
+          </p>
+        </section>
 
         <p
           v-if="create.error"
@@ -176,18 +237,9 @@
       </div>
 
       <footer
-        class="flex flex-col gap-3 border-t border-outline-gray-1 bg-surface-gray-1 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8"
+        class="flex justify-end border-t border-outline-gray-1 bg-surface-gray-1 px-5 py-4 sm:px-8"
       >
-        <p class="flex flex-wrap items-center gap-2 text-sm text-ink-gray-7">
-          <span>{{ __("Gets") }}</span>
-          <span
-            v-for="thing in gets"
-            :key="thing"
-            class="rounded-lg bg-surface-gray-3 px-3 py-1 font-semibold text-ink-gray-9"
-            >{{ thing }}</span
-          >
-        </p>
-        <div class="flex shrink-0 justify-end gap-3">
+        <div class="flex shrink-0 gap-3">
           <Button
             size="lg"
             :label="__('Cancel')"
@@ -225,6 +277,7 @@ import {
 import { DialogDescription, DialogTitle } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import LucideLock from "~icons/lucide/lock";
+import LucideShieldCheck from "~icons/lucide/shield-check";
 import LucideX from "~icons/lucide/x";
 
 interface CompanyRole {
@@ -236,6 +289,10 @@ interface CompanyRole {
   team: string | null;
   /** the sales role it also gives on the ERP site */
   erp_role: string | null;
+  /** the other roles it gives there */
+  erp_roles: string[];
+  /** the menu's names of the pages it opens */
+  pages: string[];
 }
 
 const props = defineProps<{
@@ -312,6 +369,50 @@ const erpRole = computed(() =>
     ? companyRoles.value.find((r) => r.name === picked.value)?.erp_role
     : picked.value === "Sales Employee" && "Sales User"
 );
+const pickedRole = computed(() =>
+  division.value
+    ? companyRoles.value.find((r) => r.name === picked.value)
+    : undefined
+);
+const erpRoles = computed(() => pickedRole.value?.erp_roles ?? []);
+// the first pages by name, the rest counted
+const SHOWN_PAGES = 4;
+
+interface Chip {
+  label: string;
+  strong?: boolean;
+  title?: string;
+}
+
+const given = computed(() => {
+  const pages = pickedRole.value?.pages ?? [];
+  const hub: Chip[] = [{ label: __("Agent") }];
+  if (jobLabel.value) {
+    const where = companyOptions.value.find(
+      (c) => c.value && c.value === division.value
+    )?.label;
+    hub.push({
+      label: where ? `${where}: ${jobLabel.value}` : jobLabel.value,
+      strong: true,
+    });
+  }
+  hub.push(...pages.slice(0, SHOWN_PAGES).map((label) => ({ label })));
+  if (pages.length > SHOWN_PAGES)
+    hub.push({
+      label: __("+{0} pages", String(pages.length - SHOWN_PAGES)),
+      title: pages.slice(SHOWN_PAGES).join(", "),
+    });
+  // the employee record's User ID gives Employee there (employee_onboarding.link_erp_user)
+  const erp: Chip[] = [
+    ...erpRoles.value.map((label) => ({ label, strong: true })),
+    ...(erpRole.value ? [{ label: erpRole.value, strong: true }] : []),
+    { label: __("Employee") },
+  ];
+  return [
+    { label: __("On the hub"), chips: hub },
+    { label: __("On the ERP site"), chips: erp },
+  ];
+});
 const fullName = computed(() =>
   [firstName.value, lastName.value].filter(Boolean).join(" ").trim()
 );

@@ -9,7 +9,14 @@ from frappe import _
 from helpdesk import recruitment_emails
 from helpdesk.api.departments import WALL_ROLES, give_wall
 from helpdesk.api.hr_actions import get_hr_doc, get_m365_account, save_hr_doc
-from helpdesk.company_roles import ROLE, TEAMS, erp_sales_role, role_permissions
+from helpdesk.company_roles import (
+    ROLE,
+    TEAMS,
+    erp_sales_role,
+    page_labels,
+    role_erp_roles,
+    role_permissions,
+)
 from helpdesk.content_team import SALES_EMPLOYEE_ROLE
 from helpdesk.divisions import (
     DIVISION,
@@ -50,7 +57,8 @@ def require_division(division: str):
 @frappe.whitelist()
 def get_onboarding() -> dict:
     """The divisions the person may add people to, each with who is in it and the roles
-    an invite can give there, and the agent invites not yet accepted."""
+    an invite can give there (with the pages each opens and the roles it gives on the ERP
+    site), and the agent invites not yet accepted."""
     require_onboard()
     members = {name: [] for name in user_divisions()}
     roles = {name: [] for name in members}
@@ -60,8 +68,11 @@ def get_onboarding() -> dict:
         fields=["name", "division", "role_name", "preset", "description", "team"],
         order_by="creation asc",
     ):
-        # the sales role it also gives on the ERP site
-        row.erp_role = erp_sales_role(role_permissions(row.name))
+        permissions = role_permissions(row.name)
+        # the sales role it also gives on the ERP site, and the others it names there
+        row.erp_role = erp_sales_role(permissions)
+        row.erp_roles = role_erp_roles(row.name)
+        row.pages = page_labels(permissions)
         roles[row.division].append(row)
     for row in frappe.get_all(
         "HD Division Member",

@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from helpdesk.company_roles import NEVER_ERP_ROLES
+
 
 class HDCompanyRole(Document):
     """A company's role: what its people may open and do in the hub, feature by feature
@@ -14,6 +16,7 @@ class HDCompanyRole(Document):
         self.validate_name()
         self.keep_super_admin()
         self.validate_team()
+        self.validate_erp_roles()
 
     def on_trash(self):
         self.keep_super_admin_on_trash()
@@ -35,6 +38,25 @@ class HDCompanyRole(Document):
     def validate_team(self):
         if self.is_super_admin:
             self.team = ""
+
+    def validate_erp_roles(self):
+        """Each ERP site role named once; none that runs the site. The Company Super Admin
+        gives none: it is the hub's, not the ERP site's."""
+        if self.is_super_admin:
+            self.set("erp_roles", [])
+            return
+        seen = set()
+        for row in list(self.erp_roles):
+            row.erp_role = (row.erp_role or "").strip()
+            if row.erp_role in NEVER_ERP_ROLES:
+                frappe.throw(
+                    _(
+                        "A company role can't give {0} on the ERP site: it runs the site. Give it there by hand."
+                    ).format(row.erp_role)
+                )
+            if not row.erp_role or row.erp_role in seen:
+                self.remove(row)
+            seen.add(row.erp_role)
 
     def keep_super_admin(self):
         before = self.get_doc_before_save()

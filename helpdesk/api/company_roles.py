@@ -8,10 +8,13 @@ from frappe import _
 from helpdesk.company_role_limits import role_limits
 from helpdesk.company_roles import (
     MEMBER,
+    NEVER_ERP_ROLES,
     ROLE,
     can_manage_roles,
     clean,
+    clean_erp_roles,
     managed_companies,
+    role_erp_roles,
     role_gives,
     role_permissions,
     rows,
@@ -20,6 +23,7 @@ from helpdesk.company_roles import (
     tell_access_changed,
 )
 from helpdesk.divisions import DIVISION
+from helpdesk.integrations.crm.client import CRMClient, CRMError
 
 
 def require_role_manager(division: str):
@@ -36,8 +40,8 @@ def require_role_manager(division: str):
 def get_roles(division: str | None = None) -> dict:
     """The companies the viewer manages, the features, and `division`'s roles (the first
     company when none is named): {companies, division, on_erp, sections, teams, roles: [{name,
-    role_name, description, is_super_admin, team, gives, people: [{user, full_name}],
-    permissions, limits}]}. `on_erp`: the company is linked to one on the ERP site, whose
+    role_name, description, is_super_admin, team, erp_roles, gives, people: [{user,
+    full_name}], permissions, limits}]}. `on_erp`: the company is linked to one on the ERP site, whose
     roles its people get."""
     companies = managed_companies()
     if not companies:
@@ -62,8 +66,9 @@ def get_roles(division: str | None = None) -> dict:
         role["people"] = people.get(role.name, [])
         role["permissions"] = role_permissions(role.name)
         role["team"] = role.team or ""
+        role["erp_roles"] = role_erp_roles(role.name)
         role["gives"] = role_gives(
-            role.permissions, role.team, bool(role.is_super_admin)
+            role.permissions, role.team, bool(role.is_super_admin), role.erp_roles
         )
         role["limits"] = role_limits(
             role.permissions, role.team, bool(role.is_super_admin), division
@@ -97,7 +102,12 @@ def people_by_role(division: str) -> dict[str, list[dict]]:
 
 
 @frappe.whitelist(methods=["POST"])
-def check_role(division: str, permissions: dict | str, team: str | None = None) -> dict:
+def check_role(
+    division: str,
+    permissions: dict | str,
+    team: str | None = None,
+    erp_roles: list | str | None = None,
+) -> dict:
     """What a role with these checkboxes would still need, before it is saved (`limits`,
     `company_role_limits.role_limits`), and what it `gives` (`role_gives`). Changes
     nothing."""
@@ -105,8 +115,31 @@ def check_role(division: str, permissions: dict | str, team: str | None = None) 
     permissions = clean(frappe.parse_json(permissions) or {})
     return {
         "limits": role_limits(permissions, team or "", division=division),
-        "gives": role_gives(permissions, team or ""),
+        "gives": role_gives(
+            permissions, team or "", erp_roles=frappe.parse_json(erp_roles) or []
+        ),
     }
+
+
+@frappe.whitelist()
+def erp_role_options(division: str) -> list[str]:
+    """The roles a company role may give on the ERP site: the site's own enabled roles for
+    its desk, without those that run it (`NEVER_ERP_ROLES`)."""
+    require_role_manager(division)
+    try:
+        roles = CRMClient.from_settings().get_list(
+            "Role", ["name"], [["disabled", "=", 0], ["desk_access", "=", 1]]
+        )
+    except CRMError as e:
+        frappe.throw(
+            _("The ERP site's roles couldn't be read: {0}").format(
+                e.user_message or str(e)
+            )
+        )
+    return sorted(
+        {r["name"] for r in roles if r.get("name")} - set(NEVER_ERP_ROLES),
+        key=str.lower,
+    )
 
 
 @frappe.whitelist(methods=["POST"])
@@ -117,9 +150,11 @@ def save_role(
     description: str | None = None,
     name: str | None = None,
     team: str | None = None,
+    erp_roles: list | str | None = None,
 ) -> dict:
     """Create a role (no `name`) or change one; its people's place in the company rules,
-    their ERP sales role and their job roles follow. Returns {name, erp_problems}."""
+    their roles on the ERP site and their job roles follow. `erp_roles`: the roles it gives
+    there besides the sales role; None keeps them. Returns {name, erp_problems}."""
     require_role_manager(division)
     permissions = clean(frappe.parse_json(permissions) or {})
     if name:
@@ -133,17 +168,39 @@ def save_role(
         doc.division = division
     company = frappe.get_doc(DIVISION, division)
     before = {m.user: company.erp_role_of(m) for m in company.members}
+    before_others = set(role_erp_roles(doc.name)) if name else set()
     doc.role_name = role_name
     doc.description = description
     doc.team = team or ""
     doc.set("permissions", rows(permissions))
+    if erp_roles is not None:
+        doc.set(
+            "erp_roles",
+            [{"erp_role": r} for r in checked_erp_roles(frappe.parse_json(erp_roles))],
+        )
     doc.save(ignore_permissions=True)
-    return {"name": doc.name, "erp_problems": refresh_members(company, doc, before)}
+    return {
+        "name": doc.name,
+        "erp_problems": refresh_members(company, doc, before, before_others),
+    }
 
 
-def refresh_members(company, role, before: dict) -> list[str]:
-    """The company's members with `role` take its new rule, ERP sales role and job roles
-    (the company's save syncs those). `before`: {user: ERP sales role} as they were."""
+def checked_erp_roles(roles) -> list[str]:
+    """`roles` to give on the ERP site; one that runs the site is refused, not dropped."""
+    for role in roles or ():
+        if (role or "").strip() in NEVER_ERP_ROLES:
+            frappe.throw(
+                _(
+                    "A company role can't give {0} on the ERP site: it runs the site. Give it there by hand."
+                ).format(role)
+            )
+    return clean_erp_roles(roles)
+
+
+def refresh_members(company, role, before: dict, before_others: set) -> list[str]:
+    """The company's members with `role` take its new rule, roles on the ERP site and job
+    roles (the company's save syncs those). `before`: {user: ERP sales role} as they were;
+    `before_others`: the other ERP roles the role gave."""
     users = [m.user for m in company.members if m.company_role == role.name]
     if not users:
         return []
@@ -152,7 +209,9 @@ def refresh_members(company, role, before: dict) -> list[str]:
     problems = company.apply_erp_roles(users)
     after = {m.user: company.erp_role_of(m) for m in company.members}
     lost = {u: before[u] for u in users if before.get(u) and after.get(u) != before[u]}
-    return problems + company.revoke_erp_access(lost)
+    dropped = before_others - set(role_erp_roles(role.name))
+    lost_others = {u: dropped for u in users} if dropped else None
+    return problems + company.revoke_erp_access(lost, lost_others=lost_others)
 
 
 @frappe.whitelist(methods=["POST"])

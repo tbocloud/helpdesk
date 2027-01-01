@@ -248,9 +248,10 @@ def delete_division(name: str) -> dict:
     doc = frappe.get_doc(DIVISION, name)
     # read before the company's roles go with it
     lost = {m.user: doc.erp_role_of(m) for m in doc.members}
+    lost_others = {m.user: doc.erp_roles_of(m) for m in doc.members}
     # Frappe refuses while a project, team or department is still in it
     frappe.delete_doc(DIVISION, name, ignore_permissions=True)
-    return {"erp_problems": doc.revoke_erp_access(lost)}
+    return {"erp_problems": doc.revoke_erp_access(lost, lost_others=lost_others)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -264,6 +265,7 @@ def set_members(division: str, members: list | str) -> dict:
     allowed = set(roles_for(division))
     before = {m.user: m.role for m in doc.members}
     before_erp = {m.user: doc.erp_role_of(m) for m in doc.members}
+    before_others = {m.user: doc.erp_roles_of(m) for m in doc.members}
     for m in members:
         if not m.get("company_role") and m.get("role") not in ROLES:
             frappe.throw(_("{0} isn't a company role.").format(m.get("role")))
@@ -293,14 +295,18 @@ def set_members(division: str, members: list | str) -> dict:
     # everyone, not only who changed: someone added to the ERP site later gets their role
     # on the next save; a role already right there is left alone
     problems = doc.apply_erp_roles()
-    # who left, or lost the role that gave them a sales role there, loses it there too
+    # who left, or lost the role that gave them a role there, loses it there too
     after_erp = {m.user: doc.erp_role_of(m) for m in doc.members}
     lost = {
         u: erp_role
         for u, erp_role in before_erp.items()
         if u not in after_erp or (erp_role and after_erp[u] != erp_role)
     }
-    problems += doc.revoke_erp_access(lost)
+    after_others = {m.user: doc.erp_roles_of(m) for m in doc.members}
+    lost_others = {
+        u: others - after_others.get(u, set()) for u, others in before_others.items()
+    }
+    problems += doc.revoke_erp_access(lost, lost_others=lost_others)
     return {"members": len(doc.members), "erp_problems": problems}
 
 

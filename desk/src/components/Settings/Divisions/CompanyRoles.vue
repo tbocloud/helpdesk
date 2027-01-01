@@ -3,7 +3,7 @@
     :title="__('Roles & permissions')"
     :description="
       __(
-        'Each company has its own roles. Tick what a role can open and do, and whose records it sees.'
+        'Each company has its own roles. Tick what a role can open and do, whose records it sees, and the roles it gives on the ERP site.'
       )
     "
     :loading="roles.loading && !roles.data"
@@ -175,10 +175,75 @@
                 </dd>
               </div>
             </dl>
+            <div
+              v-if="roles.data.on_erp && !draft.is_super_admin"
+              class="flex flex-col gap-2.5 border-t border-outline-gray-1 pt-3"
+            >
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 class="text-sm font-semibold text-ink-gray-9">
+                  {{ __("ERP site roles") }}
+                </h3>
+                <span class="text-xs text-ink-gray-6">{{
+                  __("From the ERP site's own list")
+                }}</span>
+              </div>
+              <ul
+                v-if="draft.erp_roles.length"
+                class="flex flex-wrap gap-2"
+                :aria-label="__('ERP site roles')"
+              >
+                <li
+                  v-for="erpRole in draft.erp_roles"
+                  :key="erpRole"
+                  class="inline-flex h-8 items-center gap-1 rounded-full border border-brand-soft-border bg-brand-soft pl-3 pr-1 text-sm text-brand-ink"
+                >
+                  {{ erpRole }}
+                  <button
+                    type="button"
+                    class="flex size-6 items-center justify-center rounded-full hover:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                    :aria-label="__('Remove {0}', erpRole)"
+                    @click="removeErpRole(erpRole)"
+                  >
+                    <LucideX class="size-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="text-p-sm text-ink-gray-6">
+                {{ __("None besides what the ticks give.") }}
+              </p>
+              <PickOne
+                model-value=""
+                class="max-w-xs"
+                :label="__('Add ERP role')"
+                :placeholder="__('Search the ERP site\'s roles')"
+                :options="erpRoleChoices"
+                :loading="erpRoleOptions.loading"
+                @update:model-value="addErpRole"
+              />
+              <p
+                v-if="erpRoleOptions.error"
+                class="text-p-xs text-danger"
+                role="alert"
+              >
+                {{
+                  errorText(
+                    erpRoleOptions.error,
+                    __("The ERP site's roles couldn't be read.")
+                  )
+                }}
+              </p>
+              <p class="text-p-xs text-ink-gray-6">
+                {{
+                  __(
+                    "Given on the ERP site when someone is given this role or a user is created with it, and taken back when they lose it, unless another of their roles gives it. System Manager and Administrator aren't offered: they run the site."
+                  )
+                }}
+              </p>
+            </div>
             <p class="text-p-xs text-ink-gray-6">
               {{
                 __(
-                  "Set on its people's User pages when you save, so change them here, not there. Hub roles reach every company. HR, Accounts and Project Manager user roles don't come from a company role: give those on the User page."
+                  "Set on its people's User pages when you save, so change them here, not there. Hub roles reach every company. HR, Accounts and Project Manager user roles on the hub don't come from a company role: give those on the User page."
                 )
               }}
             </p>
@@ -414,6 +479,7 @@
 <script setup lang="ts">
 import SettingsLayoutBase from "@/components/layouts/SettingsLayoutBase.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
+import PickOne from "@/components/PickOne.vue";
 import { type CompanyPermissions } from "@/components/layouts/companyFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
@@ -427,10 +493,11 @@ import {
   toast,
 } from "frappe-ui";
 import { watchDebounced } from "@vueuse/core";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import LucideInfo from "~icons/lucide/info";
 import LucideLock from "~icons/lucide/lock";
 import LucidePlus from "~icons/lucide/plus";
+import LucideX from "~icons/lucide/x";
 
 const API = "helpdesk.api.company_roles";
 type Action = "open" | "create" | "edit" | "delete";
@@ -468,6 +535,7 @@ type RoleLimits = Record<string, Limit>;
 interface RoleGives {
   hub: string[];
   erp: string | null;
+  erp_roles: string[];
 }
 interface Person {
   user: string;
@@ -479,6 +547,8 @@ interface Role {
   description: string | null;
   is_super_admin: 0 | 1;
   team: string;
+  /** the roles it gives on the ERP site besides the sales role */
+  erp_roles: string[];
   gives: RoleGives;
   people: Person[];
   permissions: CompanyPermissions;
@@ -490,6 +560,7 @@ interface Draft {
   description: string;
   is_super_admin: boolean;
   team: string;
+  erp_roles: string[];
   permissions: CompanyPermissions;
 }
 
@@ -501,7 +572,7 @@ const saving = ref(false);
 const erpProblems = ref<string[]>([]);
 // what a tick can't give by itself, feature by feature (helpdesk.company_role_limits)
 const limits = ref<RoleLimits>({});
-const NO_GIVES: RoleGives = { hub: [], erp: null };
+const NO_GIVES: RoleGives = { hub: [], erp: null, erp_roles: [] };
 const roleGives = ref<RoleGives>(NO_GIVES);
 
 const roles = createResource<{
@@ -549,12 +620,39 @@ const givenRoles = computed(() => [
     roles: roleGives.value.hub.join(", ") || __("Nothing extra"),
   },
   {
-    label: __("ERP site role"),
+    label: __("ERP sales role, from the ticks"),
     roles: roles.data?.on_erp
-      ? roleGives.value.erp || __("Nothing extra")
+      ? roleGives.value.erp || __("None")
       : __("None: this company isn't linked to the ERP site"),
   },
 ]);
+
+// the ERP site's roles a role may give, read once the page shows a company on it
+const erpRoleOptions = createResource<string[]>({
+  url: `${API}.erp_role_options`,
+  makeParams: () => ({ division: division.value }),
+});
+watch(
+  () => roles.data?.on_erp && division.value,
+  (onErp) => {
+    if (onErp) erpRoleOptions.reload();
+  }
+);
+const erpRoleChoices = computed(() =>
+  (erpRoleOptions.data || [])
+    .filter((r) => !draft.value?.erp_roles.includes(r))
+    .map((r) => ({ label: r, value: r }))
+);
+
+function addErpRole(role: string) {
+  if (role && draft.value && !draft.value.erp_roles.includes(role))
+    draft.value.erp_roles.push(role);
+}
+
+function removeErpRole(role: string) {
+  if (draft.value)
+    draft.value.erp_roles = draft.value.erp_roles.filter((r) => r !== role);
+}
 const dirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== savedJson.value
 );
@@ -607,6 +705,7 @@ function load(role: Role) {
     description: role.description || "",
     is_super_admin: !!role.is_super_admin,
     team: role.team || "",
+    erp_roles: [...(role.erp_roles || [])],
     permissions: JSON.parse(JSON.stringify(role.permissions || {})),
   };
   savedJson.value = JSON.stringify(draft.value);
@@ -645,6 +744,7 @@ function startNew(from?: Draft) {
     description: from?.description || "",
     is_super_admin: false,
     team: from?.team || "",
+    erp_roles: [...(from?.erp_roles || [])],
     permissions: base,
   };
   // a new role is unsaved from the start
@@ -727,6 +827,7 @@ async function save() {
       description: draft.value.description,
       permissions: draft.value.permissions,
       team: draft.value.team,
+      erp_roles: draft.value.erp_roles,
     });
     draft.value.name = result.name;
     savedJson.value = JSON.stringify(draft.value);

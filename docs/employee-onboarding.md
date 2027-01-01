@@ -60,13 +60,17 @@ hub user's ID is the email they keep). It also makes their **ERP user** and fill
   employees, never Company Super Admin; in no company, a team. It is suggested from the
   designation (a role it names, such as DM Coordinator; a content writer gets Content Team), else the department's team (Digital,
   ERP, Sales), else the company's Employee role; HR can change it. First and last name and the
-  mobile come from the record; the email is the Microsoft 365 one, shown, not typed. **Gets**
-  sums up what they get: Agent, the job, the company. (Decided on 2026-12-26: one company role,
+  mobile come from the record; the email is the Microsoft 365 one, shown, not typed. **They
+  get** (step 2, 2027-01-01, the design "Accountant role and ERP site roles") shows, as the job
+  is picked, what they get **on the hub** (Agent, the company and job, the first pages the role
+  opens and how many more: `get_onboarding`'s `pages`) and **on the ERP site** (the role's ERP
+  site roles and sales role, and Employee from the User ID), with "No System Manager" when the
+  role gives roles there. (Decided on 2026-12-26: one company role,
   as the hub gives today, not the design's several ticked roles.) Laid out as the design's
   dialog (2026-12-27): their initials and the title, step 1 Job as pills, a panel with the
   names, the email, the mobile, the **Team** the role puts them on ("No team" when the role's
   ticks alone decide what they see, as for DM Coordinator or Sales Head) and the **Company**,
-  then Gets and the buttons in a footer bar.
+  then They get, and the buttons in a footer bar.
 - **Every role works the same way** (checked 2026-12-27 for every ready-made role of two
   companies and a role a company made itself, `test_every_role_of_every_company_gives_what_it_says`):
   the person holds Agent plus exactly the job roles their company role gives
@@ -75,8 +79,9 @@ hub user's ID is the email they keep). It also makes their **ERP user** and fill
   per company: the list is each company's own roles (`get_onboarding`).
 - **A role with a sales role on the ERP site** (one that opens Leads or another page that reads
   the CRM: Company Admin, Sales Manager, Sales User, Sales Employee, Sales Head, Presales
-  Executive; [companies.md](companies.md), `erp_sales_role`) gives it to their ERP user, made just before. The form names it
-  (`get_onboarding` gives each role's `erp_role`), and afterwards the row lists what the ERP
+  Executive; [companies.md](companies.md), `erp_sales_role`) gives it to their ERP user, made just before, and so do a role's
+  **ERP site roles** (the Accountant's Accounts Manager and Accounts User). The form names them
+  (`get_onboarding` gives each role's `erp_role` and `erp_roles`), and afterwards the row lists what the ERP
   site couldn't do (`create_hub_account`'s `erp_problems`, from `link_erp_user` and
   `HDDivision.apply_erp_roles`); saving People in Settings → Companies gives the role again.
   A company without an ERP company gives none, and that is listed too. The **Sales team in no

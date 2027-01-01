@@ -99,8 +99,12 @@ not, permissions). Settings → Central administration → **Roles & permissions
   company rule, each with what that company role allowed before), and DM Employee, DM
   Coordinator, Digital Marketing Head, Content Team, ERP Employee, Sales Employee, Sales Head,
   Presales Executive (made from a job role: an Employee's own work plus what the job is for,
-  see Job roles). All can be changed, renamed, duplicated or deleted (not while someone has
-  it). A company that already has a role of a ready-made role's name keeps it.
+  see Job roles), and **Accountant** (owner, 2027-01-01; `accountant_permissions`, and the
+  `add_accountant_role` patch for companies made before): an Employee's own work, the company's
+  Expenses, Finance report, Customer report, Customers and Contacts, and Accounts Manager plus
+  Accounts User on the ERP site (see ERP site roles). No overview page, so it stays an Employee
+  in the company rules. All can be changed, renamed, duplicated or deleted (not while someone
+  has it). A company that already has a role of a ready-made role's name keeps it.
 - **The Company Super Admin role is built in and locked**: every feature, every action, the whole
   company; it can't be changed or deleted, only duplicated. Only Super Admins and Company Super
   Admins give it (or a role that works out to as much).
@@ -210,6 +214,18 @@ not, permissions). Settings → Central administration → **Roles & permissions
     a Sales Manager role given there by hand stays (`HDDivision.keeps_sales_manager`). Else
     none; saving a role sets its people
     there (and takes back what it no longer calls for, see Lead access).
+  - **ERP site roles** (owner, 2027-01-01: "the accountant needs full access there, without
+    System Manager"; `HD Company Role.erp_roles`, `role_erp_roles`): the other roles a role
+    gives its people on the ERP site, picked from that site's own enabled desk roles
+    (`api.company_roles.erp_role_options`). Never `NEVER_ERP_ROLES` (Administrator, System
+    Manager and the roles Frappe sets itself): they run the site, so they are refused on save
+    and never offered. They are given with the sales role (`HDDivision.apply_erp_access`: when
+    someone is given the role in People, a user is created with it, or the role is saved) and
+    taken back when they lose it (People, a deleted company, a role that drops one), unless
+    another company role they still have gives it (`erp_other_memberships`). A role given
+    there by hand that the lost role also named goes too. Only in a company linked to one on
+    the ERP site. What the ERP site lets them do is its roles' business: the hub's menu still
+    follows the ticks alone.
   - **Their job roles**, see below.
 
 ### Job roles (owner, 2026-12-22)
@@ -248,9 +264,10 @@ their permissions are set with ticks too (`company_roles.job_roles`, `JOB_ROLES`
   ERPNext's own role names are never changed, as code checks them.
 - **The page** shows the Team choice with what it means, and a **This role also gives** card
   (`company_roles.role_gives`): the hub User roles and the ERP site's sales role the ticks amount
-  to, following them as the role is edited (`check_role`); none on the ERP site for a company not
-  linked to one there (`on_erp`). It says too that HR, Accounts and Project Manager user roles
-  come from no company role.
+  to, following them as the role is edited (`check_role`), and the role's **ERP site roles** as
+  chips, with **Add ERP role** searching the ERP site's roles; none on the ERP site for a
+  company not linked to one there (`on_erp`). It says too that HR, Accounts and Project Manager
+  user roles on the hub come from no company role.
 - **Invites give a company role:** Invite employees (HR) offers the picked company's roles
   (never its Company Super Admin; the role's team is the wall), the Team only for someone joining
   no company; Settings → Companies → Invite Agents offers the company's roles the inviter may
