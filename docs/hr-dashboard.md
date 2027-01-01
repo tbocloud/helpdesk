@@ -309,7 +309,9 @@ table's record ID opens it (the small icon beside it still opens the record on t
   show, require and lock fields as on the desk (`hrRecord.ts` `holds`; an expression that reads
   what only the desk has, such as the person's ERP roles, shows its field). Every field type
   has its input: text, numbers, dates and times, Select, Check, Link and Dynamic Link (searched
-  on the ERP site, `HrLinkField.vue`; a search the ERP site refuses says why in the field's own
+  on the ERP site, `HrLinkField.vue`, once the field is opened; one that already holds a value
+  looks up its label as the form opens, two fields at a time (`inTurn.ts`), so a long form can't
+  take every worker of both sites; a search the ERP site refuses says why in the field's own
   list, not in a toast), Text Editor, Rating, Duration, and **Attach**
   (`HrAttachField.vue`: a private file of at most 10 MB sent to the ERP site,
   `attach_hr_file`, and opened through the hub, `hr_file`, so it opens without signing in

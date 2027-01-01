@@ -1,8 +1,9 @@
 <template>
   <!-- a Link field of an HR form or a list's filter: picks a record on the ERP site,
-       searched as you type among those that fit (`filters`); `canCreate` adds a button that
-       makes a new one on the spot (an Interview Type the site hasn't yet) -->
-  <div class="flex flex-col gap-1">
+       searched once it is opened and as you type, among those that fit (`filters`);
+       `canCreate` adds a button that makes a new one on the spot (an Interview Type the site
+       hasn't yet) -->
+  <div class="flex flex-col gap-1" @focusin="open">
     <Combobox
       :model-value="modelValue || null"
       :options="options"
@@ -33,8 +34,9 @@ import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { watchDebounced } from "@vueuse/core";
 import { Combobox, createResource } from "frappe-ui";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import LucidePlus from "~icons/lucide/plus";
+import { inTurn } from "./inTurn";
 
 const props = defineProps<{
   doctype: string;
@@ -60,10 +62,8 @@ const search = createResource({
     txt: query.value,
     filters: JSON.stringify(props.filters ?? {}),
   }),
-  // a Dynamic Link has no doctype until its type field is picked
-  auto: !!props.doctype,
-  // the list says it (emptyText), not a toast: a form searches for all its fields as it opens,
-  // also those of records the person may not read (an account)
+  // the list says it (emptyText), not a toast: a field that holds a value searches as its form
+  // opens, also for records the person may not read (an account)
   onError: () => {},
 });
 const emptyText = computed(() => {
@@ -71,9 +71,36 @@ const emptyText = computed(() => {
   if (search.error) return errorText(search.error, __("Couldn't search."));
   return __("Nothing found");
 });
+// A form has dozens of these fields, and each search holds a worker here and one on the ERP
+// site, often on the same bench: all at once they wait for each other until they time out. So an
+// empty field searches when it is opened, and one with a value (for its label) in turn.
+let started = false;
+let gone = false;
+function open() {
+  if (started) return;
+  started = true;
+  research();
+}
+let queued = false;
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (!value || started || queued) return;
+    queued = true;
+    inTurn(async () => {
+      if (started || gone || !props.doctype) return;
+      started = true;
+      await search.fetch().catch(() => {});
+    });
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => (gone = true));
+
 // a newer search drops the one still on its way, so a slow answer can't land last
 function research() {
-  if (!props.doctype) return;
+  // a Dynamic Link has no doctype until its type field is picked
+  if (!started || !props.doctype) return;
   if (search.loading) search.abort();
   search.reload();
 }
@@ -82,7 +109,12 @@ watchDebounced(query, research, { debounce: 300 });
 watch(() => JSON.stringify(props.filters ?? {}), research);
 watch(() => props.doctype, research);
 /** after a new record is made here, it is among those found */
-defineExpose({ reload: () => search.reload() });
+defineExpose({
+  reload: () => {
+    started = true;
+    return search.reload();
+  },
+});
 
 // the record's name goes in the label too: the list filters by label, and a search can
 // match the name alone (an employee ID)
