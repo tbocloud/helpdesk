@@ -1,9 +1,11 @@
 import base64
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
+from werkzeug.wrappers import Response
 
 from helpdesk.api import careers
 from helpdesk.integrations.crm.client import CRMError
@@ -87,6 +89,37 @@ class TestCareers(FrappeTestCase):
         self.opening["closes_on"] = add_days(today(), 30)
         careers.forget_openings()
         self.assertNotIn("Closes ", render_careers())
+
+    def test_the_website_gets_the_openings(self):
+        self.opening["closes_on"] = add_days(today(), 1)
+        answer = run_as_user("Guest", careers.openings)
+        self.assertNotIn("unavailable", answer)
+        job = answer["openings"][0]
+        self.assertEqual((job["icon"], job["closes_soon"]), ("art", "Closes tomorrow"))
+        self.assertNotIn("<script", job["description"])
+        self.assertNotIn("lower_range", job)
+        careers.forget_openings()
+        self.crm.get_list.side_effect = CRMError("down")
+        self.assertTrue(run_as_user("Guest", careers.openings)["unavailable"])
+
+    def test_only_the_website_may_read_only_the_careers_calls(self):
+        def allowed(origin, method):
+            response = Response()
+            request = SimpleNamespace(
+                path=f"/api/method/{method}", headers={"Origin": origin}
+            )
+            careers.allow_website(response, request)
+            return response.headers.get("Access-Control-Allow-Origin")
+
+        site = "https://teambackoffice.com"
+        for method in careers.WEBSITE_METHODS:
+            self.assertEqual(allowed(site, method), site)
+            self.assertIsNone(allowed("https://evil.example", method))
+            self.assertIsNone(allowed(None, method))
+        self.assertIsNone(allowed(site, "frappe.client.get_list"))
+        self.assertIn(
+            "helpdesk.api.careers.allow_website", frappe.get_hooks("after_request")
+        )
 
     def test_application_is_saved_with_its_cv(self):
         self.assertEqual(self.apply(), {"ok": True, "resume_saved": True})

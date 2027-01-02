@@ -54,7 +54,7 @@ counts in the totals, and the Scoreboard page itself still lists them.
 **A tab for each department**: its ring and status with a link to the full report for the same
 month, its number cards, its charts, and *What stands out* (the notes behind its status). Sales
 has a podium of the top sellers by deals won. *Choose sections* shows just the picked ones.
-There is no "Needs your attention" on the page (the owner); the slides keep it.
+There is no "Needs your attention" on the page (the owner), nor on the slides.
 
 | Part (key) | Ring | Cards | Charts | From |
 | --- | --- | --- | --- | --- |
@@ -82,19 +82,32 @@ Follow-ups overdue, open tickets and a project's status are as of now, whichever
 picked; their hints say so. The current month is part-way, so it is compared with a whole
 month, as in the other reports.
 
+## The slides
+
+*Download slides* is the page as a PDF (the owner, 2026-12-31: the two must look the same and
+say the same). `helpdesk/ceo_report_deck.py` places the page's own blocks, in its light-theme
+colours and its order, and `templates/slides/ceo_report.html` draws them: the letterhead cover,
+the Overview's blocks, then each department's tab. Picked sections leave out the Overview's
+Money, Top performers, charts and comparison, as on the page.
+
+- A change to a block, colour, icon or the Overview's picks on the page is made there too.
+- Every block has a known height, worked out from its words: blocks fill a slide from the top
+  and one that doesn't fit starts the next, so nothing runs into the foot or off the slide.
+- The icons are Lucide's, in `templates/slides/icons.html`. The page's Geist font is not on the
+  server, so the slides use its own sans font.
+
 ## How it is built
 
 - `get_part(part, month)` returns one department; the page asks for the six side by side, so a
   slow or refused one never holds up the rest. A refusal, or an ERP site with an older TBO
   Smart, answers `available: false` with the reason, never 0.
 - The server words the cards and notes, because the slides show the same ones
-  (`export_pdf`, `ceo_deck`: cover, departments, needs attention, going well, one slide a
-  department with a bar chart under its cards). `sections` keeps to the departments picked in
+  (`export_pdf`; see *The slides*). `sections` keeps to the departments picked in
   *Choose sections* (`docs/sales-reports.md`); only those are read, and the cover and notes are
   about them.
 - Each answer says its `month`, and the page shows only the picked month's: changing it drops
   the requests still on their way, so a slow old month can't land on the new one.
-- `charts` are worded by the server too; a slide draws the first one its part has figures for.
+- `charts` are worded by the server too, for the page and the slides.
 - Not built, with no data to go by: goals for the year (only monthly sales targets are kept) and
   projects' past months (only today's status is kept).
 - Months only: the Sales Head report has no custom dates.

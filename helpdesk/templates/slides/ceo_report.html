@@ -1,0 +1,203 @@
+{% extends "helpdesk/templates/slides/base.html" %}
+{% import "helpdesk/templates/slides/macros.html" as s with context %}
+{% from "helpdesk/templates/slides/icons.html" import icon %}
+{# the CEO report's slides (helpdesk/ceo_report_deck.py): the page's own blocks, in its
+   colours, each placed on the 1280 x 720 page there #}
+
+{% block style %}
+<style>
+  .slide.page { padding: 0; background: #e9eef4; }
+  .at { position: absolute; box-sizing: border-box; }
+  .one { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .fig { font-family: "Geist Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  .top { left: 52px; top: 30px; width: 1176px; line-height: 30px; font-size: 22px; font-weight: 700; }
+  .top span { color: #5b6474; font-size: 15px; font-weight: 400; }
+  .top .month { position: absolute; right: 0; top: 0; }
+  .h { font-size: 18px; line-height: 22px; font-weight: 700; }
+  .h p { margin: 4px 0 0; font-size: 14px; line-height: 20px; font-weight: 400; color: #5b6474; }
+  .small { font-size: 13px; line-height: 18px; color: #5b6474; }
+  .box { background: #ffffff; border: 1px solid #d6dee7; border-top: 3px solid; border-radius: 13px; }
+  .dark { background: #173a48; color: #ffffff; border-radius: 13px; }
+  .soft { color: #b8c9d0; }
+  .mid { text-align: center; }
+  .box h3, .dark h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+  .face { border-radius: 50%; text-align: center; font-weight: 700; }
+  .chip-icon { border-radius: 9px; }
+  table.months { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+  table.months th { height: 40px; padding: 0 17px; background: #f8fafb; border-bottom: 1px solid #d6dee7; font-size: 13px; text-align: left; color: #3b4453; }
+  table.months th:first-child { border-top-left-radius: 11px; }
+  table.months th:last-child { border-top-right-radius: 11px; }
+  table.months td { height: 35px; padding: 0 17px; border-bottom: 1px solid #eef1f4; font-size: 14px; }
+  table.months tr:last-child td { border-bottom: 0; }
+  table.months th.r, table.months td.r { text-align: right; }
+</style>
+{% endblock %}
+
+{% macro place(x, y, w, h=None) -%}
+left: {{ x }}px; top: {{ y }}px; width: {{ w }}px;{% if h is not none %} height: {{ h }}px;{% endif %}
+{%- endmacro %}
+
+{% macro ring(spot, size) -%}
+<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 48 48">
+  <circle cx="24" cy="24" r="20" fill="none" stroke="#2c5161" stroke-width="5" />
+  {% if spot.ring and spot.ring.path %}
+  <path d="{{ spot.ring.path }}" fill="{{ spot.color }}" />
+  <circle cx="24" cy="4" r="2.5" fill="{{ spot.color }}" />
+  <circle cx="{{ spot.ring.x }}" cy="{{ spot.ring.y }}" r="2.5" fill="{{ spot.color }}" />
+  {% endif %}
+  <text x="24" y="27.6" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff" class="fig">{{ spot.figure }}</text>
+</svg>
+{%- endmacro %}
+
+{% macro face(p, size, font) -%}
+<div class="face" style="width: {{ size }}px; height: {{ size }}px; line-height: {{ size }}px; font-size: {{ font }}px; color: {{ p.color }}; background: {{ p.soft }}">{{ p.initials|e }}</div>
+{%- endmacro %}
+
+{% macro draw_tile(b) -%}
+<div class="at one" style="left: 16px; right: 56px; top: 21px; font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #3b4453">{{ b.label|e }}</div>
+{% if b.icon %}<div class="at chip-icon" style="right: 14px; top: 13px; width: 31px; height: 31px; background: {{ b.soft }}">{{ icon(b.icon, b.color, 15, style="position: absolute; left: 8px; top: 8px") }}</div>{% endif %}
+<div class="at fig one" style="left: 16px; right: 12px; top: 50px; font-size: {{ b.size }}px; line-height: 30px; font-weight: 700; letter-spacing: -0.02em">{{ b.value|e }}</div>
+<div class="at" style="left: 16px; right: 14px; top: 82px; color: #5b6474">
+  {% if b.delta_text %}<div style="font-size: 14px; line-height: 22px">{% if b.arrow %}{{ icon(b.arrow, "#5b6474", 14, style="vertical-align: -2px; margin-right: 5px") }}{% endif %}{{ b.delta_text|e }}</div>{% endif %}
+  {% if b.sub %}<div style="font-size: 13px; line-height: 18px">{{ b.sub|e }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro draw_chart(b) -%}
+<h3 class="at one" style="left: 17px; right: 17px; top: 14px">{{ b.title|e }}</h3>
+{% if b.donut is not none %}
+<div class="at" style="left: 17px; top: 42px">
+  <svg width="166" height="166" viewBox="0 0 160 160">
+    {% for slice in b.donut %}<path d="{{ slice.path }}" fill="{{ slice.color }}" stroke="#ffffff" stroke-width="2" />{% endfor %}
+    <text x="80" y="82" text-anchor="middle" font-size="22" font-weight="700" fill="#0f172a">{{ b.total }}</text>
+    <text x="80" y="99" text-anchor="middle" font-size="12" fill="#5b6474">{{ _("in all") }}</text>
+  </svg>
+</div>
+{% set first = 42 + [(166 - 24 * b.rows|length) // 2, 0]|max %}
+{% for r in b.rows %}
+<div class="at" style="left: 210px; right: 17px; top: {{ first + 24 * loop.index0 }}px; height: 24px; line-height: 24px; font-size: 14px; color: #3b4453">
+  <div class="at" style="left: 0; top: 6px; width: 11px; height: 11px; border-radius: 3px; background: {{ r.color }}"></div>
+  <div class="at one" style="left: 20px; right: {{ b.figures }}px; top: 0">{{ r.label|e }}</div>
+  <div class="at fig" style="right: 0; top: 0; color: #0f172a">{{ r.text|e }}</div>
+</div>
+{% endfor %}
+{% else %}
+{% for r in b.rows %}
+{% set track = b.w - 36 - b.figures - 24 %}
+{% set name = (track * 0.4)|int %}
+<div class="at" style="left: 17px; right: 17px; top: {{ 43 + 23 * loop.index0 }}px; height: 23px; line-height: 23px; font-size: 13px">
+  <div class="at one" style="left: 0; top: 0; width: {{ name }}px; text-align: right; color: #3b4453">{{ r.label|e }}</div>
+  <div class="at" style="left: {{ name + 13 }}px; top: 6px; width: {{ track - name }}px; height: 11px; border-radius: 5px; background: #f1f4f7">
+    <div style="width: {{ r.share }}%; min-width: 3px; height: 11px; border-radius: 5px; background: {{ r.color }}"></div>
+  </div>
+  <div class="at fig" style="right: 0; top: 0; white-space: nowrap">{{ r.text|e }}</div>
+</div>
+{% endfor %}
+{% endif %}
+{% if b.note %}<div class="at small one" style="left: 17px; right: 17px; bottom: 11px">{{ b.note|e }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro draw_podium(b) -%}
+<div class="at soft one" style="left: 28px; right: 28px; top: 22px; font-size: 14px; line-height: 20px">{{ icon("trophy", "#f2d24b", 14, style="vertical-align: -2px; margin-right: 7px") }}{{ b.eyebrow|e }}</div>
+<div class="at one" style="left: 28px; right: 28px; top: 43px; font-size: 21px; line-height: 28px; font-weight: 700">{{ b.title|e }}</div>
+{% if b.empty %}
+<div class="at mid" style="left: 28px; right: 28px; top: 180px; font-size: 16px">{{ b.empty|e }}</div>
+{% else %}
+{% set w = (b.w - 56 - 24) // 3 %}
+{% for spot in b.spots %}
+{% set first = spot.place == 1 %}
+<div class="at mid" style="left: {{ 28 + loop.index0 * (w + 12) }}px; bottom: 24px; width: {{ w }}px">
+  {% if spot.person %}
+  {% if first %}<div style="height: 28px">{{ icon("crown", "#f2d24b", 26, "#f2d24b") }}</div>{% endif %}
+  <div style="width: 60px; margin: 0 auto; padding: 4px; border-radius: 50%; background: {{ '#f2d24b' if first else '#2c5161' }}">{{ face(spot.person, 60, 19) }}</div>
+  <div class="one" style="font-size: 14px; line-height: 28px; font-weight: 700">{{ spot.person.name|e }}</div>
+  {% endif %}
+  <div style="height: {{ spot.height }}px; border-radius: 13px 13px 0 0; {% if spot.person %}background: {{ '#5fd0b3' if first else '#2c5161' }}; color: {{ '#173a48' if first else '#ffffff' }}{% else %}border: 1px dashed #2c5161{% endif %}">
+    <div style="padding-top: 15px; font-size: 33px; line-height: 38px; font-weight: 700">{{ spot.value|e }}</div>
+    <div class="one{{ '' if first else ' soft' }}" style="padding: 0 8px; font-size: 13px; line-height: 20px">{{ spot.note|e }}</div>
+  </div>
+</div>
+{% endfor %}
+{% endif %}
+{%- endmacro %}
+
+{% macro draw_people(b) -%}
+<h3 class="at one" style="left: 17px; right: 17px; top: 14px">{{ b.title|e }}</h3>
+{% for r in b.rows %}
+<div class="at" style="left: 17px; right: 17px; top: {{ 44 + 38 * loop.index0 }}px; height: 38px">
+  <div class="at" style="left: 0; top: 4px">{{ face(r, 28, 12) }}</div>
+  <div class="at one" style="left: 40px; right: 60px; top: 2px; font-size: 14px; line-height: 18px; font-weight: 600">{{ r.name|e }}</div>
+  <div class="at one" style="left: 40px; right: 60px; top: 19px; font-size: 12px; line-height: 15px; color: #5b6474">{{ r.label|e }}</div>
+  <div class="at fig" style="right: 0; top: 8px; font-size: 14px; line-height: 20px; font-weight: 700">{{ r.score }}</div>
+</div>
+{% endfor %}
+{%- endmacro %}
+
+{% macro draw_note(b) -%}
+<div class="at" style="left: 17px; top: 14px; width: 31px; height: 31px; border-radius: 50%; background: {{ b.soft }}">{{ icon(b.icon, b.color, 17, style="position: absolute; left: 7px; top: 7px") }}</div>
+<div class="at" style="left: 62px; right: 17px; top: 13px">
+  <div style="font-size: 12px; line-height: 17px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5b6474">{{ b.label|e }}</div>
+  <div style="font-size: 14px; line-height: 19px; color: #1f2937">{{ b.text|e }}</div>
+</div>
+{%- endmacro %}
+
+{% block slides %}
+{{ s.cover(title, month, lede, cover) }}
+{% for slide in slides %}
+<div class="slide page">
+  <div class="at top">{{ title|e }} <span>· {{ slide.section|e }}</span><span class="month">{{ month|e }}</span></div>
+  {% for b in slide.blocks %}
+  {% if b.kind == "heading" %}
+  <div class="at h" style="{{ place(left, b.y, width, b.h) }}">{{ b.title|e }}{% if b.note %}<p>{{ b.note|e }}</p>{% endif %}</div>
+  {% elif b.kind == "text" %}
+  <div class="at small" style="{{ place(left, b.y, width) }}">{{ b.text|e }}</div>
+  {% elif b.kind == "reason" %}
+  <div class="at box" style="{{ place(left, b.y, width, b.h) }} border-top: 1px solid #d6dee7">
+    {{ icon("info", "#5b6474", 18, style="position: absolute; left: 17px; top: 16px") }}
+    <div class="at" style="left: 48px; right: 17px; top: 15px; font-size: 15px; line-height: 20px; color: #3b4453">{{ b.text|e }}</div>
+  </div>
+  {% elif b.kind == "hero" %}
+  <div class="at dark" style="{{ place(left, b.y, width, b.h) }}">
+    <div class="at" style="left: 26px; top: 22px; font-size: 21px; line-height: 28px; font-weight: 700">{{ _("How each department is doing") }}</div>
+    {% for spot in b.spots %}
+    <div class="at mid" style="left: {{ 20 + loop.index0 * 190 }}px; top: 70px; width: 186px">
+      <div style="font-size: 15px; line-height: 20px; font-weight: 700">{{ icon(spot.icon, "#ffffff", 17, style="vertical-align: -3px; margin-right: 7px") }}{{ spot.title|e }}</div>
+      <div style="height: 82px; padding-top: 7px">{{ ring(spot, 72) }}</div>
+      <div style="font-size: 14px; line-height: 20px; font-weight: 600">{{ spot.status|e }}</div>
+      <div class="soft" style="font-size: 13px; line-height: 16px; max-height: 32px; overflow: hidden">{{ spot.about|e }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% elif b.kind == "band" %}
+  <div class="at dark" style="{{ place(left, b.y, width, b.h) }}">
+    <div class="at" style="left: 24px; top: 17px">{{ ring(b, 70) }}</div>
+    <div class="at one" style="left: 116px; top: 27px; width: 1030px; font-size: 21px; line-height: 27px; font-weight: 700">{{ b.title|e }}</div>
+    <div class="at soft one" style="left: 116px; top: 55px; width: 1030px; font-size: 15px; line-height: 20px"><b style="color: #ffffff">{{ b.status|e }}</b>{% if b.ring %} · {{ b.figure }} {{ b.about|e }}{% endif %}</div>
+  </div>
+  {% elif b.kind == "table" %}
+  <div class="at box" style="{{ place(left, b.y, width, b.h) }} border-top-color: #6d28d9">
+    <table class="months">
+      <tr><th style="width: 28%">{{ _("Figure") }}</th><th style="width: 18%">{{ _("Department") }}</th><th class="r" style="width: 20%">{{ _("Month") }}</th><th class="r" style="width: 20%">{{ _("Month before") }}</th><th class="r">{{ _("Change") }}</th></tr>
+      {% for r in b.rows %}
+      <tr><td><b>{{ r.figure|e }}</b></td><td>{{ r.department|e }}</td><td class="r fig">{{ r.now|e }}</td><td class="r fig">{{ r.before|e }}</td><td class="r fig">{{ r.change|e }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% elif b.kind == "row" %}
+  {% for box in b.boxes %}
+  {% set spot = place(box.x, b.y + box.dy, box.w, box.h) %}
+  {% if box.kind == "podium" %}<div class="at dark" style="{{ spot }}">{{ draw_podium(box) }}</div>
+  {% elif box.kind == "tile" %}<div class="at box" style="{{ spot }} border-top-color: {{ box.color }}">{{ draw_tile(box) }}</div>
+  {% elif box.kind == "chart" %}<div class="at box" style="{{ spot }} border-top-color: {{ box.accent }}">{{ draw_chart(box) }}</div>
+  {% elif box.kind == "people" %}<div class="at box" style="{{ spot }} border-top-color: #a16207">{{ draw_people(box) }}</div>
+  {% elif box.kind == "note" %}<div class="at box" style="{{ spot }} border-top-color: {{ box.color }}">{{ draw_note(box) }}</div>
+  {% endif %}
+  {% endfor %}
+  {% endif %}
+  {% endfor %}
+  <div class="foot">
+    <table><tr><td>{{ _("Confidential") }} · {{ month|e }}</td><td class="num"><span class="page"></span></td></tr></table>
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

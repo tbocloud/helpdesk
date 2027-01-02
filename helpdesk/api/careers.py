@@ -18,12 +18,14 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import (
     cint,
+    date_diff,
     flt,
     fmt_money,
     formatdate,
     getdate,
     sanitize_html,
     strip_html,
+    today,
     validate_email_address,
     validate_phone_number,
 )
@@ -60,6 +62,17 @@ MAX_RESUME_BYTES = 5 * 1024 * 1024
 MAX_NAME = 140
 MAX_LETTER = 5000
 MAX_SUMMARY = 160
+# the icon beside a job, by a word in its title; any other job gets a briefcase
+ICONS = {
+    "write": r"writer|content|copy",
+    "art": r"design|artist|video",
+    "code": r"developer|software|programmer|engineer",
+    "chat": r"sales|support|marketing",
+}
+CLOSES_SOON_DAYS = 7
+# teambackoffice.com's career page reads the openings and sends applications from the browser
+WEBSITE_ORIGINS = ("https://teambackoffice.com", "https://www.teambackoffice.com")
+WEBSITE_METHODS = ("helpdesk.api.careers.openings", "helpdesk.api.careers.apply")
 
 
 class CareersUnavailableError(frappe.ValidationError):
@@ -78,11 +91,11 @@ def published_openings() -> list[dict]:
         )
     if kept.get("failed"):
         raise CareersUnavailableError
-    today = getdate()
+    now = getdate()
     return [
         row
         for row in kept["openings"]
-        if not row["closes_on"] or getdate(row["closes_on"]) >= today
+        if not row["closes_on"] or getdate(row["closes_on"]) >= now
     ]
 
 
@@ -157,6 +170,44 @@ def salary_text(row: dict) -> str | None:
         return None
     per = _("per year") if row.get("salary_per") == "Year" else _("per month")
     return f"{' – '.join(dict.fromkeys(amounts))} {per}"
+
+
+def shown(opening: dict) -> dict:
+    """The opening with what a page adds: its icon and how soon it closes."""
+    title = opening["title"].lower()
+    icon = next((i for i, words in ICONS.items() if re.search(words, title)), "work")
+    return {**opening, "icon": icon, "closes_soon": closes_soon(opening["closes_on"])}
+
+
+def closes_soon(closes_on: str | None) -> str | None:
+    if not closes_on:
+        return None
+    days = date_diff(closes_on, today())
+    if days > CLOSES_SOON_DAYS:
+        return None
+    if days < 1:
+        return _("Closes today")
+    return _("Closes tomorrow") if days == 1 else _("Closes in {0} days").format(days)
+
+
+def allow_website(response, request) -> None:
+    """after_request hook: the company website may read the answers of these two calls, errors
+    and preflights included. Frappe Cloud's proxy keeps this header when it is set."""
+    origin = request.headers.get("Origin")
+    if origin in WEBSITE_ORIGINS and request.path.endswith(WEBSITE_METHODS):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers.add("Vary", "Origin")
+
+
+@frappe.whitelist(  # what the public careers page shows: published openings, public fields - nosemgrep
+    allow_guest=True, methods=["GET"]
+)
+def openings() -> dict:
+    """The published openings for the website's career page. {"openings", "unavailable"}."""
+    try:
+        return {"openings": [shown(o) for o in published_openings()]}
+    except CareersUnavailableError:
+        return {"openings": [], "unavailable": True}
 
 
 @frappe.whitelist(  # the public application form: published openings only, honeypot, limited per IP - nosemgrep

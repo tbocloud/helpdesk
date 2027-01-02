@@ -32,7 +32,8 @@
     <h1>{{ title|e }}</h1>
     <p class="lede">{{ lede|e }}</p>
     {% if hero %}
-    <table class="cols">
+    {% set long = hero|map(attribute=1)|map("string")|map("length")|max > 11 %}
+    <table class="cols{{ ' long' if long else '' }}">
       <tr>
         {% for label, value in hero %}
         <td>

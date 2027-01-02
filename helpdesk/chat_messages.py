@@ -903,7 +903,13 @@ def touch(conversation, doc, files: list[dict], time_known: bool = True):
             if not known or closes > get_datetime(known):
                 values["window_closes_at"] = closes
     elif newest:
-        values["waiting_on"] = "Customer"
+        # the AI's message in a chat people have, and haven't answered, leaves it waiting for them
+        if not (
+            doc.sender_type == "AI"
+            and row.get("status") == "Open"
+            and row.get("waiting_since")
+        ):
+            values["waiting_on"] = "Customer"
         if doc.sender_type == "Staff":
             # a person answered (text, files or a template); the AI's replies don't count
             values["waiting_since"] = None
