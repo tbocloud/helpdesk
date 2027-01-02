@@ -18,6 +18,7 @@ import App from "./App.vue";
 import { spritePlugin } from "frappe-ui/icons";
 import { createDialog } from "./components/dialogs";
 import "./index.css";
+import "./composables/useLook";
 import { router } from "./router";
 import { isCustomerPortal } from "@/utils";
 import { translationPlugin } from "./translation";

@@ -279,8 +279,12 @@ look disagree, this wins:
 
 The owner chose the look of univer.ai for the Helpdesk: warm paper, one clear blue, and the chosen
 thing drawn like a chosen spreadsheet cell. It lives in **one file, `desk/src/paper.css`**, imported
-after `theme.css`; where it and the sections above disagree, it wins. To go back to the teal look,
-revert its pull request.
+after `theme.css`; where it and the sections above disagree, it wins.
+
+**The old look stays** for whoever prefers it: **Switch to old look** in the profile menu, or Settings
+→ Preferences → Old look. It is kept in that browser (`useLook.ts` sets `data-look="old"` on the
+page), turns `paper.css` off and the `old-look:` classes on. Build new things for the paper look with
+the tokens; they then follow the old look by themselves. Use `old-look:` only where a token can't.
 
 | Token | Light | Dark |
 | --- | --- | --- |

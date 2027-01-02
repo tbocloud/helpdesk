@@ -17,12 +17,30 @@
       <div>
         <SettingsSection
           :title="__('Appearance')"
-          :description="__('The theme changes straight away.')"
+          :description="__('These change straight away, in this browser.')"
         >
           <ThemeSwitcher
             :name="config.brandName"
             :logo="config.brandLogo || HDLogo"
           />
+          <SettingRow
+            v-slot="{ id }"
+            class="mt-5"
+            :label="__('Old look')"
+            :description="
+              __(
+                'The teal look with the dark menu bar, as it was before January 2027.'
+              )
+            "
+          >
+            <Switch
+              :id="id"
+              :model-value="isOld"
+              @update:model-value="
+                (on: boolean) => setLook(on ? 'old' : 'paper')
+              "
+            />
+          </SettingRow>
         </SettingsSection>
         <SettingsSection :title="__('Language and time')">
           <LanguageTimezoneSetting :user="user" />
@@ -80,8 +98,10 @@ import {
   NEW_TICKET_TONE,
   playNotificationSound,
 } from "@/composables/notificationSound";
+import { useLook } from "@/composables/useLook";
 import LucideVolume2 from "~icons/lucide/volume-2";
 
+const { isOld, setLook } = useLook();
 const config = useConfigStore();
 const authStore = useAuthStore();
 const user = createDocumentResource({

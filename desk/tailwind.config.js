@@ -183,6 +183,10 @@ export default {
     function ({ addUtilities }) {
       addUtilities(compactWeights);
     },
+    // for whoever keeps the teal look (src/composables/useLook.ts)
+    function ({ addVariant }) {
+      addVariant("old-look", ':root[data-look="old"] &');
+    },
     function ({ addUtilities }) {
       addUtilities({
         ".hide-scrollbar": {
