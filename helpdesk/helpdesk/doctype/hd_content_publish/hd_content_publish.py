@@ -6,8 +6,12 @@ from frappe.utils import get_datetime
 
 QUEUED = "Queued"
 PUBLISHING = "Publishing"
+# Postiz took the post and is sending it; its poll says when it is live
+SENT = "Sent"
 PUBLISHED = "Published"
 FAILED = "Failed"
+META = "Meta"
+POSTIZ = "Postiz"
 
 
 class HDContentPublish(Document):

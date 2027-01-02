@@ -1,29 +1,23 @@
 """Publishing a client-approved content post to the client's Facebook Page and Instagram
 (docs/meta-publishing.md).
 
-The post carries one `HD Content Publish` row per target. Queueing writes the rows;
-`process_post` (run in the background for "Publish now", and by the five-minute
-scheduler for scheduled rows) claims each due row once, posts it, and records the live
-link or the error. Transient errors are tried again with a growing wait, three tries in
-all; the final failure tells the post's people."""
-
-import html
-import re
+The post carries one `HD Content Publish` row per target, `provider` Meta for these.
+Queueing writes the rows; the shared runner in `helpdesk.integrations.publishing` claims
+each due row once and calls `publish_row` here, which posts it through the Graph API and
+records the live link or the error (retries and the failure notice are shared too)."""
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr, get_datetime, now_datetime, strip_html
+from frappe.utils import add_to_date, cstr, get_datetime, now_datetime, strip_html
 
-from helpdesk.content_team import head_approvers
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     content_project_for,
 )
 from helpdesk.helpdesk.doctype.hd_content_publish.hd_content_publish import (
-    FAILED,
+    META,
     PUBLISHED,
     PUBLISHING,
     QUEUED,
-    next_auto_publish,
 )
 from helpdesk.helpdesk.doctype.hd_meta_connection.hd_meta_connection import (
     CONNECTED,
@@ -41,21 +35,19 @@ from helpdesk.integrations.meta.flows import (
     InstagramFlow,
 )
 from helpdesk.integrations.meta.graph import GraphClient, MetaError
+from helpdesk.integrations.publishing import POST, PUBLISHABLE, caption_for, extension
+from helpdesk.integrations.publishing import post_media as attached_media
+from helpdesk.integrations.publishing import (
+    record_failure,
+    record_published,
+    refresh_post,
+)
 from helpdesk.tasky.permissions import can_handle_credentials
-from helpdesk.work_reminders import notify_users
 
-POST = "HD Content Post"
 PUBLISH = "HD Content Publish"
 CONNECTION = "HD Meta Connection"
 FACEBOOK, INSTAGRAM = "Facebook", "Instagram"
 TARGETS = (FACEBOOK, INSTAGRAM)
-# the client has approved; nothing earlier may go out
-PUBLISHABLE = ("Approved", "Scheduled")
-MAX_TRIES = 3
-# minutes to wait after the first and second failed try
-RETRY_MINUTES = (5, 15)
-# a row left Publishing this long means its worker died
-STALE_MINUTES = 30
 IMAGE_TYPES = ("jpg", "jpeg", "png", "webp")
 VIDEO_TYPES = ("mp4", "mov")
 # Instagram accepts JPEG images only
@@ -66,31 +58,9 @@ CAROUSEL_MAX = 10
 # --------------------------------------------------------------- what to post --
 
 
-def extension(file_name: str | None) -> str:
-    return (file_name or "").rsplit(".", 1)[-1].lower()
-
-
 def post_media(post: str) -> list[dict]:
-    """The post's images and videos, oldest first. Other attachments (designs, documents)
-    are for the team and are never posted."""
-    files = frappe.qb.get_query(
-        "File",
-        fields=["name", "file_name"],
-        filters={
-            "attached_to_doctype": POST,
-            "attached_to_name": post,
-            "is_folder": 0,
-        },
-        order_by="creation asc",
-    ).run(as_dict=True)
-    media = []
-    for f in files:
-        ext = extension(f.file_name)
-        if ext in IMAGE_TYPES:
-            media.append({"file": f.name, "name": f.file_name, "kind": "image"})
-        elif ext in VIDEO_TYPES:
-            media.append({"file": f.name, "name": f.file_name, "kind": "video"})
-    return media
+    """The post's images and videos that Meta takes, oldest first."""
+    return attached_media(post, IMAGE_TYPES, VIDEO_TYPES)
 
 
 def resolve_kind(media: list[dict], requested: str | None) -> str:
@@ -141,23 +111,6 @@ def check_target(target: str, kind: str, media: list[dict], connection):
             )
     elif kind == STORY:
         frappe.throw(_("Stories can only go to Instagram here."))
-
-
-def html_to_text(text: str | None) -> str:
-    text = re.sub(r"<br\s*/?>|</p>|</div>|</li>", "\n", text or "")
-    lines = [line.strip() for line in html.unescape(strip_html(text)).splitlines()]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-
-
-def caption_for(post) -> str:
-    """The post's sub copy (its title when that is empty), then its hashtags."""
-    text = html_to_text(post.caption) or cstr(post.title).strip()
-    tags = " ".join(
-        t if t.startswith("#") else f"#{t}"
-        for t in re.split(r"[,\s]+", post.hashtags or "")
-        if t
-    )
-    return "\n\n".join(part for part in (text, tags) if part)
 
 
 def default_targets(post) -> list[str]:
@@ -268,6 +221,7 @@ def queue(
             "meta_publishes",
             {
                 "target": target,
+                "provider": META,
                 "status": QUEUED,
                 "publish_kind": kind,
                 "publish_at": when,
@@ -283,7 +237,7 @@ def queue(
     post.save(ignore_permissions=True)
     if not later:
         frappe.enqueue(
-            "helpdesk.integrations.meta.publisher.process_post",
+            "helpdesk.integrations.publishing.process_post",
             post_name=post.name,
             queue="long",
             timeout=1800,
@@ -299,7 +253,9 @@ def cancel_queued(post_name: str, target: str | None = None):
     keep = [
         r
         for r in post.meta_publishes
-        if r.status != QUEUED or (target and r.target != target)
+        if r.status != QUEUED
+        or (r.provider or META) != META
+        or (target and r.target != target)
     ]
     post.set("meta_publishes", keep)
     post.save(ignore_permissions=True)
@@ -310,77 +266,8 @@ def cancel_queued(post_name: str, target: str | None = None):
 # ---------------------------------------------------------------- publishing --
 
 
-def process_post(post_name: str):
-    """Send every queued target of the post that is due."""
-    for row in due_rows(post_name):
-        publish_row(row)
-
-
-def due_rows(post_name: str | None = None) -> list[str]:
-    """Names of queued rows whose time (and retry wait) has come."""
-    now = now_datetime()
-    Row = frappe.qb.DocType(PUBLISH)
-    query = (
-        frappe.qb.from_(Row)
-        .select(Row.name)
-        .where(Row.parenttype == POST)
-        .where(Row.status == QUEUED)
-        .where((Row.publish_at.isnull()) | (Row.publish_at <= now))
-        .where((Row.next_try_on.isnull()) | (Row.next_try_on <= now))
-        .orderby(Row.publish_at)
-    )
-    if post_name:
-        query = query.where(Row.parent == post_name)
-    return query.run(pluck=True)
-
-
-def publish_due():
-    """Scheduler, every five minutes: send what is due, and free rows a dead worker left."""
-    free_stale_rows()
-    for row in due_rows():
-        try:
-            publish_row(row)
-        except Exception:  # noqa: BLE001 - one bad post must not stop the others
-            frappe.log_error(title=f"Meta publish failed for {row}")
-
-
-def free_stale_rows():
-    cutoff = add_to_date(now_datetime(), minutes=-STALE_MINUTES)
-    Row = frappe.qb.DocType(PUBLISH)
-    stale = (
-        frappe.qb.from_(Row)
-        .select(Row.name, Row.parent)
-        .where(Row.status == PUBLISHING)
-        .where(Row.modified < cutoff)
-        .run(as_dict=True)
-    )
-    for row in stale:
-        record_failure(
-            row.name,
-            MetaError(
-                _("The post was interrupted. Check the page before trying again.")
-            ),
-        )
-
-
-def claim(row_name: str) -> bool:
-    """Take a queued row for publishing, once: whoever flips it to Publishing owns it.
-    The post is locked first, as queue() and cancel_queued() do, so a row can't be claimed
-    while they replace or remove it."""
-    parent = frappe.db.get_value(PUBLISH, row_name, "parent")
-    if not parent or not frappe.db.get_value(POST, parent, "name", for_update=True):
-        return False
-    status = frappe.db.get_value(PUBLISH, row_name, "status", for_update=True)
-    if status != QUEUED:
-        return False
-    frappe.db.set_value(PUBLISH, row_name, "status", PUBLISHING)
-    frappe.db.commit()  # the claim must be visible to the next scheduler run at once - nosemgrep
-    return True
-
-
 def publish_row(row_name: str):
-    if not claim(row_name):
-        return
+    """Post one row the shared runner has claimed."""
     row = frappe.get_doc(PUBLISH, row_name)
     post = frappe.get_doc(POST, row.parent)
     connection = connection_for(post)
@@ -404,106 +291,32 @@ def publish_row(row_name: str):
             row.publish_kind, media, caption_for(post), row.link
         )
     except MetaError as e:
-        record_failure(row_name, e)
+        record_failure(row_name, e, on_failure=mark_expired)
     else:
-        frappe.db.set_value(
-            PUBLISH,
-            row_name,
-            {
-                "status": PUBLISHED,
-                "meta_post_id": meta_id,
-                "permalink": permalink,
-                "published_on": now_datetime(),
-                "error": None,
-                "next_try_on": None,
-            },
-        )
-        frappe.db.commit()  # a post that is live on Meta must be recorded even if a later step fails - nosemgrep
-        refresh_post(post.name)
+        record_published(row_name, {"meta_post_id": meta_id, "permalink": permalink})
 
 
-def record_failure(row_name: str, error: MetaError):
-    """A failed try: wait and try again if it may pass and tries are left, else Failed
-    and tell the people on the post."""
-    row = frappe.get_doc(PUBLISH, row_name)
-    attempts = cint(row.attempts) + 1
-    retry = error.transient and attempts < MAX_TRIES
-    frappe.db.set_value(
-        PUBLISH,
-        row_name,
-        {
-            "status": QUEUED if retry else FAILED,
-            "attempts": attempts,
-            "error": error.user_message,
-            "next_try_on": (
-                add_to_date(now_datetime(), minutes=RETRY_MINUTES[attempts - 1])
-                if retry
-                else None
-            ),
-        },
-    )
+def mark_expired(row, error: MetaError):
+    """A revoked or expired token: the connection must be made again."""
     if error.token_expired:
         connection = connection_for(frappe.get_doc(POST, row.parent))
         if connection:
             connection.mark(EXPIRED, error.user_message)
-    frappe.db.commit()  # the failure and its wait must survive the notification step - nosemgrep
-    refresh_post(row.parent)
-    if not retry:
-        tell_failure(row.parent, row.target, error.user_message)
 
 
-def tell_failure(post_name: str, target: str, message: str):
-    post = frappe.get_doc(POST, post_name)
-    people = {post.owner, post.marketer, *head_approvers()}
-    notify_users(
-        sorted(u for u in people if u),
-        POST,
-        post_name,
-        _("Couldn't post {0} to {1}: {2}").format(post.label, _(target), message),
-        link=post.board_path(),
-    )
+def stale_error(row_name: str) -> MetaError:
+    return MetaError(_("The post was interrupted. Check the page before trying again."))
 
 
-def refresh_post(post_name: str):
-    """Keep the post in step with its rows: the next auto-publish time, Scheduled while
-    something waits, and Published (with the live link) once every target is."""
-    post = frappe.get_doc(POST, post_name)
-    rows = post.meta_publishes
-    queued = [r for r in rows if r.status == QUEUED]
-    pending = queued + [r for r in rows if r.status == PUBLISHING]
-    upcoming = next_auto_publish(queued)
-    if rows and not pending and all(r.status == PUBLISHED for r in rows):
-        links = {r.target: r.permalink for r in rows if r.permalink}
-        facebook = next((r for r in rows if r.target == FACEBOOK), None)
-        post.meta_publish_on = None
-        post.status = "Published"
-        # each platform's own live link, beside any added by hand for the others
-        post.published_links = {
-            **(frappe.parse_json(post.published_links or "{}") or {}),
-            **links,
-        }
-        # a post can't be Published without a link; a missing permalink falls back to the id
-        post.published_url = (
-            links.get(FACEBOOK)
-            or links.get(INSTAGRAM)
-            or (facebook and f"https://www.facebook.com/{facebook.meta_post_id}")
-            or f"https://www.instagram.com/{connection_for(post).instagram_username}/"
-        )
-        post.save(ignore_permissions=True)
-        post.add_comment(
-            "Info",
-            _("Published to {0} by the hub.").format(
-                ", ".join(_(r.target) for r in rows)
-            ),
-        )
-        return
-    frappe.db.set_value(
-        POST, post_name, "meta_publish_on", upcoming, update_modified=False
-    )
-    if post.status == "Scheduled" and not pending:
-        frappe.db.set_value(
-            POST, post_name, "status", "Approved", update_modified=False
-        )
+def fallback_url(post, rows) -> str | None:
+    """With no permalink, the Facebook post by its id, else the Instagram profile."""
+    facebook = next((r for r in rows if r.target == FACEBOOK and r.meta_post_id), None)
+    if facebook:
+        return f"https://www.facebook.com/{facebook.meta_post_id}"
+    connection = connection_for(post)
+    if connection and connection.instagram_username:
+        return f"https://www.instagram.com/{connection.instagram_username}/"
+    return None
 
 
 # --------------------------------------------------------------------- state --
@@ -563,5 +376,6 @@ def publish_state(post_name: str) -> dict:
                 "attempts": r.attempts,
             }
             for r in post.meta_publishes
+            if (r.provider or META) == META
         ],
     }

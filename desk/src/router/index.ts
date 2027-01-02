@@ -429,6 +429,12 @@ const portalRoutes = [
     props: true,
   },
   {
+    path: "/projects/:projectId/social",
+    name: "TaskySocial",
+    component: () => import("@/pages/tasky/ProjectSocial.vue"),
+    props: true,
+  },
+  {
     path: "/projects/:projectId/ads",
     name: "TaskyAds",
     component: () => import("@/pages/tasky/ProjectAds.vue"),

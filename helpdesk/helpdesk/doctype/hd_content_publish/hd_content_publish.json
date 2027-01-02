@@ -5,15 +5,49 @@
 			"fieldname": "target",
 			"fieldtype": "Select",
 			"label": "Target",
-			"options": "Facebook\nInstagram",
+			"options": "Facebook\nInstagram\nLinkedIn\nLinkedIn Page\nYouTube\nThreads\nTikTok\nBluesky",
 			"reqd": 1,
 			"in_list_view": 1
+		},
+		{
+			"fieldname": "provider",
+			"fieldtype": "Select",
+			"label": "Provider",
+			"options": "Meta\nPostiz",
+			"default": "Meta",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "postiz_channel",
+			"fieldtype": "Link",
+			"label": "Postiz Channel",
+			"options": "HD Postiz Channel",
+			"depends_on": "eval:doc.provider=='Postiz'"
+		},
+		{
+			"fieldname": "external_id",
+			"fieldtype": "Data",
+			"label": "Postiz Post ID",
+			"depends_on": "eval:doc.provider=='Postiz'"
+		},
+		{
+			"fieldname": "sent_on",
+			"fieldtype": "Datetime",
+			"label": "Sent To Postiz",
+			"depends_on": "eval:doc.provider=='Postiz'"
+		},
+		{
+			"fieldname": "postiz_settings",
+			"fieldtype": "JSON",
+			"label": "Postiz Settings",
+			"description": "What this network needs for this post: YouTube title and made-for-kids, TikTok privacy",
+			"depends_on": "eval:doc.provider=='Postiz'"
 		},
 		{
 			"fieldname": "status",
 			"fieldtype": "Select",
 			"label": "Status",
-			"options": "Queued\nPublishing\nPublished\nFailed",
+			"options": "Queued\nPublishing\nSent\nPublished\nFailed",
 			"default": "Queued",
 			"in_list_view": 1
 		},
@@ -81,7 +115,7 @@
 	"engine": "InnoDB",
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-10-30 12:00:00.000000",
+	"modified": "2027-01-01 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Content Publish",
@@ -91,6 +125,11 @@
 	"states": [],
 	"field_order": [
 		"target",
+		"provider",
+		"postiz_channel",
+		"external_id",
+		"sent_on",
+		"postiz_settings",
 		"status",
 		"publish_kind",
 		"publish_at",

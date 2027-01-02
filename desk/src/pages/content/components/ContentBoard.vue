@@ -761,7 +761,7 @@
                     class="size-4 text-ink-gray-6"
                     aria-hidden="true"
                   />
-                  {{ __("Publish to Meta") }}
+                  {{ __("Publish") }}
                 </button>
                 <button
                   v-if="auth.canEditContent"

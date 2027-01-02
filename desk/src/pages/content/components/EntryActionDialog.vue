@@ -103,6 +103,14 @@
           :open="open"
           @changed="emit('done')"
         />
+        <!-- a live post's dialog is for boosting, so the other networks stay out of it -->
+        <PostizPublishPanel
+          v-if="action === 'meta' && post.status !== 'Published'"
+          class="border-t border-outline-gray-2 pt-4"
+          :post="post"
+          :open="open"
+          @changed="emit('done')"
+        />
 
         <ErrorMessage :message="error" />
       </form>
@@ -139,6 +147,7 @@ import {
 } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import MetaPublishPanel from "./MetaPublishPanel.vue";
+import PostizPublishPanel from "./PostizPublishPanel.vue";
 import RoleHoursField from "./RoleHoursField.vue";
 import {
   type ContentPost,
@@ -235,9 +244,9 @@ const copy = computed(() => {
             submit: "",
           }
         : {
-            title: __("Publish to Meta"),
+            title: __("Publish"),
             help: __(
-              "Post this approved entry to the client's Facebook Page and Instagram from here."
+              "Post this approved entry to the client's channels from here: Facebook and Instagram through Meta, the rest through Postiz."
             ),
             submit: "",
           };
@@ -309,7 +318,7 @@ watch(open, (isOpen) => {
 });
 
 async function submit() {
-  // the Meta panel has its own buttons; Enter in its fields must not run another action
+  // the publish panels have their own buttons; Enter in their fields must not run another action
   if (!teamLoaded.value || props.action === "meta") return;
   const post = props.post!;
   error.value = "";

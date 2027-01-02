@@ -188,6 +188,7 @@ import LucideRepeat from "~icons/lucide/repeat";
 import LucideServer from "~icons/lucide/server";
 import LucideMegaphone from "~icons/lucide/megaphone";
 import LucideShare2 from "~icons/lucide/share-2";
+import LucideRadioTower from "~icons/lucide/radio-tower";
 import LucideUserStar from "~icons/lucide/user-star";
 import LucideUserX from "~icons/lucide/user-x";
 import LucideKanban from "~icons/lucide/square-kanban";
@@ -249,6 +250,13 @@ const tabs = [
     needs: "can_handle_credentials",
   },
   {
+    label: "Social",
+    to: "TaskySocial",
+    icon: LucideRadioTower,
+    // LinkedIn, YouTube and the rest through Postiz, for the same people as Meta
+    needs: "can_handle_credentials",
+  },
+  {
     label: "Ads",
     to: "TaskyAds",
     icon: LucideMegaphone,
@@ -287,7 +295,7 @@ function isCurrent(tab: { to: string; also?: string[] }) {
   return name === tab.to || !!tab.also?.includes(name);
 }
 
-// the tabs that list the project's tasks (Files, Credentials, Meta and Sign-off don't)
+// the tabs that list the project's tasks (Files, Credentials, Meta, Social and Sign-off don't)
 const TASK_TABS = [
   "TaskyProject",
   "TaskyChecklist",
