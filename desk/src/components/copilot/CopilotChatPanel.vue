@@ -168,9 +168,17 @@
         <span
           v-for="f in files"
           :key="f.name"
-          class="rounded bg-surface-gray-2 px-2 py-0.5 text-sm text-ink-gray-7"
+          class="flex min-w-0 items-center gap-1 rounded bg-surface-gray-2 px-2 py-0.5 text-sm text-ink-gray-7"
         >
-          {{ f.file_name }}
+          <span class="truncate">{{ f.file_name }}</span>
+          <button
+            type="button"
+            class="grid size-4 shrink-0 place-items-center rounded hover:bg-surface-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+            :aria-label="__('Remove {0}', f.file_name)"
+            @click="files = files.filter((other) => other.name !== f.name)"
+          >
+            <LucideX class="size-3" aria-hidden="true" />
+          </button>
         </span>
       </div>
       <textarea
@@ -181,6 +189,7 @@
         :aria-label="__('Message TBO Copilot')"
         class="w-full resize-none rounded border-outline-gray-2 text-base"
         @keydown.enter.exact.prevent="send"
+        @paste="onPaste"
       />
       <div class="mt-1.5 flex items-center justify-between">
         <FileUploader
@@ -197,7 +206,7 @@
             <Button
               variant="ghost"
               size="sm"
-              :loading="uploading"
+              :loading="uploading || pasting"
               :aria-label="__('Attach a screenshot or video')"
               @click="openFileSelector()"
             >
@@ -214,7 +223,7 @@
           variant="solid"
           size="sm"
           :loading="store.busy"
-          :disabled="!draft.trim() && !files.length"
+          :disabled="pasting || (!draft.trim() && !files.length)"
           @click="send"
         >
           {{ __("Send") }}
@@ -231,6 +240,11 @@ import CopilotSteps from "@/components/copilot/CopilotSteps.vue";
 import CopilotToday from "@/components/copilot/CopilotToday.vue";
 import CopilotVoice from "@/components/copilot/CopilotVoice.vue";
 import { useDevice } from "@/composables";
+import {
+  uploadFailed,
+  useCopilotPaste,
+  type CopilotFile,
+} from "@/composables/copilotPaste";
 import { useScreenSize } from "@/composables/screen";
 import { useShortcut } from "@/composables/shortcuts";
 import {
@@ -242,7 +256,7 @@ import {
 } from "@/stores/copilotChat";
 import { useSidebarStore } from "@/stores/sidebar";
 import { __ } from "@/translation";
-import { Button, FileUploader, toast } from "frappe-ui";
+import { Button, FileUploader } from "frappe-ui";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import LucidePanelRightClose from "~icons/lucide/panel-right-close";
@@ -252,7 +266,8 @@ import LucideX from "~icons/lucide/x";
 
 const store = useCopilotChatStore();
 const draft = ref("");
-const files = ref<{ name: string; file_name: string }[]>([]);
+const files = ref<CopilotFile[]>([]);
+const { onPaste, pasting } = useCopilotPaste(() => store.chat, files);
 const scroller = ref<HTMLElement | null>(null);
 const sidebar = useSidebarStore();
 const route = useRoute();
@@ -340,14 +355,6 @@ const starters = computed(() => [
   __("What should I work on today?"),
 ]);
 
-// the upload's own refusal (too big, not allowed) instead of a spinner that ends in nothing
-function uploadFailed(error: unknown) {
-  const text =
-    (error as { messages?: string[]; message?: string })?.messages?.[0] ||
-    (error as { message?: string })?.message;
-  toast.error(text || __("The file could not be attached."));
-}
-
 const box = ref<HTMLTextAreaElement | null>(null);
 /** under what is already typed; the person reads it and sends it */
 async function addText(text: string) {
@@ -369,6 +376,8 @@ watch(
 );
 
 async function send() {
+  // a pasted picture still on its way would be left out of the message
+  if (pasting.value) return;
   if (!draft.value.trim() && !files.value.length) return;
   const text = draft.value;
   const names = files.value.map((f) => f.name);

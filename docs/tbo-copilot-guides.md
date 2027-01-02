@@ -19,7 +19,8 @@ Who does what, what Copilot sends you, and what you press. The full reference is
   your reply. **Edit** on Copilot's draft puts it in that box to change first. Your replies (from here or the
   Customer tab) show in the chat as "<your name> to the customer".
 - **Buttons that ask for a reason** (Reject…, Undo…) open a box. A button that is refused says why in a message at the top.
-- **The paperclip** attaches files to the chat (the panel and the ticket chat).
+- **The paperclip** attaches files to the chat (the panel and the ticket chat). A screenshot or copied file can also be
+  **pasted** into the message box (Cmd+V, or Ctrl+V); the cross beside its name leaves it out before you send.
 - **"What is waiting for me?"** in the Copilot panel or Teams lists your fix approvals, release and action approvals, and tickets waiting for you to choose who takes them, then each approval's card with its buttons. The same list comes at 09:00 each working day.
 - **Answering in words:** "approve" or "reject" brings the card of what you mean, with its buttons, to press: the one Copilot just showed you, or the one on the ticket you are on. A typed word never approves anything by itself.
 - **Asking about a fix:** after you approve an action, ask "what did you do?" or "what did the restart show?" in Teams or the panel: Copilot answers from what ran (the Press job and its result, who approved, the watcher's check), and the question shows in the ticket's Chat tab too.
