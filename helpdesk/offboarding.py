@@ -85,7 +85,7 @@ def offboard(settings, dry_run: bool) -> dict:
         return {"status": "capped", "people": people, "cap": cap}
     for person in people:
         disable(person)
-    notify_managers(people)
+    notify_managers(people, _("Disabled after leaving Microsoft: {0}"))
     return {"status": "done", "people": people, "cap": cap}
 
 
@@ -205,15 +205,16 @@ def people_list(people: list[dict]) -> str:
     return ", ".join(f"{p['full_name']} ({_(p['reason'])})" for p in people)
 
 
-def notify_managers(people: list[dict]):
+def notify_managers(people: list[dict], message: str, link: str = PEOPLE_LINK):
+    """`message` has {0} where the people are named."""
     if not people:
         return
     notify_users(
         get_users_with_role("Agent Manager"),
         LOG,
         people[0]["log"],
-        _("Disabled after leaving Microsoft: {0}").format(people_list(people)),
-        link=PEOPLE_LINK,
+        message.format(people_list(people)),
+        link=link,
     )
 
 

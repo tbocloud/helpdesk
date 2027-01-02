@@ -16,6 +16,7 @@ from helpdesk.api.hr_report import require_access
 from helpdesk.api.leads import send_file
 from helpdesk.company_roles import require_action
 from helpdesk.divisions import crm_client
+from helpdesk.integrations.crm import leavers
 from helpdesk.integrations.crm.leads import (
     HR_API,
     LeadsForbiddenError,
@@ -204,6 +205,8 @@ def save_hr_doc(
         from_name=from_name or None,
     )
     forget_parts()
+    if doc.get("doctype") == "Employee" and doc.get("status") == leavers.LEFT:
+        leavers.run_soon()
     if doc.get("doctype") == "Interview":
         recruitment_emails.run_soon()
     return with_erp_url(answer)

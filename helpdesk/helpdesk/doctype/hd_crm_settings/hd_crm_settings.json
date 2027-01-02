@@ -19,6 +19,7 @@
 		"add_crm_users",
 		"column_break_3",
 		"disable_left_users",
+		"disable_left_employees",
 		"customers_section",
 		"sync_customers",
 		"created_in_crm",
@@ -166,6 +167,13 @@
 			"label": "Disable CRM Users Who Leave Helpdesk",
 			"default": "1",
 			"description": "Only users this connection created on the CRM site; people created directly in the CRM are never touched."
+		},
+		{
+			"fieldname": "disable_left_employees",
+			"fieldtype": "Check",
+			"label": "Disable Helpdesk Users Whose Employee Status Is Left",
+			"default": "1",
+			"description": "Checked every 15 minutes. Their helpdesk account is disabled and their agent deactivated, so they can't sign in or be picked. Their past work stays."
 		},
 		{
 			"fieldname": "customers_section",
@@ -360,7 +368,7 @@
 	],
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-11-12 12:00:00.000000",
+	"modified": "2027-01-02 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD CRM Settings",

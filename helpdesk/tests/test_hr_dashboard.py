@@ -1187,6 +1187,14 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(saved["erp_url"], self.crm.base)
         self.assertIn("tbo_smart.api.hub_hr.get_hr_doc", self.crm.lead_paths)
 
+    def test_setting_an_employee_to_left_removes_their_access_at_once(self):
+        self.crm.lead_answers["save_hr_doc"] = {"doctype": "Employee", "doc": {}}
+        for status, runs in (("Active", 0), ("Left", 1)):
+            doc = {"doctype": "Employee", "name": "EMP-ANU", "status": status}
+            with patch("helpdesk.integrations.crm.leavers.run_soon") as run_soon:
+                run_as_user(HR, lambda doc=doc: hr_actions.save_hr_doc(doc))
+            self.assertEqual(run_soon.call_count, runs, status)
+
     def test_an_applicants_interviews_and_open_offer(self):
         asha = {"job_applicant": "asha@example.com", "docstatus": 0}
         self.crm.hr_rows = {

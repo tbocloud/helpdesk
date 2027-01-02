@@ -46,6 +46,32 @@ Only what's missing is created; existing accounts keep their roles and details.
   once they're disabled or deactivated in helpdesk. People created directly in the CRM are
   never touched, and nobody is deleted.
 
+## Employees who left (implemented)
+
+*Disable helpdesk users whose employee status is Left* (`disable_left_employees`, on by
+default; asked for on 2027-01-02). `helpdesk/integrations/crm/leavers.py`:
+
+- **When**: every 15 minutes, and at once when HR sets the status to Left on the Employee's
+  page in the hub.
+- **Who**: the enabled desk user of an Employee with status **Left**, matched by `user_id`,
+  else `company_email`, else `prefered_email`. Someone who also has an Employee record that
+  isn't Left (rehired, or moved to another company) stays. System Managers are disabled too,
+  unlike offboarding from Microsoft, because HR recorded that they left. Administrator and
+  the automation user never are.
+- **What**: the User is disabled (sessions refused, OAuth tokens revoked) and the HD Agent
+  deactivated. That leaves them out of the people pickers and the assignment rules'
+  rotation. An **HD Offboarding Log** row says "Left on the ERP site", and the Agent
+  Managers get one notice linking to the handover page.
+- **What stays**: past work, open tickets and tasks (moved with the handover,
+  [project-access.md](project-access.md)), and team, role and company rows. Reports still
+  count their work.
+- **Coming back**: set the Employee Active first, then enable the User and the agent. While
+  the record says Left, the next run disables them again.
+- **Failures**: an ERP site that can't be read changes nobody and writes an Error Log; one
+  person who can't be saved doesn't stop the others.
+
+Tests: `helpdesk/tests/test_crm_leavers.py`.
+
 ## Customers, both ways (implemented)
 
 *Sync customers both ways*: helpdesk **HD Customer** ↔ the CRM's customers, matched by
@@ -222,7 +248,7 @@ Tests: `helpdesk/tests/test_crm_user_sync.py` and `helpdesk/tests/test_timesheet
   they see and change. For holidays
   and leave it needs read access to **Holiday List**, **Company**, **Leave Application** and
   **Employee** (System Manager has it; with a narrower role, add read in Role Permissions).
-- The hub only creates, enables and (for users it created) disables records. The one
+- On the CRM site, the hub only creates, enables and (for users it created) disables records. The one
   deletion is a draft Sales Invoice it created itself, when recording it in the hub failed.
   Holidays and leave are only read.
 - Every call to an ERP site goes through one connection pool per worker (`POOL` in

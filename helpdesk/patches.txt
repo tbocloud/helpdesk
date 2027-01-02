@@ -127,3 +127,4 @@ helpdesk.patches.v16_0_3.record_chat_replies_on_tickets
 helpdesk.patches.v16_0_3.task_time_warnings_on
 helpdesk.patches.v16_0_3.add_accountant_role
 helpdesk.patches.v16_0_3.handed_over_chats_wait_for_us
+helpdesk.patches.v16_0_3.disable_left_employees_on

@@ -24,6 +24,7 @@ from helpdesk.company_roles import (
 )
 from helpdesk.divisions import DIVISION
 from helpdesk.integrations.crm.client import CRMClient, CRMError
+from helpdesk.utils import only_active
 
 
 def require_role_manager(division: str):
@@ -84,7 +85,8 @@ def get_roles(division: str | None = None) -> dict:
 
 
 def people_by_role(division: str) -> dict[str, list[dict]]:
-    """{company role: [{user, full_name}]} of the company's members, by name."""
+    """{company role: [{user, full_name}]} of the company's members, by name, without the
+    people who left."""
     member = frappe.qb.DocType(MEMBER)
     user = frappe.qb.DocType("User")
     rows = (
@@ -96,7 +98,7 @@ def people_by_role(division: str) -> dict[str, list[dict]]:
         .orderby(user.full_name)
     ).run(as_dict=True)
     people = {}
-    for row in rows:
+    for row in only_active(rows):
         people.setdefault(row.pop("company_role"), []).append(row)
     return people
 
