@@ -45,8 +45,9 @@ Every figure follows the sample's developer notes:
 
 - **Quotations**: submitted, by transaction date, before tax. Converted = status Ordered or
   Partially Ordered; the rest are Lost, Expired or Open.
-- **Revenue**: GL entries on Income accounts, credit less debit, so GST (a liability) is
-  never in it. **Expense**: GL entries on Expense accounts, debit less credit: supplier
+- **Revenue**: GL entries on Income accounts, credit less debit, so sales tax (a
+  liability) is never in it. The tax is named for the active company's country: GST in
+  India (and without a company), VAT elsewhere (the Gulf companies), as on the proposals. **Expense**: GL entries on Expense accounts, debit less credit: supplier
   bills, payroll, claims and journals alike. **Net profit** is revenue less expense, as the
   Profit and Loss statement counts it.
 - **Invoices** by posting date; a status from what is still owed on each now: Paid, Overdue
@@ -96,6 +97,11 @@ The colours stay the same on every slide: ERP teal, Digital Marketing orange, Co
 | Cash flow | 13 Cash flow: opening, in, out, closing, each account's balance, and whether the cash covers the overdue bills. |
 | Review | 14 Monthly finance review: quotations, revenue and profit, clients and suppliers, and cash, this month against last month and till date, and who to collect from and pay first. |
 
+**Salaries.** Without the ERP site's salary right (HR Manager, System Manager, Accounts
+Manager), the expense entries add up salary lines per account and cost center there (TBO
+Smart §2.37b), and the slide lists them as "Salaries, N entries added up": a salary booked per
+person never shows whose it is or how much.
+
 A chart or card with nothing in the period keeps its box and says so ("No quotation in this
 period"). A custom range says "this period" instead of "this month".
 
@@ -122,7 +128,8 @@ sample's header (the report, company and month over each slide's title), its car
 colours, and a footer with the page number. Cards, charts and tables are placed on the
 1280 x 720 page (wkhtmltopdf has no flexbox or grid): number cards and tables at their own
 height, charts sharing the rest. A table longer than the room carries on over as many
-slides as it needs ("Pending bills to pay (1 of 3)") and breaks before the footer; the
+slides as it needs ("Pending bills to pay (1 of 3)") and breaks before the footer (when its
+rows fill a slide exactly, the last row goes on with the total); the
 pending bills keep a *This page* total on each. `pages` keeps to the slides picked in
 *Choose pages* (`docs/sales-reports.md`).
 

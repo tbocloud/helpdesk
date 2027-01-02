@@ -267,6 +267,58 @@ class TestFinanceDirectorReport(FrappeTestCase):
             [table] = [b for b in slide["blocks"] if b["kind"] == "table"]
             self.assertLessEqual(table["y"] + table["h"], finance_director_deck.BOTTOM)
 
+    def test_a_table_and_its_total_always_end_above_the_footer(self):
+        deck = finance_director_deck
+        row = [{"text": "x"}] * 3
+        table = {
+            "columns": [{"label": "a", "weight": 1, "align": ""}] * 3,
+            "total": row,
+        }
+        for room in (deck.BOTTOM - deck.TOP, 300, 120):
+            for count in range(1, 70):
+                table["rows"] = [row] * count
+                found = deck.table_pages(table, room)
+                self.assertEqual(sum(len(p) for p in found), count)
+                for n, places in enumerate(found):
+                    lines = deck.page_lines(table, places, n == len(found) - 1)[0]
+                    space = room if n == 0 else deck.BOTTOM - deck.TOP
+                    self.assertLessEqual(deck.table_height(table, len(lines)), space)
+                    self.assertTrue(places)
+
+    def test_the_tax_is_named_for_the_companys_country(self):
+        data = report.get_report(MONTH)
+        invoices = self.slide(data, "invoices")
+        [table] = self.blocks(invoices, "table")
+        self.assertIn("GST", [c["label"] for c in table["columns"]])
+        # only its country matters here, so without the roles a new company sets up
+        division = frappe.get_doc(
+            {
+                "doctype": "HD Division",
+                "name": "FINUAE-TEST",
+                "division_code": "FINUAE",
+                "division_name": "UAE",
+                "country": "United Arab Emirates",
+            }
+        )
+        division.db_insert()
+        with patch.object(report, "active_division", return_value=division.name), patch(
+            "helpdesk.api.finance_report.active_division", return_value=division.name
+        ):
+            data = report.get_report(MONTH)
+        [table] = self.blocks(self.slide(data, "invoices"), "table")
+        labels = [c["label"] for c in table["columns"]]
+        self.assertIn("VAT", labels)
+        self.assertNotIn("GST", labels)
+        tiles = self.blocks(self.slide(data, "invoices"), "tiles")[0]["tiles"]
+        self.assertEqual(tiles[0]["label"], "Invoiced including VAT")
+
+    def test_salaries_added_up_on_the_erp_site_say_so(self):
+        rows = make_finance_director_rows(MONTH)
+        rows["expense_entries"][0].update(voucher_no=None, remarks="", grouped=3)
+        self.crm.lead_answers[METHOD] = rows
+        entry = report.get_report(MONTH)["expense_entries"][0]
+        self.assertEqual(entry["details"], "Salaries, 3 entries added up")
+
     def test_the_pdf_holds_only_the_picked_pages(self):
         with patch.object(finance_director_deck, "send_deck") as send:
             listed = report.export_pdf(MONTH, outline=1)

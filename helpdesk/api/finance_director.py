@@ -47,6 +47,7 @@ from helpdesk.api.finance_report import (
     require_access,
     scope,
 )
+from helpdesk.divisions import DIVISION, active_division
 from helpdesk.integrations.crm.leads import call_if_deployed, call_many
 
 FINANCE_API = "tbo_smart.api.hub_reports"
@@ -588,7 +589,12 @@ class Figures:
             "date": str(row["date"]),
             "type": self.expense_type(row["account"]),
             "department": self.department(row.get("cost_center")),
-            "details": details or row.get("voucher_no") or "",
+            "details": details
+            or (
+                _("Salaries, {0} entries added up").format(row["grouped"])
+                if row.get("grouped")
+                else row.get("voucher_no") or ""
+            ),
             "source": row.get("voucher_type") or "",
             "voucher": row.get("voucher_no"),
             "amount": flt(row["amount"]),
@@ -817,6 +823,14 @@ def status_labels() -> dict:
 # ------------------------------------------------------------------ the slides --
 
 
+def tax_name() -> str:
+    """The sales tax's name in the active company's country: GST in India, VAT in the Gulf
+    companies (as `useTaxName` on the proposals). Without a company the hub is India's."""
+    division = active_division()
+    country = frappe.db.get_value(DIVISION, division, "country") if division else None
+    return "GST" if not country or country == "India" else "VAT"
+
+
 def cell(
     text="", badge=None, tone=None, dot=None, bold=False, muted=False, bar=None
 ) -> dict:
@@ -863,6 +877,7 @@ class Words:
     def __init__(self, report: dict):
         self.r = report
         self.currency = report["currency"]
+        self.tax = tax_name()
         self.departments = department_labels()
         self.short_departments = short_department_labels()
         self.types = expense_type_labels()
@@ -1130,7 +1145,7 @@ class Words:
                 self.tile(
                     _("Total revenue"),
                     self.short(t["revenue"]),
-                    _("invoiced, excluding GST"),
+                    _("invoiced, excluding {0}").format(self.tax),
                 ),
                 self.tile(
                     _("Total expense"), self.short(t["expense"]), _("all expense types")
@@ -1328,7 +1343,7 @@ class Words:
                             for i in invoices[:OVERVIEW_ROWS]
                         ],
                         title=_("Invoices raised this month"),
-                        note=_("including GST")
+                        note=_("including {0}").format(self.tax)
                         + (
                             f" · {_('{0} more on the invoices slide').format(len(invoices) - OVERVIEW_ROWS)}"
                             if len(invoices) > OVERVIEW_ROWS
@@ -1459,7 +1474,7 @@ class Words:
                             (_("Date"), 1.4, ""),
                             (_("Client"), 3.6, ""),
                             (_("Department"), 2.2, ""),
-                            (_("Amount (excl. GST)"), 2, "r"),
+                            (_("Amount (excl. {0})").format(self.tax), 2, "r"),
                             (_("Status"), 1.4, "r"),
                         ],
                         [
@@ -1790,7 +1805,7 @@ class Words:
             "span": 12,
             "tiles": [
                 self.tile(
-                    _("Invoiced including GST"),
+                    _("Invoiced including {0}").format(self.tax),
                     self.full(invoiced),
                     _("{0} invoices").format(len(rows)),
                 ),
@@ -1820,7 +1835,7 @@ class Words:
                 (_("Client"), 2.4, ""),
                 (_("Department"), 2, ""),
                 (_("Net"), 1.3, "r"),
-                (_("GST"), 1.1, "r"),
+                (self.tax, 1.1, "r"),
                 (_("Total"), 1.3, "r"),
                 (_("Collected"), 1.3, "r"),
                 (_("Balance"), 1.3, "r"),

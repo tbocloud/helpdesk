@@ -521,6 +521,9 @@ def table_pages(b: dict, room: int) -> list[list[int]]:
             found.append(list(range(start, count)))
             return found
         take = fits - 1 if per_page else fits
+        if not per_page and start + take >= count:
+            # the rest of the rows fill the slide: the last goes on with the total
+            take = count - start - 1
         found.append(list(range(start, min(start + take, count))))
         start += take
         if start >= count:
