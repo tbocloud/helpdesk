@@ -8273,6 +8273,22 @@ def pages_of(export, *sections: str) -> str:
     return ",".join(p["id"] for p in export(outline=1) if p["section"] in sections)
 
 
+def render_finance_deck(context: dict) -> str:
+    """The Finance report's slides (helpdesk.finance_director_deck) as the HTML its PDF is
+    made from, without the letterhead."""
+    from helpdesk import finance_director_deck
+
+    return frappe.render_template(
+        finance_director_deck.TEMPLATE,
+        {
+            **context,
+            "brand": {"letter_head": None},
+            "generated_by": "Ada",
+            "generated_on": "today",
+        },
+    )
+
+
 def render_ceo_deck(deck: dict) -> str:
     """The CEO report's slides (helpdesk.ceo_report_deck) as the HTML its PDF is made from,
     without the letterhead."""
@@ -8416,6 +8432,244 @@ def make_finance_report(**summary) -> dict:
             "closing": 9500,
             "by_account": [
                 {"account": "Bank - TBO", "opening": 10000, "closing": 9500}
+            ],
+        },
+    }
+
+
+def make_finance_director_rows(month: str = "2027-01", series: bool = True) -> dict:
+    """What TBO Smart's hub_reports.get_finance_director_report answers for `month` (the
+    year from 1 April with `series`): cost centers "ERP - TC", "Digital Marketing - TC"
+    and "Main - TC"; accounts Sales, Salary, Office Rent and Hetzner Cloud; each month
+    10,000 of ERP and 4,000 of Digital Marketing revenue, 5,000 of ERP salary and 2,000
+    of common rent. In `month`: an ERP quotation of 50,000 that became an order (its lead
+    an ERP one) and a Digital Marketing quotation of 20,000 still open; an ERP invoice of
+    11,800 (10,000 before tax) half paid and overdue since the 10th; two expense entries;
+    clients owing 5,900 on that invoice and 3,000 on one due since 1 October; a supplier
+    with two bills (1,000 due on the 20th, 2,500 due since 1 November) and another with
+    one of 400 not due yet; cash from 50,000 to 52,000 with 9,000 in and 7,000 out."""
+    from frappe.utils import add_months, get_last_day, getdate
+
+    first = getdate(f"{month}-01")
+    last = get_last_day(first)
+    year_start = getdate(f"{first.year if first.month >= 4 else first.year - 1}-04-01")
+    ledger = []
+    at = year_start
+    while at <= first:
+        key = str(at)[:7]
+        ledger += [
+            {
+                "month": key,
+                "account": "Sales - TC",
+                "cost_center": "ERP - TC",
+                "root_type": "Income",
+                "amount": 10000,
+            },
+            {
+                "month": key,
+                "account": "Sales - TC",
+                "cost_center": "Digital Marketing - TC",
+                "root_type": "Income",
+                "amount": 4000,
+            },
+            {
+                "month": key,
+                "account": "Salary - TC",
+                "cost_center": "ERP - TC",
+                "root_type": "Expense",
+                "amount": 5000,
+            },
+            {
+                "month": key,
+                "account": "Office Rent - TC",
+                "cost_center": "Main - TC",
+                "root_type": "Expense",
+                "amount": 2000,
+            },
+        ]
+        at = getdate(add_months(at, 1))
+    period_ledger = [
+        {k: v for k, v in row.items() if k != "month"}
+        for row in ledger
+        if row["month"] == month
+    ]
+    day = lambda n: f"{month}-{n:02d}"  # noqa: E731
+    return {
+        "currency": "INR",
+        "company": "TBO Test Co",
+        "year_start": str(year_start),
+        "access": {"salaries": False},
+        "ledger": ledger if series else [],
+        "period_ledger": period_ledger,
+        "accounts": [
+            {
+                "name": "Sales - TC",
+                "account_name": "Sales",
+                "parent_account": "Direct Income - TC",
+                "root_type": "Income",
+            },
+            {
+                "name": "Salary - TC",
+                "account_name": "Salary",
+                "parent_account": "Indirect Expenses - TC",
+                "root_type": "Expense",
+            },
+            {
+                "name": "Office Rent - TC",
+                "account_name": "Office Rent",
+                "parent_account": "Indirect Expenses - TC",
+                "root_type": "Expense",
+            },
+            {
+                "name": "Hetzner Cloud - TC",
+                "account_name": "Hetzner Cloud",
+                "parent_account": "Indirect Expenses - TC",
+                "root_type": "Expense",
+            },
+        ],
+        "cost_centers": [
+            {
+                "name": "TBO Test Co - TC",
+                "cost_center_name": "TBO Test Co",
+                "parent_cost_center": "",
+                "is_group": 1,
+            },
+            {
+                "name": "ERP - TC",
+                "cost_center_name": "ERP",
+                "parent_cost_center": "TBO Test Co - TC",
+                "is_group": 0,
+            },
+            {
+                "name": "Digital Marketing - TC",
+                "cost_center_name": "Digital Marketing",
+                "parent_cost_center": "TBO Test Co - TC",
+                "is_group": 0,
+            },
+            {
+                "name": "Main - TC",
+                "cost_center_name": "Main",
+                "parent_cost_center": "TBO Test Co - TC",
+                "is_group": 0,
+            },
+        ],
+        "quotations": [
+            {
+                "name": "QTN-1",
+                "customer": "C001",
+                "customer_name": "Acme",
+                "date": day(3),
+                "amount": 50000,
+                "status": "Ordered",
+                "lead_department": None,
+                "lead_type": "ERP / Software",
+            },
+            {
+                "name": "QTN-2",
+                "customer": "C002",
+                "customer_name": "Beta",
+                "date": day(5),
+                "amount": 20000,
+                "status": "Open",
+                "lead_department": "Digital Marketing",
+                "lead_type": None,
+            },
+        ],
+        "invoices": [
+            {
+                "name": "ACC-SINV-1",
+                "customer": "C001",
+                "customer_name": "Acme",
+                "posting_date": day(4),
+                "due_date": day(10),
+                "net": 10000,
+                "total": 11800,
+                "outstanding": 5900,
+                "status": "Overdue",
+                "cost_center": None,
+            },
+        ],
+        "collected": 5900,
+        "expense_entries": [
+            {
+                "date": day(5),
+                "voucher_type": "Payroll Entry",
+                "voucher_no": "HR-PRUN-1",
+                "account": "Salary - TC",
+                "cost_center": "ERP - TC",
+                "party": None,
+                "party_name": None,
+                "remarks": "ERP team salary",
+                "amount": 5000,
+                "payment": "Paid",
+            },
+            {
+                "date": day(1),
+                "voucher_type": "Purchase Invoice",
+                "voucher_no": "ACC-PINV-1",
+                "account": "Office Rent - TC",
+                "cost_center": "Main - TC",
+                "party": "S001",
+                "party_name": "Landlord",
+                "remarks": "office rent",
+                "amount": 2000,
+                "payment": "Unpaid",
+            },
+        ],
+        "receivables": [
+            {
+                "invoice": "ACC-SINV-1",
+                "customer": "C001",
+                "customer_name": "Acme",
+                "due_date": day(10),
+                "outstanding": 5900,
+            },
+            {
+                "invoice": "ACC-SINV-0",
+                "customer": "C003",
+                "customer_name": "Gamma",
+                "due_date": f"{year_start.year}-10-01",
+                "outstanding": 3000,
+            },
+        ],
+        "payables": [
+            {
+                "supplier": "S001",
+                "supplier_name": "Landlord",
+                "invoice": "ACC-PINV-1",
+                "bill_no": "R-1",
+                "posting_date": day(1),
+                "due_date": day(20),
+                "outstanding": 1000,
+            },
+            {
+                "supplier": "S001",
+                "supplier_name": "Landlord",
+                "invoice": "ACC-PINV-0",
+                "bill_no": "R-0",
+                "posting_date": f"{year_start.year}-10-15",
+                "due_date": f"{year_start.year}-11-01",
+                "outstanding": 2500,
+            },
+            {
+                "supplier": "S002",
+                "supplier_name": "Hetzner",
+                "invoice": "ACC-PINV-2",
+                "bill_no": "H-2",
+                "posting_date": day(2),
+                "due_date": str(getdate(add_months(last, 1))),
+                "outstanding": 400,
+            },
+        ],
+        "cash_flow": {
+            "inflow": 9000,
+            "outflow": 7000,
+            "net": 2000,
+            "opening": 50000,
+            "closing": 52000,
+            "by_account": [
+                {"account": "Axis Bank - TC", "opening": 45000, "closing": 48000},
+                {"account": "Cash - TC", "opening": 5000, "closing": 4000},
             ],
         },
     }
