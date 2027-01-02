@@ -405,7 +405,7 @@ class Figures:
     def books(self, rows: list[dict]) -> dict:
         """Revenue and expense of ledger rows, in all and by department and expense type."""
         by_department = {d: {"revenue": 0.0, "expense": 0.0} for d in DEPARTMENTS}
-        by_type = {t: {d: 0.0 for d in DEPARTMENTS} for t in EXPENSE_TYPE_KEYS}
+        by_type = {t: dict.fromkeys(DEPARTMENTS, 0.0) for t in EXPENSE_TYPE_KEYS}
         for row in rows:
             department = self.department(row.get("cost_center"))
             amount = flt(row["amount"])
