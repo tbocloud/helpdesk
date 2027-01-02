@@ -27,6 +27,7 @@
 		"amc_reminder_body",
 		"status_report_section",
 		"status_report_recipients",
+		"work_report_recipients",
 		"project_report_section",
 		"attention_overdue_tasks",
 		"attention_over_estimate_pct"
@@ -181,6 +182,13 @@
 			"description": "Get the report every Friday at 17:00. Left empty: the System Managers and the project coordinators."
 		},
 		{
+			"fieldname": "work_report_recipients",
+			"fieldtype": "Table MultiSelect",
+			"label": "Work Report Recipients",
+			"options": "HD Work Report Recipient",
+			"description": "Get tasks, performance and timesheets by email: every working day at 18:45, last week on Monday and last month on the 1st at 08:45. Left empty: nobody."
+		},
+		{
 			"fieldname": "project_report_section",
 			"fieldtype": "Section Break",
 			"label": "Project Report"
@@ -205,7 +213,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-31 13:00:00.000000",
+	"modified": "2027-01-02 14:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Work Settings",

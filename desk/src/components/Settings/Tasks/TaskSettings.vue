@@ -205,6 +205,27 @@
             />
           </div>
         </SettingsSection>
+        <SettingsSection
+          :title="__('Work report by email')"
+          :description="
+            __(
+              'Tasks, performance and timesheets of the whole team, by email: every working day at 18:45, last week on Monday and last month on the 1st at 08:45. Left empty it goes to nobody.'
+            )
+          "
+        >
+          <div class="flex flex-col gap-2">
+            <span class="text-base-medium text-ink-gray-8">{{
+              __("Send to")
+            }}</span>
+            <ChipListInput
+              v-model="form.work_report_recipients"
+              doctype="User"
+              :filters="{ enabled: 1, user_type: 'System User' }"
+              :placeholder="__('Add a person')"
+              mono
+            />
+          </div>
+        </SettingsSection>
       </div>
     </template>
   </SettingsLayoutBase>
@@ -240,6 +261,7 @@ interface TaskSettingsForm {
   attention_overdue_tasks: number;
   attention_over_estimate_pct: number;
   status_report_recipients: string[];
+  work_report_recipients: string[];
 }
 
 // what helpdesk/amc.py fills in (reminder_values)
@@ -281,6 +303,9 @@ const settings = createResource({
       attention_overdue_tasks: doc.attention_overdue_tasks || 3,
       attention_over_estimate_pct: doc.attention_over_estimate_pct || 25,
       status_report_recipients: (doc.status_report_recipients || []).map(
+        (row: { user: string }) => row.user
+      ),
+      work_report_recipients: (doc.work_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
     };
@@ -325,6 +350,9 @@ const save = createResource({
           1
         ),
         status_report_recipients: f.status_report_recipients.map((user) => ({
+          user,
+        })),
+        work_report_recipients: f.work_report_recipients.map((user) => ({
           user,
         })),
       },
