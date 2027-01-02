@@ -495,6 +495,16 @@ def completion_days(task_doc, user: str | None = None) -> dict:
     }
 
 
+def nothing_left_to_log(days: dict) -> bool:
+    """Whether a completion has no hours it could log, from `completion_days`: today is full
+    (or a day off) and no day the timer ran has room for its hours. The task can then be
+    completed without hours; the time worked goes on an overtime sheet."""
+    left = days["left"]
+    return left[days["today"]] <= TOLERANCE and not any(
+        min(day["hours"], left[day["date"]]) > TOLERANCE for day in days["days"]
+    )
+
+
 def first_start_on(task: str, day) -> datetime | None:
     """When the task's timer first started on `day`, among its unlogged sessions."""
     day = getdate(day)

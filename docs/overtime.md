@@ -13,6 +13,12 @@ the day's start to its end when that is shorter). The lunch break is not taken o
 worked through it can log it. The day's *target* stays the work hours without lunch (7 at 10:00 to
 18:00, `max_hours`), and timers still run in work hours only.
 
+**A task can still be completed when the day is full** (2027-01-02: people couldn't close a task
+after 18:00). When today takes no more hours and no day its timer ran has room for them
+(`time_sessions.nothing_left_to_log`), the Complete task dialog offers **Complete without adding
+hours**, ticked to start with (`complete_task` with `without_hours`). The note goes on the task's
+timeline, and the time on an overtime sheet. With any room left, hours are asked for as before.
+
 ## Asking
 
 **Overtime sheet** takes a day (today or as far back as hours can be typed in), when it started,

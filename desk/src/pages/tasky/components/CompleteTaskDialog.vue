@@ -14,7 +14,30 @@
     >
       <!-- one row per day worked, filled in from the timer's sessions, so each day's
            hours land on that day in the timesheet -->
+      <div
+        v-if="nothingLeft && !partial"
+        class="flex flex-col gap-2 rounded-md border border-outline-gray-2 px-3 py-3"
+      >
+        <p class="flex items-start gap-2 text-p-sm text-ink-gray-7">
+          <LucideHourglass
+            class="mt-0.5 size-4 shrink-0 text-warning"
+            aria-hidden="true"
+          />
+          <span>
+            {{
+              __(
+                "Today's timesheet takes no more hours. You can still complete the task; time past the work day goes on an overtime sheet, in Timesheets."
+              )
+            }}
+          </span>
+        </p>
+        <Checkbox
+          v-model="withoutHours"
+          :label="__('Complete without adding hours')"
+        />
+      </div>
       <fieldset
+        v-if="!skipsHours"
         class="flex flex-col gap-2"
         :aria-describedby="shownHoursError ? hoursErrorId : undefined"
         :aria-invalid="shownHoursError ? true : undefined"
@@ -144,7 +167,10 @@
         />
       </div>
 
-      <p class="flex items-start gap-2 text-p-sm text-ink-gray-6">
+      <p
+        v-if="!skipsHours"
+        class="flex items-start gap-2 text-p-sm text-ink-gray-6"
+      >
         <LucideTimer
           class="mt-0.5 size-4 shrink-0 text-ink-gray-5"
           aria-hidden="true"
@@ -194,6 +220,7 @@ import { errorText } from "@/utils";
 import { __ } from "@/translation";
 import {
   Button,
+  Checkbox,
   Dialog,
   TextInput,
   Textarea,
@@ -229,7 +256,8 @@ interface CompleteResult {
   status: string;
   /** one per day worked */
   timesheets?: string[];
-  timesheet: string;
+  /** none when it was completed without hours */
+  timesheet: string | null;
   timesheet_status: "Submitted" | "Draft";
   /** the ones that couldn't be submitted and were kept as drafts */
   draft_timesheets?: string[];
@@ -293,6 +321,12 @@ const oldest = ref("");
 // what the timer recorded on each day: kept by date, not by row, so a row moved to another
 // day shows (and is checked against) that day's timer hours, as the server checks them
 const timerByDay = ref<Record<string, number>>({});
+// the day is full, so there are no hours to ask for: the task can be completed without any
+const nothingLeft = ref(false);
+const withoutHours = ref(false);
+const skipsHours = computed(
+  () => nothingLeft.value && withoutHours.value && !props.partial
+);
 const earliest = computed(() =>
   props.task?.creation
     ? dayjsLocal(props.task.creation).format("YYYY-MM-DD")
@@ -323,6 +357,7 @@ async function loadDays(task: string) {
       logged?: number;
       waiting?: number;
       waiting_reason?: string | null;
+      nothing_left?: boolean;
     } = await call("helpdesk.tasky.api.get_completion_days", { task });
     if (request !== daysRequest || props.task?.name !== task) return;
     today.value = data.today || today.value;
@@ -333,6 +368,7 @@ async function loadDays(task: string) {
     // an older server sends only yesterday, the earliest day it used to allow
     oldest.value = data.oldest || data.yesterday || "";
     left.value = data.left || {};
+    nothingLeft.value = withoutHours.value = !!data.nothing_left;
     fillRows(data.days || []);
   } catch {
     // without the days, the timer's total goes on today, as before
@@ -443,11 +479,14 @@ function leftLabel(row: DayRow) {
     : __("{0} left this day", timeLabel(free));
 }
 
-const totalHours = computed(
-  () => Math.round(rows.value.reduce((n, r) => n + r.hours, 0) * 100) / 100
+const totalHours = computed(() =>
+  skipsHours.value
+    ? 0
+    : Math.round(rows.value.reduce((n, r) => n + r.hours, 0) * 100) / 100
 );
 
 const hoursError = computed(() => {
+  if (skipsHours.value) return "";
   if (!rows.value.length) return __("Enter the hours you worked on this task.");
   const seen = new Set<string>();
   for (const row of rows.value) {
@@ -517,6 +556,7 @@ const overBy = computed(() => {
   if (!(estimate.value > 0)) return 0;
   // held hours are asked for again only by completing (log_partial_work leaves them)
   const held = props.partial ? 0 : waiting.value;
+  if (!(totalHours.value + held > 0)) return 0;
   const over = loggedBefore.value + totalHours.value + held - estimate.value;
   return over > 0.01 ? Math.round(over * 100) / 100 : 0;
 });
@@ -572,6 +612,7 @@ watch(
     loggedBefore.value = 0;
     waiting.value = 0;
     extraReason.value = "";
+    nothingLeft.value = withoutHours.value = false;
     loadDays(name);
     notes.value = "";
     hoursTouched.value = false;
@@ -609,6 +650,14 @@ function announce(data: CompleteResult) {
         logged,
         String(data.extra_hours)
       )
+    );
+    return;
+  }
+  if (!data.timesheet) {
+    toast.success(
+      data.status === PENDING_REVIEW
+        ? __("Sent to the project lead for review · no hours logged")
+        : __("Completed · no hours logged")
     );
     return;
   }
@@ -666,7 +715,9 @@ function submit() {
   notesTouched.value = true;
   extraTouched.value = true;
   if (!props.task || !isValid.value || saving.value) return;
-  const days = rows.value.map((r) => ({ date: r.date, hours: r.hours }));
+  const days = skipsHours.value
+    ? []
+    : rows.value.map((r) => ({ date: r.date, hours: r.hours }));
   if (props.partial) {
     logPartialWork.submit({
       task: props.task.name,
@@ -680,6 +731,7 @@ function submit() {
     days,
     notes: notes.value.trim(),
     for_review: props.forReview,
+    without_hours: skipsHours.value,
     extra_hours_reason: overBy.value > 0 ? extraReason.value.trim() : null,
   });
 }

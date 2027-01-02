@@ -395,6 +395,50 @@ class TestDailyCap(WorkHoursCase):
         ]
         self.assertEqual(sum(ts.total_hours for ts in sheets), cap)
 
+    def test_a_task_is_completed_without_hours_once_the_day_is_full(self):
+        full = self.new_task("Filled the day")
+        self.complete(
+            full, days=[{"date": str(self.today), "hours": max_hours(self.today)}]
+        )
+        offered = self.as_dev(lambda: tasky.get_completion_days(self.task))
+        self.assertTrue(offered["nothing_left"])
+
+        result = self.complete(without_hours=True, notes="Went live <b>late</b>")
+
+        self.assertEqual(result["status"], "Completed")
+        self.assertEqual((result["hours_logged"], result["timesheet"]), (0, None))
+        self.assertEqual(get_task_timesheets(self.task), [])
+        self.assertTrue(
+            frappe.db.exists(
+                "Comment",
+                {
+                    "reference_doctype": "Task",
+                    "reference_name": self.task,
+                    "content": ("like", "%as the day was full: Went live%"),
+                },
+            )
+        )
+
+    def test_hours_are_still_asked_for_while_the_day_has_room(self):
+        offered = self.as_dev(lambda: tasky.get_completion_days(self.task))
+        self.assertFalse(offered["nothing_left"])
+        with self.assertRaisesRegex(frappe.ValidationError, "Enter the hours"):
+            self.complete(without_hours=True)
+
+    def test_a_timer_day_with_room_is_logged_even_when_today_is_full(self):
+        before = self.yesterday
+        while not max_hours(before):
+            before = add_days(before, -1)
+        make_time_session(self.task, DEV[0], at(before, 10), at(before, 12))
+        self.complete(
+            self.new_task("Filled the day"),
+            days=[{"date": str(self.today), "hours": max_hours(self.today)}],
+        )
+        with self.assertRaisesRegex(frappe.ValidationError, "Enter the hours"):
+            self.complete(without_hours=True)
+        result = self.complete(days=[{"date": str(before), "hours": 2}])
+        self.assertEqual(result["hours_logged"], 2)
+
     def test_the_dialog_says_how_much_is_left(self):
         make_time_session(
             self.new_task("Other"), DEV[0], at(self.today, 10), at(self.today, 13)

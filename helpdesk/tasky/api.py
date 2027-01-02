@@ -50,6 +50,7 @@ from helpdesk.tasky.time_sessions import (
     first_start_on,
     manual_log_days,
     mark_logged,
+    nothing_left_to_log,
     pause_timer,
     record_session,
 )
@@ -286,10 +287,13 @@ def complete_task(
     days: str | list | None = None,
     backdate_reason: str | None = None,
     extra_hours_reason: str | None = None,
+    without_hours: bool | str | None = False,
 ) -> dict:
     """Complete a task and log the time spent on it to the user's timesheet.
 
-    Hours and a note are required. `days` ([{date, hours}]) puts each day's hours on
+    Hours and a note are required, except `without_hours` once the day is full
+    (`nothing_left_to_log`): the note then goes on the task's timeline, and the time on an
+    overtime sheet (docs/overtime.md). `days` ([{date, hours}]) puts each day's hours on
     its own date; without it, `hours_worked` goes on today. The timesheet is part of
     the completion: if it can't be saved, the task stays as it was. `for_review` sends
     it to the lead for review on any project, not only those that ask for a review.
@@ -308,7 +312,11 @@ def complete_task(
     user = frappe.session.user
     if doc.status == "Completed":
         frappe.throw(_("This task is already completed."))
-    if days:
+    if frappe.utils.sbool(without_hours):
+        if not nothing_left_to_log(completion_days(doc)):
+            frappe.throw(_("Enter the hours you worked on this task."))
+        worked = []
+    elif days:
         worked = _completion_days(doc, days)
     else:
         worked = [(frappe.utils.getdate(), _completion_hours(hours_worked))]
@@ -343,6 +351,14 @@ def complete_task(
             extra_hours.clear(doc)
         _mark_completed(doc, hours, frappe.utils.sbool(for_review) or bool(waiting))
         timesheets = _log_completion_time(doc, now, notes, starts)
+        if not worked:
+            # no timesheet to carry the note
+            doc.add_comment(
+                "Info",
+                frappe.utils.escape_html(
+                    _("Done without hours, as the day was full: {0}").format(notes)
+                ),
+            )
     except Exception:
         # undo the status change too, so the task never completes without its time
         frappe.db.rollback(save_point="complete_task")
@@ -439,12 +455,15 @@ def get_completion_days(task: str) -> dict:
     from_time}], left: {date: hours still free that day}}, one entry in `days` per day its
     timer ran (helpdesk.tasky.time_sessions.completion_days); with `estimate`, the hours
     already `logged` and the person's hours still waiting from a completion sent back
-    (`waiting`, `waiting_reason`), so the dialog can ask why before going over it."""
+    (`waiting`, `waiting_reason`), so the dialog can ask why before going over it.
+    `nothing_left`: it can be completed `without_hours`."""
     doc = frappe.get_doc("Task", str(task))
     doc.check_permission("read")
     mine = doc.get("extra_hours_by") == frappe.session.user
+    days = completion_days(doc)
     return {
-        **completion_days(doc),
+        **days,
+        "nothing_left": nothing_left_to_log(days),
         "estimate": frappe.utils.flt(doc.get("custom_estimated_hours")),
         "logged": extra_hours.logged_before(doc),
         "waiting": frappe.utils.flt(doc.get("extra_hours")) if mine else 0,
