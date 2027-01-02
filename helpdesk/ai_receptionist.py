@@ -42,6 +42,7 @@ from frappe.utils import (
     get_datetime,
     get_first_day,
     get_time,
+    get_url,
     getdate,
     now_datetime,
     nowdate,
@@ -619,6 +620,11 @@ HOLDING = "Thanks for your message! A colleague will reply here shortly."
 # the out-of-hours line is said once in a while, not under every reply of the night
 OUT_OF_HOURS_AGAIN_HOURS = 12
 DAYS_AHEAD = 15
+# a customer still waiting for a person is told a colleague will reply once in this many hours
+WAITING_AGAIN_HOURS = 12
+# the published openings as a knowledge item (`open_roles`): its name as a source, and how many
+OPEN_ROLES = "OPEN-ROLES"
+MAX_ROLES = 20
 
 
 def office_hours(day, settings) -> tuple | None:
@@ -846,8 +852,8 @@ def take_turn(conversation, message: dict) -> bool:
         suggest_reply(conversation, purpose)
         return True
     if not pending:
-        # a person has the chat
-        return False
+        # a person has the chat; while none has answered yet, the AI may still help
+        return help_while_waiting(conversation, message, purpose)
     return answer(conversation, message, purpose)
 
 
@@ -999,6 +1005,95 @@ def answer(conversation, message: dict, purpose) -> bool:
     return True
 
 
+def nobody_answered(conversation) -> bool:
+    """The AI handed the chat over on this ticket, and no person has replied or taken it since."""
+    from helpdesk import inbox_purposes
+
+    row = conversation.row
+    ticket = row.hd_ticket and str(row.hd_ticket)
+    return bool(
+        ticket
+        and row.status == "Open"
+        and frappe.db.get_value(TICKET, ticket, "custom_handover_reason")
+        and not inbox_purposes.staff_replied(ticket)
+        and not inbox_purposes.person_has_it(ticket)
+    )
+
+
+def help_while_waiting(conversation, message: dict, purpose) -> bool:
+    """A customer who writes again after the AI handed the chat over, before any person answered
+    ("AI helps until a person replies", off by default): the AI answers what the knowledge
+    answers; anything else gets, once in a while, the line that a colleague will reply here. The
+    chat stays with its people and in "To answer". Returns whether the AI wrote."""
+    settings = conversation.settings
+    row = conversation.row
+    if not cint(settings.get("ai_until_person")) or not nobody_answered(conversation):
+        return False
+    if not may_answer(conversation, message) or newer_message(conversation, message):
+        return False
+    text = message_text(message)
+    most = (
+        cint(purpose.max_ai_replies)
+        or cint(settings.get("max_ai_replies"))
+        or DEFAULT_MAX_REPLIES
+    )
+    if (
+        asks_for_person(text)
+        or needs_person(text)
+        # as many answers again as before the hand-over, then only people
+        or cint(row.ai_reply_count) >= 2 * most
+    ):
+        return say_waiting(conversation, purpose)
+    if not within_limits(settings, row):
+        return False
+    try:
+        if not within_budget(conversation, MESSENGER_BUDGET_SECONDS):
+            raise TimeoutError
+        decision = decide(conversation, purpose, waiting=True)
+    except Exception as e:  # noqa: BLE001 - whatever failed, a person still has the chat
+        from helpdesk.ai_engine import TimeBudgetSpent
+
+        # no usable answer came back: the month's answer it took goes back
+        release_month_answer()
+        if not isinstance(e, TimeoutError | TimeBudgetSpent):
+            frappe.log_error(
+                title=_("TBO Chat AI reply failed for conversation {0}").format(
+                    conversation.conversation_id
+                )
+            )
+        return say_waiting(conversation, purpose)
+    conversation.lock()
+    if not nobody_answered(conversation):
+        # a person took the chat while the AI was thinking
+        return False
+    keep_details(conversation, purpose, decision["details"])
+    if decision["next"] != "answer" or not decision["text"]:
+        return say_waiting(conversation, purpose)
+    if say(conversation, decision["text"]) is None:
+        return False
+    conversation.set_values({"ai_reply_count": cint(row.ai_reply_count) + 1})
+    warn_whatsapp_month(conversation)
+    return True
+
+
+def say_waiting(conversation, purpose) -> bool:
+    """That the message arrived and a colleague will reply here (out of hours, when), once in
+    WAITING_AGAIN_HOURS."""
+    told = conversation.row.get("waiting_told_at")
+    if told and get_datetime(told) > add_to_date(
+        now_datetime(), hours=-WAITING_AGAIN_HOURS
+    ):
+        return False
+    late = out_of_hours_line(conversation, purpose)
+    if say(conversation, "\n\n".join(p for p in (_(HOLDING), late) if p)) is None:
+        return False
+    values = {"waiting_told_at": now_datetime()}
+    if late:
+        values["out_of_hours_told_at"] = now_datetime()
+    conversation.set_values(values)
+    return True
+
+
 def handover_line(purpose) -> str:
     from helpdesk.chatwoot_bridge import handoff_text
 
@@ -1029,6 +1124,9 @@ def hand_over(conversation, purpose, reason: str, text: str | None = None) -> bo
         )
         summary_note(conversation, reason)
     conversation.hand_off()
+    if row.get("waiting_since"):
+        # the AI's own line answered nobody: the chat waits for us, so "To answer" shows it
+        conversation.set_values({"waiting_on": "Us"})
     return True
 
 
@@ -1116,15 +1214,68 @@ def knowledge(purpose, customer_text: list[str]) -> list[dict]:
             for a in found
             if not company_knowledge.is_item(a) or a.get("kind") in kinds
         ]
+    if (purpose or {}).get("knowledge_purpose") == "Jobs":
+        # first, as every vacancy question is about them
+        found = [*open_roles(), *found]
     if not cint((purpose or {}).get("may_give_prices")):
         found = [{**a, "price_allowed": False, "prices": []} for a in found]
     return found
 
 
-def decide(conversation, purpose, messages: list[dict] | None = None) -> dict:
+def open_roles() -> list[dict]:
+    """What HR publishes on the career page (docs/careers-site.md), as one knowledge item for job
+    chats, so the AI always answers from today's openings. Nothing when none is published or the
+    ERP site couldn't be read: the purpose's instructions say what to answer then."""
+    from helpdesk import company_knowledge
+    from helpdesk.api import careers
+
+    try:
+        roles = careers.published_openings()
+    except careers.CareersUnavailableError:
+        return []
+    except Exception:  # noqa: BLE001 - the reply goes without the openings
+        frappe.log_error(title="Openings: not read for a job chat's reply")
+        return []
+    if not roles:
+        return []
+    page = get_url("/careers")
+    lines = []
+    for role in roles[:MAX_ROLES]:
+        facts = [
+            role.get("location"),
+            role.get("employment_type"),
+            _("apply by {0}").format(role["closes_on"])
+            if role.get("closes_on")
+            else "",
+        ]
+        lines.append("; ".join(str(f) for f in [role["title"], *facts] if f))
+    text = "The roles open now: " + " | ".join(lines)
+    return [
+        {
+            "name": OPEN_ROLES,
+            "title": "Roles open now",
+            "url": page,
+            "urls": [page],
+            "excerpt": text,
+            "source": company_knowledge.SOURCE_ITEM,
+            "kind": "Vacancy",
+            "price_allowed": False,
+            "prices": [],
+            "valid_to": "",
+        }
+    ]
+
+
+def decide(
+    conversation,
+    purpose,
+    messages: list[dict] | None = None,
+    waiting: bool = False,
+) -> dict:
     """The receptionist's next message (job `inbox_reply`) with the purpose's instructions,
     questions and knowledge, checked like every TBO Chat reply (`safe_text`, `cited`): {next,
     text, sources, details, reason}. An answer naming nothing it was given becomes a hand-over.
+    `waiting`: a colleague has the chat and hasn't answered yet (`help_while_waiting`).
     Raises when the AI's answer can't be read."""
     from helpdesk import ai_models, inbox_purposes
     from helpdesk.ai_engine import call_haiku, time_budget
@@ -1147,6 +1298,11 @@ def decide(conversation, purpose, messages: list[dict] | None = None) -> dict:
             lines.append(
                 f"Instructions for this purpose: {purpose.instructions.strip()}"
             )
+    if waiting:
+        lines.append(
+            "A colleague has this chat and will reply; the customer wrote again meanwhile. Answer only what the "
+            "knowledge answers and you haven't said already; for anything else choose handover. Ask nothing."
+        )
     if asks:
         lines.append(
             "Ask for (one at a time, only what is still missing): " + "; ".join(asks)

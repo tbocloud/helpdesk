@@ -45,6 +45,7 @@
 		"purposes_section",
 		"purposes_on",
 		"purpose_sure_percent",
+		"ai_until_person",
 		"returning_days",
 		"purpose_email_accounts",
 		"column_break_purposes",
@@ -356,6 +357,14 @@
 			"label": "Sure enough (%)"
 		},
 		{
+			"default": "0",
+			"depends_on": "purposes_on",
+			"description": "After the AI hands a chat over, it goes on answering from company knowledge until a person replies or takes the chat; for anything else it says, once in 12 hours, that a colleague will reply. The chat stays in To answer. Only for purposes whose AI is Automatic.",
+			"fieldname": "ai_until_person",
+			"fieldtype": "Check",
+			"label": "AI helps until a person replies"
+		},
+		{
 			"default": "30",
 			"depends_on": "purposes_on",
 			"description": "A contact who spoke with a person within these days goes back to that person, when they are working today.",
@@ -549,7 +558,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-12-31 14:00:00.000000",
+	"modified": "2027-01-02 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",
