@@ -205,6 +205,19 @@
             />
           </div>
         </SettingsSection>
+        <SettingsSection :title="__('Performance reviews')">
+          <SettingRow
+            v-slot="{ id }"
+            :label="__('Review everyone\'s work each week')"
+            :description="
+              __(
+                'On Monday each person gets last week\'s review of their own work and can answer it. Their lead hears after two weak weeks in a row, management after three.'
+              )
+            "
+          >
+            <Switch :id="id" v-model="form.performance_reviews" />
+          </SettingRow>
+        </SettingsSection>
         <SettingsSection
           :title="__('Work report by email')"
           :description="
@@ -262,6 +275,7 @@ interface TaskSettingsForm {
   attention_over_estimate_pct: number;
   status_report_recipients: string[];
   work_report_recipients: string[];
+  performance_reviews: boolean;
 }
 
 // what helpdesk/amc.py fills in (reminder_values)
@@ -305,6 +319,7 @@ const settings = createResource({
       status_report_recipients: (doc.status_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
+      performance_reviews: Boolean(doc.performance_reviews),
       work_report_recipients: (doc.work_report_recipients || []).map(
         (row: { user: string }) => row.user
       ),
@@ -352,6 +367,7 @@ const save = createResource({
         status_report_recipients: f.status_report_recipients.map((user) => ({
           user,
         })),
+        performance_reviews: f.performance_reviews ? 1 : 0,
         work_report_recipients: f.work_report_recipients.map((user) => ({
           user,
         })),

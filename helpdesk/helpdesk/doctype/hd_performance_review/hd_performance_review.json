@@ -1,0 +1,207 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2027-01-02 15:00:00.000000",
+ "description": "One person's week of work: the figures, the AI's reading, what the person said and what was decided. Written by helpdesk.performance_review (docs/performance-review.md).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "state",
+  "score",
+  "column_break_1",
+  "week_start",
+  "week_end",
+  "weak_weeks",
+  "told_on",
+  "figures_section",
+  "figures",
+  "reading",
+  "answer_section",
+  "answer_kind",
+  "answered_on",
+  "column_break_2",
+  "answer",
+  "decision_section",
+  "decision",
+  "decided_by",
+  "decided_on",
+  "column_break_3",
+  "decision_note"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "\nGood\nWatch\nWeak\nToo few records\nNo work given\nAway",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Int",
+   "label": "Score",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "week_start",
+   "fieldtype": "Date",
+   "label": "Week Start",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "week_end",
+   "fieldtype": "Date",
+   "label": "Week End",
+   "read_only": 1
+  },
+  {
+   "fieldname": "weak_weeks",
+   "fieldtype": "Int",
+   "label": "Weak Weeks in a Row",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "told_on",
+   "fieldtype": "Datetime",
+   "label": "Lead Told On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "figures_section",
+   "fieldtype": "Section Break",
+   "label": "Figures"
+  },
+  {
+   "fieldname": "figures",
+   "fieldtype": "JSON",
+   "label": "Figures",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reading",
+   "fieldtype": "JSON",
+   "label": "Reading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answer_section",
+   "fieldtype": "Section Break",
+   "label": "What the Person Says"
+  },
+  {
+   "fieldname": "answer_kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "\nAnswer\nA figure is wrong\nHelp needed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_on",
+   "fieldtype": "Datetime",
+   "label": "Answered On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "answer",
+   "fieldtype": "Small Text",
+   "label": "Answer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "options": "\nTalk planned\nBlocker being removed\nTraining given\nCounted as fair",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision Note",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2027-01-02 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Helpdesk",
+ "name": "HD Performance Review",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "role": "System Manager",
+   "delete": 1
+  },
+  {
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "role": "Agent Manager"
+  }
+ ],
+ "sort_field": "week_start",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "user",
+ "track_changes": 1
+}

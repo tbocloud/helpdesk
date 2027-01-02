@@ -209,6 +209,14 @@ scheduler_events = {
         "45 8 * * *": [
             "helpdesk.work_report.send_closed",
         ],
+        # the weekly performance reviews (docs/performance-review.md): each person's on Monday
+        # at 08:35, weak weeks in a row to their lead and management on Tuesday at 10:00
+        "35 8 * * 1": [
+            "helpdesk.performance_review.make_weekly",
+        ],
+        "0 10 * * 2": [
+            "helpdesk.performance_review.tell_leads",
+        ],
         # Friday 17:00: the project status report to its recipients (docs/project-status-report.md)
         "0 17 * * 5": [
             "helpdesk.project_status.send_weekly_report",

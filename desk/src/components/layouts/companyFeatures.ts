@@ -19,6 +19,8 @@ const SHARED: Record<string, string> = {
   "meeting-approvals": "all-meetings",
   "lead-bank-add": "lead-bank",
   "team-targets": "sales-targets",
+  // everyone's own week, as the Scoreboard is
+  "performance-review": "scoreboard",
 };
 const HR_OWN = new Set(["hr-dashboard", "hr-report", "hr-recruitment-report"]);
 

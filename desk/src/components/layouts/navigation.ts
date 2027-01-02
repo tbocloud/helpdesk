@@ -261,6 +261,13 @@ export const agentNavAreas: NavArea[] = [
             icon: LucideTrophy,
             to: "TeamDashboard",
           },
+          // their own week; leads and management also their people's (docs/performance-review.md)
+          {
+            id: "performance-review",
+            label: __("Performance review"),
+            icon: LucideGauge,
+            to: "PerformanceReview",
+          },
         ],
       },
     ],
