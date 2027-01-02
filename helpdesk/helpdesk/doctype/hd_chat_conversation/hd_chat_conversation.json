@@ -18,6 +18,7 @@
 		"messaging_account",
 		"column_break_connection",
 		"channel_customer_id",
+		"whatsapp_user_id",
 		"channel_key",
 		"contact_section",
 		"contact_name",
@@ -168,6 +169,15 @@
 			"fieldname": "channel_customer_id",
 			"fieldtype": "Data",
 			"label": "Customer's ID on the Channel",
+			"read_only": 1,
+			"search_index": 1
+		},
+		{
+			"description": "Meta's own id for a WhatsApp customer. A customer with a WhatsApp username may hide their number; the chat is then found, and answered, by this id.",
+			"fieldname": "whatsapp_user_id",
+			"fieldtype": "Data",
+			"label": "WhatsApp User ID",
+			"length": 140,
 			"read_only": 1,
 			"search_index": 1
 		},
@@ -559,7 +569,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2027-01-02 12:00:00.000000",
+	"modified": "2027-01-02 18:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

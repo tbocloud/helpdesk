@@ -3659,9 +3659,10 @@ def wa_delivery(
     name: str = "Anita Rao",
     wa_id: str | None = None,
     field: str = "messages",
+    contacts: list[dict] | None = None,
 ) -> dict:
     """A webhook delivery of the WhatsApp Business Account: the number's messages (with the
-    sender's profile name) and statuses."""
+    sender's profile name, or the given `contacts`) and statuses."""
     value = {
         "messaging_product": "whatsapp",
         "metadata": {
@@ -3671,8 +3672,9 @@ def wa_delivery(
     }
     messages, statuses = list(messages), list(statuses)
     if messages:
-        sender = wa_id or messages[0]["from"]
-        value["contacts"] = [{"profile": {"name": name}, "wa_id": sender}]
+        value["contacts"] = contacts or [
+            {"profile": {"name": name}, "wa_id": wa_id or messages[0]["from"]}
+        ]
         value["messages"] = messages
     if statuses:
         value["statuses"] = statuses

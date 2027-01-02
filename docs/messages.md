@@ -1133,6 +1133,11 @@ receptionist.
 - **One chat per number and account**, as Chatwoot does (36.2): the first direct message of a customer **takes over
   their old Chatwoot chat** on WhatsApp, found by their WhatsApp number (`channel_customer_id`), else by the phone
   Chatwoot stored; a resolved chat reopens (with the AI where the account's AI replies are on).
+- **A customer who hides their number** (a WhatsApp username, 2026): Meta then leaves out `wa_id` and `from` and
+  sends only its own id for them (`user_id`, `IN.1349…`). Every chat keeps that id (*WhatsApp User ID*), so the
+  customer's chat goes on when the number stops coming; a new customer's chat is opened under the id, with no phone,
+  and takes the number the day Meta sends it. Replies to such a chat go to `recipient` in place of `to`. Not handled:
+  a customer who changes number while hiding it gets a new id, and so a new chat.
 - **Meta's time decides which message is newer** (decision 2): a message keeps Meta's `timestamp` as its *Sent At*,
   and on a direct chat "a newer message has come" (the AI's first reply, the receptionist) compares *Sent At* first,
   the number only breaking a tie. A retried older message then never gets an answer meant for the newer one.

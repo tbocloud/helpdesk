@@ -47,6 +47,8 @@ SIGNATURE_HEADER = "X-Hub-Signature-256"
 MAX_BODY_BYTES = 3 * 1024 * 1024
 # Meta's challenge is a number; nothing else is echoed
 CHALLENGE = re.compile(r"[0-9A-Za-z._-]{1,200}")
+# Meta's id for a customer: their country, a dot (ENT. for a group of companies), up to 128 more
+USER_ID = re.compile(r"[A-Z]{2}\.(?:ENT\.)?[0-9A-Za-z]{1,128}")
 MEDIA_PREFIX = "whatsapp-media:"
 # a customer's file is fetched, with the token, only from Meta's own media servers, over https
 MEDIA_HOSTS = ("lookaside.fbsbx.com", "lookaside.facebook.com")
@@ -332,8 +334,12 @@ class WhatsAppAdapter:
         wa_id = re.sub(
             r"\D", "", str(contact.get("wa_id") or message.get("from") or "")
         )
+        # a customer with a WhatsApp username may hide their number: then only Meta's id for
+        # them comes (docs/messages.md, 36.3)
+        user_id = str(contact.get("user_id") or message.get("from_user_id") or "")
         customer = {
-            "id": wa_id,
+            "id": wa_id or user_id.strip(),
+            "user_id": user_id.strip(),
             "name": str(as_dict(contact.get("profile")).get("name") or "").strip(),
             "phone": f"+{wa_id}" if wa_id else "",
         }
@@ -360,11 +366,16 @@ def event_key(*parts: str) -> str:
 
 def contact_of(contacts: list[dict], message: dict) -> dict:
     """The sender's entry in the delivery's contacts (their WhatsApp profile name)."""
-    sender = str(message.get("from") or "")
-    found = next((c for c in contacts if str(c.get("wa_id")) == sender), None)
-    if found:
-        return found
-    return contacts[0] if len(contacts) == 1 else {"wa_id": sender}
+    for field, sender in (
+        ("wa_id", str(message.get("from") or "")),
+        ("user_id", str(message.get("from_user_id") or "")),
+    ):
+        found = next((c for c in contacts if sender and c.get(field) == sender), None)
+        if found:
+            return found
+    if len(contacts) == 1:
+        return contacts[0]
+    return {"wa_id": message.get("from"), "user_id": message.get("from_user_id")}
 
 
 def read_message(message: dict) -> dict:
@@ -562,7 +573,8 @@ class WhatsAppSender(DirectSender):
                 json={
                     "messaging_product": "whatsapp",
                     "recipient_type": "individual",
-                    "to": to,
+                    # Meta's id for a customer who hides their number has its own field
+                    ("recipient" if is_user_id(to) else "to"): to,
                     **message,
                 },
                 # if Meta doesn't answer, it may have sent it: never twice
@@ -720,12 +732,21 @@ def chat_name(chat) -> str:
 
 
 def recipient(chat) -> str:
-    """The customer's WhatsApp number (wa_id, digits): the chat's id on the channel."""
+    """Who the chat is with: their WhatsApp number (wa_id, digits), or Meta's id for them when
+    they hide it. Both are the chat's id on the channel."""
     row = getattr(chat, "row", None) or {}
-    to = re.sub(r"\D", "", str(row.get("channel_customer_id") or ""))
+    to = str(row.get("channel_customer_id") or "").strip()
+    if is_user_id(to):
+        return to
+    to = re.sub(r"\D", "", to)
     if not to:
         raise NotSent(_("The chat has no WhatsApp number to write to."))
     return to
+
+
+def is_user_id(value: str) -> bool:
+    """Meta's id for a customer (`IN.1349…`: a country, a dot, letters and digits), not a number."""
+    return bool(USER_ID.fullmatch(value or ""))
 
 
 def pieces(text: str, size: int) -> list[str]:
