@@ -14,7 +14,6 @@ from helpdesk.test_utils import (
     make_project,
     make_task,
     make_tasky_user,
-    make_timesheet,
     set_work_settings,
 )
 
