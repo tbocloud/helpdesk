@@ -146,20 +146,26 @@ class TestFinanceReport(FrappeTestCase):
         self.assertNotIn("Payroll by employee", html)
         self.assertIn("restricted to HR Managers", html)
 
-    def test_the_pdf_holds_only_the_picked_sections(self):
+    def test_the_pdf_holds_only_the_picked_pages(self):
         self.crm.lead_answers["get_finance_report"] = make_finance_report()
         with patch.object(report.slides, "send_deck") as send:
-            report.export_pdf("2026-11", sections="billing,cash")
+            listed = report.export_pdf("2026-11", outline=1)
+            send.assert_not_called()
+            picked = [p for p in listed if p["section"] in ("cover", "billing", "cash")]
+            # a page of a picked section can be left out on its own
+            left_out = next(p for p in picked if p["title"] == "Invoices raised")
+            picked.remove(left_out)
+            report.export_pdf("2026-11", pages=",".join(p["id"] for p in picked))
         deck, title, _filename = send.call_args.args
         self.assertEqual(
             [s["title"] for s in deck.slides[1:]],
-            ["Quotations and invoices", "Invoices raised", "Cash flow"],
+            ["Quotations and invoices", "Cash flow"],
         )
         # the cover's headline figures are the summary's, so they go with it
         self.assertEqual(deck.slides[0]["hero"], [])
         self.assertNotIn("Paper Co", render_deck(deck, title))
         with self.assertRaises(frappe.ValidationError):
-            report.export_pdf("2026-11", sections="cash,salaries")
+            report.export_pdf("2026-11", pages="cash.00000000")
 
     def test_clients_show_by_name_with_their_id(self):
         data = make_finance_report()

@@ -12,7 +12,7 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Choose the sections and download them as a PDF')"
+          :tooltip="__('Choose the pages and download them as a PDF')"
           :disabled="!data"
           aria-haspopup="dialog"
           @click="choosing = true"
@@ -180,13 +180,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.hr_report.export_pdf"
+      :params="filterParams()"
       :sections="SECTIONS"
       :shown="shown"
       @show="showSections"
-      @download="downloadPdf"
     />
 
     <SlideOver
@@ -232,7 +232,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
-import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
 import HrLeaveSection from "./hr/HrLeaveSection.vue";
 import HrMetricsSection from "./hr/HrMetricsSection.vue";
 import HrOverviewSection, {
@@ -256,10 +256,9 @@ import {
   type Person,
   type ProjectRow,
   type ReviewDrill,
-  type SectionKey,
   customPeriod,
 } from "./hr/hrReport";
-import { sectionParams, useReportSections } from "./reportSections";
+import { useReportSections } from "./reportSections";
 
 const route = useRoute();
 const router = useRouter();
@@ -897,16 +896,5 @@ function openPerson(user: string) {
       ...mine(d.timeliness.on_time),
     ]),
   });
-}
-
-function downloadPdf(keys: SectionKey[]) {
-  const params = new URLSearchParams({
-    ...filterParams(),
-    ...sectionParams(keys, SECTIONS),
-  });
-  window.open(
-    `/api/method/helpdesk.api.hr_report.export_pdf?${params}`,
-    "_blank"
-  );
 }
 </script>

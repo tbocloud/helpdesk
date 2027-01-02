@@ -20,6 +20,7 @@ from helpdesk.test_utils import (
     make_sales_overview,
     make_team_champion,
     make_ticket,
+    pages_of,
     render_ceo_deck,
 )
 
@@ -305,7 +306,8 @@ class TestCeoReport(FrappeTestCase):
             "departments": [{"name": "Dana", "score": 90, "department": "Design"}],
             "champions": [{"name": "Moe", "score": 88, "month": "2026-11"}],
         }
-        html = unescape(render_ceo_deck(parts, board))
+        deck = ceo_report_deck.deck_context(parts, board, "December 2026")
+        html = unescape(render_ceo_deck(deck))
         shown = [w for p in parts for c in p["cards"] for w in (c["label"], c["value"])]
         shown += [c["title"] for p in parts for c in p["charts"]]
         shown += [r["label"] for p in parts for c in p["charts"] for r in c["rows"]]
@@ -321,7 +323,8 @@ class TestCeoReport(FrappeTestCase):
         self.crm.lead_answers["get_finance_report"] = OLDER_ERP
         parts = [api.get_part(key) for key in api.PARTS]
         board = {"closed": False, "top": [], "departments": [], "champions": []}
-        html = unescape(render_ceo_deck(parts, board))
+        deck = ceo_report_deck.deck_context(parts, board, "December 2026")
+        html = unescape(render_ceo_deck(deck))
         refused = next(p for p in parts if p["key"] == "finance")
         self.assertIn(refused["reason"], html)
         self.assertIn("Not available", html)
@@ -329,10 +332,10 @@ class TestCeoReport(FrappeTestCase):
 
     def test_the_slides_hold_only_the_picked_parts(self):
         with patch.object(api, "send_deck") as send:
-            api.export_pdf(sections="support,people")
-        parts, board = send.call_args.args[:2]
-        self.assertIsNone(board)
-        html = unescape(render_ceo_deck(parts, board))
+            pages = pages_of(api.export_pdf, "cover", "support", "people")
+            api.export_pdf(pages=pages)
+        html = unescape(render_ceo_deck(send.call_args.args[0]))
+        self.assertEqual(html.count('<div class="slide '), len(pages.split(",")))
         self.assertIn("HR · Support", html)
         for left_out in ("Amount invoiced", "Follow-ups overdue", "Top performers"):
             self.assertNotIn(left_out, html)

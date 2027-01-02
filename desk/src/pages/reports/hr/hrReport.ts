@@ -17,7 +17,7 @@ export type SectionKey =
   | "timeliness"
   | "metrics"
   | "review";
-/** The report's sections, as helpdesk.api.hr_report.SECTIONS. */
+/** The report's sections, as the parts of helpdesk.api.hr_report.hr_deck. */
 export const SECTIONS: ReportSection<SectionKey>[] = [
   {
     key: "overview",

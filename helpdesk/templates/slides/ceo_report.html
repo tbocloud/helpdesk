@@ -142,10 +142,12 @@ left: {{ x }}px; top: {{ y }}px; width: {{ w }}px;{% if h is not none %} height:
 {%- endmacro %}
 
 {% block slides %}
-{{ s.cover(title, month, lede, cover) }}
 {% for slide in slides %}
+{% if slide.kind == "cover" %}
+{{ s.cover(title, month, slide.lede, slide.hero) }}
+{% else %}
 <div class="slide page">
-  <div class="at top">{{ title|e }} <span>· {{ slide.section|e }}</span><span class="month">{{ month|e }}</span></div>
+  <div class="at top">{{ title|e }} <span>· {{ slide.heading|e }}</span><span class="month">{{ month|e }}</span></div>
   {% for b in slide.blocks %}
   {% if b.kind == "heading" %}
   <div class="at h" style="{{ place(left, b.y, width, b.h) }}">{{ b.title|e }}{% if b.note %}<p>{{ b.note|e }}</p>{% endif %}</div>
@@ -199,5 +201,6 @@ left: {{ x }}px; top: {{ y }}px; width: {{ w }}px;{% if h is not none %} height:
     <table><tr><td>{{ _("Confidential") }} · {{ month|e }}</td><td class="num"><span class="page"></span></td></tr></table>
   </div>
 </div>
+{% endif %}
 {% endfor %}
 {% endblock %}

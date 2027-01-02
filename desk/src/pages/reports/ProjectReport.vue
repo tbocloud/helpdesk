@@ -18,7 +18,7 @@
             "
             :disabled="!data"
             aria-haspopup="dialog"
-            @click="choose('excel')"
+            @click="choosingSheets = true"
           >
             <template #prefix
               ><LucideSheet class="size-[18px]" aria-hidden="true"
@@ -27,10 +27,10 @@
           <Button
             size="md"
             :label="__('Download PDF')"
-            :tooltip="__('Choose the sections and download them as a PDF')"
+            :tooltip="__('Choose the pages and download them as a PDF')"
             :disabled="!data"
             aria-haspopup="dialog"
-            @click="choose('pdf')"
+            @click="choosingPages = true"
           >
             <template #prefix
               ><LucideFileText class="size-[18px]" aria-hidden="true"
@@ -197,15 +197,23 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
-      v-model:open="choosing"
-      :kind="kind"
+    <ChoosePagesDialog
+      v-model:open="choosingPages"
+      method="helpdesk.api.project_report.export_pdf"
+      :params="params"
       :sections="SECTIONS"
       :shown="shown"
-      :offered="offered"
-      :missing-note="__('Not in the PDF of one project or person')"
       @show="showSections"
-      @download="downloadSections"
+    />
+    <ChooseSectionsDialog
+      v-model:open="choosingSheets"
+      kind="excel"
+      :sections="SECTIONS"
+      :shown="shown"
+      @show="showSections"
+      @download="
+        (keys) => download('export_excel', sectionParams(keys, SECTIONS))
+      "
     />
 
     <SlideOver
@@ -257,6 +265,7 @@ import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideSheet from "~icons/lucide/sheet";
 import { taskRows, type TaskItem } from "./hr/hrReport";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
 import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
 import ProjectAmcSection from "./project/ProjectAmcSection.vue";
 import ProjectDeliverySection from "./project/ProjectDeliverySection.vue";
@@ -299,7 +308,6 @@ import {
   type Phase,
   type ProjectReport,
   type ProjectRow,
-  type SectionKey,
   type TimeEntry,
 } from "./project/projectReport";
 import { sectionParams, useReportSections } from "./reportSections";
@@ -504,40 +512,10 @@ function clearFilters() {
   for (const k of FILTER_KEYS) filters[k] = "";
 }
 
-// --- downloads: the picked sections of the report as filtered ---
+// --- downloads: the picked pages or sheets of the report as filtered ---
 
-const choosing = ref(false);
-const kind = ref<"pdf" | "excel">("pdf");
-function choose(what: "pdf" | "excel") {
-  kind.value = what;
-  choosing.value = true;
-}
-/** One project's or one person's PDF has slides for these sections only
- * (helpdesk.project_report_deck). */
-const PROJECT_PDF: SectionKey[] = [
-  "summary",
-  "delivery",
-  "tasks",
-  "hours",
-  "finance",
-  "amc",
-  "workload",
-];
-const PERSON_PDF: SectionKey[] = ["summary", "tasks", "hours", "workload"];
-const offered = computed<SectionKey[]>(() => {
-  const d = data.value;
-  if (kind.value === "pdf" && d) {
-    if (d.filters.project && d.projects.length === 1) return PROJECT_PDF;
-    if (d.filters.member && d.people.length) return PERSON_PDF;
-  }
-  return SECTIONS.map((s) => s.key);
-});
-function downloadSections(keys: SectionKey[]) {
-  download(
-    kind.value === "pdf" ? "export_pdf" : "export_excel",
-    sectionParams(keys, offered.value)
-  );
-}
+const choosingPages = ref(false);
+const choosingSheets = ref(false);
 
 function download(method: string, extra: Record<string, string> = {}) {
   const query = new URLSearchParams(

@@ -182,7 +182,8 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
 
 ## The download
 
-`export_employee_pdf(month, employee, sections)` and `export_head_pdf(month, employee, sections)` send a slide deck:
+`export_employee_pdf(month, employee, pages, outline)` and `export_head_pdf(…)`, with the same
+arguments, send a slide deck:
 `helpdesk/templates/sales_report_pdf.html`, built on the shared slide templates
 (`helpdesk/templates/slides/base.html` and `macros.html`) and `helpdesk/report_slides.py`.
 
@@ -277,25 +278,40 @@ the Sales Employee wall's list (`SALES_EMPLOYEE_ROUTES`).
   (`report_slides.donut`, `ring_slice`) and bars are widths (`bars`). Amounts on slides are in
   whole units (`whole`).
 
-### Choosing the sections
+### Choosing the pages
 
-The download button of the Sales, Sales Head, CEO, Finance, HR monthly, Monthly leave,
-Recruitment, Digital Marketing and Project reports opens **Choose sections** (`desk/src/pages/reports/ChooseSectionsDialog.vue`),
-with the sections on the page ticked. It downloads the ticked ones, or shows just those on the
+The PDF button of the Sales, Sales Head, CEO, Finance, HR monthly, Digital Marketing and Project
+reports opens **Choose pages** (`desk/src/pages/reports/ChoosePagesDialog.vue`; the owner picked
+it from two designs, 2027-01-02). Sections stand on the left with a tick box each (a dash when
+only some of their pages are in), the PDF's pages on the right with a sketch (`PageSketch.vue`)
+and a Remove or Add button each. On a phone the sections are a list that opens. It opens with
+the sections on the page ticked, and downloads the pages left, or shows their sections on the
 page under a **Picked** tab.
 
+- **The pages are the download's own.** The dialog calls the export with `outline=1` and the
+  page's filters, and gets its slides instead of the PDF (`report_slides.outline`: id, section,
+  title, and the layout its sketch draws). So the list follows the data: 30 clients are three
+  table pages.
+- The download then takes `pages`, the ids kept (`report_slides.pick`); none is all of them. The
+  report is built whole both times and the slides left out are dropped, so every deck works the
+  same way whatever template it has.
+- **An id** is the section and a short code of the title (`slide_ids`), so it holds while the
+  figures move. When a picked page is gone by the time of the download, it is refused with the
+  reason ("The report has changed…") rather than sent short.
+- **Every page can go**, the cover and the closing page too. The cover's headline figures belong
+  to a section (`hero_of`) and go when none of its pages is left, so a removed section's figures
+  don't stay on the cover.
 - `useReportSections` (`desk/src/pages/reports/reportSections.ts`) holds a page's tabs, what it
   shows and the address (`section`, and `sections` when picked). Each report lists its sections
-  with a label and a line about them; the keys are the server's `SECTIONS`.
-- The export takes `sections` ("summary,targets"): none is all, an unknown one is refused
-  (`report_slides.read_sections`).
-- `Deck(sections=…)` keeps to them: `Deck.part("summary")` says which section the slides added
-  after it belong to, and those of a section left out are skipped. The sales decks have their
-  own template, so `deck()` leaves those slides out instead.
-- The cover always comes. Its headline figures are the first section's (Summary, Overview,
-  Department), so they are left out with it; the CEO cover's come from the picked departments.
+  with a label; the keys are those its deck gives its slides (`Deck.part`, `deck_pages`,
+  `Slides.part`).
 - Sales has Summary (number cards, observations), Targets and Pipeline (stages, tracker, deal
   board), as tabs on the page too; Sales Head also has Sales and Team.
+
+**Choose sections** (`ChooseSectionsDialog.vue`) stays for the Monthly leave and Recruitment
+reports and for Excel files, which have no pages. Those exports take `sections`
+("summary,targets"): none is all, an unknown one is refused (`report_slides.read_sections`), and
+`Deck(sections=…)` skips the slides of a section left out.
 
 ## Files
 

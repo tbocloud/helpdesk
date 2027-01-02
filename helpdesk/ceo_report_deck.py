@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import flt, getdate
 
 from helpdesk.api.dm_report import month_label
-from helpdesk.report_slides import SLIDE_OPTIONS, pages, ring_slice
+from helpdesk.report_slides import COVER, SLIDE_OPTIONS, pages, pick, ring_slice
 from helpdesk.slide_canvas import LEFT, WIDTH, columns
 
 TEMPLATE = "helpdesk/templates/slides/ceo_report.html"
@@ -108,8 +108,9 @@ class Slides:
         self.slides: list[dict] = []
         self.y = 0
 
-    def start(self, section: str):
-        self.slides.append({"section": section, "blocks": []})
+    def start(self, section: str, heading: str):
+        """`heading` is the department's (or Overview), at the slide's top."""
+        self.slides.append({"section": section, "heading": heading, "blocks": []})
         self.y = TOP
 
     def add(self, *blocks: dict):
@@ -117,48 +118,79 @@ class Slides:
         about; on a new slide when they don't fit this one."""
         height = sum(b["h"] + GAP for b in blocks) - GAP
         if self.y > TOP and self.y + height > BOTTOM:
-            self.start(self.slides[-1]["section"])
+            self.start(self.slides[-1]["section"], self.slides[-1]["heading"])
         for block in blocks:
             self.slides[-1]["blocks"].append({**block, "y": self.y})
             self.y += block["h"] + GAP
 
 
-def send_deck(parts: list[dict], board: dict | None, month: str, filename: str):
+def send_deck(deck: dict, filename: str):
     from helpdesk.utils import send_report_pdf
 
     send_report_pdf(
         TEMPLATE,
-        deck_context(parts, board, month),
+        deck,
         filename,
         pdf_options=SLIDE_OPTIONS,
     )
 
 
-def deck_context(parts: list[dict], board: dict | None, month: str) -> dict:
-    """`board` (`get_scoreboard`'s answer) comes with the whole report, and brings the
-    page's Overview; picked departments go without it, as on the page."""
+def deck_context(parts: list[dict], board: dict, month: str) -> dict:
+    """The whole report: the cover, the page's Overview with `board` (`get_scoreboard`'s
+    answer), then each department."""
     slides = Slides()
-    slides.start(_("Overview"))
+    slides.start("overview", _("Overview"))
     slides.add({"kind": "hero", "h": 240, "spots": [hero_spot(p) for p in parts]})
-    if board:
-        overview(slides, parts, board, month)
+    overview(slides, parts, board, month)
     for part in parts:
         department(slides, part)
     return {
         "title": _("CEO report"),
         "month": month,
-        "lede": _("Every department on a few pages.")
-        if board
-        else " · ".join(p["title"] for p in parts),
-        "cover": cover_figures(parts),
-        "slides": slides.slides,
+        "slides": [
+            cover_slide(parts),
+            *({**slide, **named(slide)} for slide in slides.slides),
+        ],
         "left": LEFT,
         "width": WIDTH,
     }
 
 
-def cover_figures(parts: list[dict]) -> list[tuple]:
-    """The first four there are: the later ones stand in for a refused part."""
+def named(slide: dict) -> dict:
+    """A slide's title and sketch for the page picker (report_slides.outline), from the
+    blocks on it."""
+    kinds = [b["kind"] for b in slide["blocks"]]
+    headings = [b["title"] for b in slide["blocks"] if b["kind"] == "heading"]
+    first = kinds[0] in ("hero", "band")
+    return {
+        "kind": "blocks",
+        "title": headings[0] if headings and not first else slide["heading"],
+        "layout": "tiles"
+        if first
+        else "table"
+        if "table" in kinds
+        else "charts"
+        if "row" in kinds
+        else "notes",
+    }
+
+
+def pick_pages(deck: dict, parts: list[dict], pages: str | None) -> dict:
+    """`deck` with the picked slides only; the cover then names the departments it holds."""
+    kept = pick(deck["slides"], pages)
+    sections = {slide["section"] for slide in kept}
+    titles = [p["title"] for p in parts if p["key"] in sections]
+    if titles and len(titles) < len(parts):
+        kept = [
+            {**s, "lede": " · ".join(titles)} if s["kind"] == "cover" else s
+            for s in kept
+        ]
+    return {**deck, "slides": kept}
+
+
+def cover_slide(parts: list[dict]) -> dict:
+    """With the first four figures there are: the later ones stand in for a refused
+    part."""
     ready = {(p["key"], c["key"]): c for p in parts for c in p["cards"]}
     wanted = (
         ("finance", "invoiced"),
@@ -168,8 +200,16 @@ def cover_figures(parts: list[dict]) -> list[tuple]:
         ("people", "people"),
         ("support", "tickets"),
     )
-    found = [ready[key] for key in wanted if key in ready]
-    return [(c["label"], c["value"]) for c in found[:4]]
+    found = [key for key in wanted if key in ready][:4]
+    return {
+        "kind": "cover",
+        "section": COVER,
+        "title": _("Cover"),
+        "lede": _("Every department on a few pages."),
+        "hero": [(ready[key]["label"], ready[key]["value"]) for key in found],
+        "hero_of": [part for part, _card in found],
+        "blocks": [],
+    }
 
 
 # ------------------------------------------------------------------ the page's tabs --
@@ -268,7 +308,7 @@ def top_performers(slides: Slides, board: dict, month: str):
 
 def department(slides: Slides, part: dict):
     _icon, color, _bright = PARTS[part["key"]]
-    slides.start(part["title"])
+    slides.start(part["key"], part["title"])
     slides.add({"kind": "band", "h": 104, **hero_spot(part)})
     if not part["available"]:
         slides.add(reason(part["reason"]))

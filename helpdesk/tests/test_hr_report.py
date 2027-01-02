@@ -18,6 +18,7 @@ from helpdesk.test_utils import (
     make_planned_task,
     make_project,
     make_timesheet,
+    pages_of,
     render_deck,
     run_as_user,
 )
@@ -227,17 +228,21 @@ class TestHrReport(FrappeTestCase):
         self.work()
         self.crm.lead_answers["get_hr_data"] = OLDER_ERP
 
-        def titles(sections):
+        def titles(*sections):
+            def export(**options):
+                return hr_report.export_pdf(self.month, **options)
+
             with patch.object(hr_report.slides, "send_deck") as send:
                 run_as_user(
-                    HR, lambda: hr_report.export_pdf(self.month, sections=sections)
+                    HR, lambda: export(pages=pages_of(export, "cover", *sections))
                 )
             deck = send.call_args.args[0]
             render_deck(deck)
             return [(s["title"], len(s.get("cards", []))) for s in deck.slides[1:]]
 
-        # timeliness and leave share a slide, and each has it alone when picked alone
-        self.assertEqual(titles("timeliness,leave"), [("Timeliness", 2)])
+        self.assertEqual(
+            titles("timeliness", "leave"), [("Timeliness", 1), ("Leave", 1)]
+        )
         self.assertEqual(titles("leave"), [("Leave", 1)])
         self.assertEqual(titles("timeliness"), [("Timeliness", 1)])
         self.assertEqual(titles("metrics"), [("Highlights", 0)])

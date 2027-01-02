@@ -14,7 +14,7 @@
           variant="solid"
           :label="__('Download slides')"
           :tooltip="
-            __('Choose the sections and download them as a slide deck (PDF)')
+            __('Choose the pages and download them as a slide deck (PDF)')
           "
           :disabled="!data"
           aria-haspopup="dialog"
@@ -147,13 +147,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.sales_report.export_head_pdf"
+      :params="{ month, employee }"
       :sections="HEAD_SECTIONS"
       :shown="shown"
       @show="showSections"
-      @download="download"
     />
   </div>
 </template>
@@ -167,8 +167,8 @@ import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
-import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
-import { sectionParams, useReportSections } from "./reportSections";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
+import { useReportSections } from "./reportSections";
 import SalesMoneySection from "./sales/SalesMoneySection.vue";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesOverdueSection from "./sales/SalesOverdueSection.vue";
@@ -181,7 +181,6 @@ import {
   HEAD_SECTIONS,
   monthLabel,
   type HeadReport,
-  type SectionKey,
 } from "./sales/salesReport";
 import { useSalesReport } from "./sales/useSalesReport";
 
@@ -243,16 +242,4 @@ const peopleOptions = computed(() => [
     value: p.user,
   })),
 ]);
-
-function download(keys: SectionKey[]) {
-  const params = new URLSearchParams({
-    month: month.value,
-    ...sectionParams(keys, HEAD_SECTIONS),
-  });
-  if (employee.value) params.set("employee", employee.value);
-  window.open(
-    `/api/method/helpdesk.api.sales_report.export_head_pdf?${params}`,
-    "_blank"
-  );
-}
 </script>

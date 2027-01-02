@@ -11,7 +11,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, flt, fmt_money, formatdate
+from frappe.utils import cint, date_diff, flt, fmt_money, formatdate
 
 from helpdesk import report_slides as slides
 from helpdesk.api.dm_report import (
@@ -33,8 +33,6 @@ OLDER_ERP = "The Finance report needs the latest TBO Smart on the ERP site."
 PICK_COMPANY = "Each company keeps its own accounts, in its own currency. Pick a company to see its finance figures."
 NOT_ALLOWED = "The ERP site only shows its accounts to finance users. Ask its admin to check your roles there."
 
-# the report's sections, as on the page; a download can hold just some of them
-SECTIONS = ("summary", "receivables", "billing", "costs", "cash", "review")
 # the ERP site's ageing buckets (tbo_smart.api.finance.receivables.BUCKETS), oldest last
 BUCKETS = ("not_due", "0_30", "31_60", "61_90", "90_plus")
 OVERDUE_BUCKETS = BUCKETS[1:]
@@ -127,22 +125,26 @@ def export_pdf(
     month: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
-    sections: str | None = None,
+    pages: str | None = None,
+    outline: int | str = 0,
 ):
-    """The same report as a PDF, for the same period, so it matches the page.
-    `sections` ("summary,cash") keeps to those."""
+    """The same report as a PDF, for the same period, so it matches the page. `pages`
+    keeps to the slides picked from its `outline`, which lists them instead."""
     require_access()
-    picked = slides.read_sections(sections, SECTIONS)
     report = build(report_period(month, from_date, to_date))
     if not report["available"]:
         frappe.throw(report["message"])
+    deck = finance_deck(report)
+    if cint(outline):
+        return slides.outline(deck.slides)
+    deck.slides = slides.pick(deck.slides, pages)
     period = (
         f"{report['first']}-to-{report['last']}"
         if report["custom"]
         else report["month"]
     )
     slides.send_deck(
-        finance_deck(report, picked),
+        deck,
         _("Finance monthly report"),
         f"finance-report-{period}",
     )
@@ -472,9 +474,8 @@ def bucket_labels() -> dict:
     }
 
 
-def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
-    """The period as slides (helpdesk/report_slides.py), every word written here; only
-    the `sections` when given."""
+def finance_deck(report: dict) -> "slides.Deck":
+    """The period as slides (helpdesk/report_slides.py), every word written here."""
     s, before, currency = report["summary"], report["previous"], report["currency"]
     m = lambda amount: money(amount, currency)  # noqa: E731
     w = lambda amount: slides.whole(amount, currency)  # noqa: E731
@@ -485,7 +486,6 @@ def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck
     deck = slides.Deck(
         f"{title} · {month}",
         _("Confidential: internal finance report") + " · " + month,
-        sections=sections,
     )
 
     def was(key, as_money=True):
@@ -513,9 +513,8 @@ def finance_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck
             (_("Collected"), w(s["collected"])),
             (_("Outstanding"), w(s["outstanding"])),
             (_("Cash and bank"), w(s["closing_balance"])),
-        ]
-        if deck.has("summary")
-        else [],
+        ],
+        hero_section="summary",
     )
     deck.part("summary")
     net = flt(s["net_cash_flow"])

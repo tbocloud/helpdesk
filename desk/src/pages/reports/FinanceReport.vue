@@ -12,7 +12,7 @@
         <Button
           size="md"
           :label="__('Download PDF')"
-          :tooltip="__('Choose the sections and download them as a PDF')"
+          :tooltip="__('Choose the pages and download them as a PDF')"
           :disabled="!data?.available"
           aria-haspopup="dialog"
           @click="choosing = true"
@@ -158,13 +158,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.finance_report.export_pdf"
+      :params="periodParams()"
       :sections="SECTIONS"
       :shown="shown"
       @show="showSections"
-      @download="downloadPdf"
     />
 
     <SlideOver
@@ -211,7 +211,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
-import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
 import FinanceBillingSection from "./finance/FinanceBillingSection.vue";
 import FinanceCashSection from "./finance/FinanceCashSection.vue";
 import FinanceCostsSection from "./finance/FinanceCostsSection.vue";
@@ -228,9 +228,8 @@ import {
   type FinanceReport,
   type Receivable,
   type ReviewDrill,
-  type SectionKey,
 } from "./finance/financeReport";
-import { sectionParams, useReportSections } from "./reportSections";
+import { useReportSections } from "./reportSections";
 import type { ReviewRow } from "./ReviewCards.vue";
 
 const route = useRoute();
@@ -474,16 +473,5 @@ function openReview(row: ReviewRow<ReviewDrill>) {
     },
     ...view,
   });
-}
-
-function downloadPdf(keys: SectionKey[]) {
-  const params = new URLSearchParams({
-    ...periodParams(),
-    ...sectionParams(keys, SECTIONS),
-  });
-  window.open(
-    `/api/method/helpdesk.api.finance_report.export_pdf?${params}`,
-    "_blank"
-  );
 }
 </script>

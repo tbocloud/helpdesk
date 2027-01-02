@@ -16,7 +16,7 @@ export type SectionKey =
   | "costs"
   | "cash"
   | "review";
-/** The report's sections, as helpdesk.api.finance_report.SECTIONS. */
+/** The report's sections, as the parts of helpdesk.api.finance_report.finance_deck. */
 export const SECTIONS: ReportSection<SectionKey>[] = [
   { key: "summary", label: __("Summary"), about: __("The period's totals") },
   {

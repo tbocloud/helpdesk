@@ -15,10 +15,10 @@
           :tooltip="
             client
               ? __(
-                  'Choose the sections and download them, with {0}\'s Client report, as a PDF',
+                  'Choose the pages and download them, with {0}\'s Client report, as a PDF',
                   [client]
                 )
-              : __('Choose the sections and download them as a PDF')
+              : __('Choose the pages and download them as a PDF')
           "
           :disabled="!data"
           aria-haspopup="dialog"
@@ -149,13 +149,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.dm_report.export_pdf"
+      :params="{ ...periodParams(), customer: client }"
       :sections="SECTIONS"
       :shown="shown"
       @show="showSections"
-      @download="downloadPdf"
     />
 
     <SlideOver
@@ -188,11 +188,8 @@ import { metricSummary, tileMetric, type Metric } from "@/components/drill";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SlideOver from "@/components/SlideOver.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
-import ChooseSectionsDialog from "@/pages/reports/ChooseSectionsDialog.vue";
-import {
-  sectionParams,
-  useReportSections,
-} from "@/pages/reports/reportSections";
+import ChoosePagesDialog from "@/pages/reports/ChoosePagesDialog.vue";
+import { useReportSections } from "@/pages/reports/reportSections";
 import { __ } from "@/translation";
 import { errorText } from "@/utils";
 import { Button, createResource, dayjs, FormControl } from "frappe-ui";
@@ -211,7 +208,6 @@ import {
   type DmReport,
   type Drill,
   type DrillSpec,
-  type SectionKey,
 } from "./dmReport";
 
 const route = useRoute();
@@ -336,16 +332,4 @@ const monthOptions = computed(() => [
   ),
   { label: __("Custom dates"), value: CUSTOM },
 ]);
-
-function downloadPdf(keys: SectionKey[]) {
-  const params = new URLSearchParams({
-    ...periodParams(),
-    ...sectionParams(keys, SECTIONS),
-  });
-  if (client.value) params.set("customer", client.value);
-  window.open(
-    `/api/method/helpdesk.api.dm_report.export_pdf?${params}`,
-    "_blank"
-  );
-}
 </script>

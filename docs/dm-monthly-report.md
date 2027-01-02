@@ -214,7 +214,7 @@ phones.
 
 ## The download
 
-**Download PDF** (`export_pdf(month | from_date, to_date, customer, sections)`, the same check as the page) sends a 16:9 slide deck
+**Download PDF** (`export_pdf(month | from_date, to_date, customer, pages, outline)`, the same check as the page) sends a 16:9 slide deck
 (`dm_deck`, on the shared slide templates; see *The download* in `docs/sales-reports.md`).
 Slides: the cover; the department's work (clients, campaigns, tasks, productivity, with
 last month); content, ads and leads (posters, reels and videos delivered of planned, leads,
@@ -231,7 +231,7 @@ cover first), at the deck's normal size, under the Client report's own running h
 foot (`Deck.section`, so a slide always says which report it belongs to). The file is
 named `digital-marketing-report-<month>-<client>`.
 
-`sections` keeps to the ones picked in *Choose sections* (`docs/sales-reports.md`): Department,
+`pages` keeps to the slides picked in *Choose pages* (`docs/sales-reports.md`), under Department,
 Clients (with social media and the picked client's Client report) and Team.
 
 ## Not done yet
