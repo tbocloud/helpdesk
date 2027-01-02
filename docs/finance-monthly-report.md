@@ -80,7 +80,13 @@ The colours stay the same on every slide: ERP teal, Digital Marketing orange, Co
   Content / Digital Marketing → Digital Marketing; ERP + Digital Marketing → ERP, as it goes
   through the ERP documents), else the lead department's name; the lead is the quotation's
   own or the one its customer came from.
-- An invoice's department is its cost center's, else that of the client's quotations.
+- An invoice's department is the first of its cost centers that names one (the invoice's
+  own, then its items'), else that of the client's quotations (quoted to the customer or to
+  the lead it came from). Its **revenue** goes to the same department: an income line's own
+  cost center, then its invoice's, then the client's quotations. So the invoices table and
+  revenue by department agree even when finance leaves the main cost center on an invoice.
+  Income from a journal (no client) follows its cost center alone. An ERP site on an older
+  TBO Smart sends no client with its income, so there revenue follows the cost center only.
 - An expense account's **type** is found by the words in its name, then its parent's
   (`EXPENSE_TYPES`): Salaries, Cloud & hosting, Software subscriptions, Rent & office, Ads &
   promotion, Travel, Professional fees; anything else is **Petty & other**.

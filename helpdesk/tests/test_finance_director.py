@@ -152,6 +152,87 @@ class TestFinanceDirectorReport(FrappeTestCase):
         # half paid and past its due date on the 10th
         self.assertEqual(invoice["status"], "overdue")
 
+    def test_an_invoices_revenue_is_in_the_same_department_as_the_invoice(self):
+        rows = self.crm.lead_answers[METHOD]
+        day = f"{MONTH}-20"
+        # quoted to the lead the customer came from, invoiced on the main cost center
+        rows["quotations"].append(
+            {
+                "name": "QTN-9",
+                "customer": "LD-9",
+                "customer_name": "Unicorn",
+                "date": day,
+                "amount": 7000,
+                "status": "Expired",
+                "lead_department": None,
+                "lead_type": "ERP / Software",
+            }
+        )
+        invoice = {
+            "customer_name": "Unicorn",
+            "posting_date": day,
+            "due_date": day,
+            "total": 8260,
+            "outstanding": 0,
+            "status": "Paid",
+        }
+        rows["invoices"] += [
+            {
+                **invoice,
+                "name": "ACC-SINV-9",
+                "customer": "C009",
+                "lead": "LD-9",
+                "net": 7000,
+                "cost_center": "Main - TC",
+                "item_cost_centers": ["Main - TC"],
+            },
+            # its items name the department though the invoice itself doesn't
+            {
+                **invoice,
+                "name": "ACC-SINV-10",
+                "customer": "C010",
+                "lead": None,
+                "net": 3000,
+                "cost_center": "Main - TC",
+                "item_cost_centers": ["Digital Marketing - TC"],
+            },
+        ]
+        income = {"account": "Sales - TC", "root_type": "Income"}
+        rows["period_ledger"] += [
+            {
+                **income,
+                "cost_center": "Main - TC",
+                "invoice_cost_center": "Main - TC",
+                "customer": "C009",
+                "lead": "LD-9",
+                "amount": 7000,
+            },
+            {
+                **income,
+                "cost_center": "Digital Marketing - TC",
+                "invoice_cost_center": "Main - TC",
+                "customer": "C010",
+                "lead": None,
+                "amount": 3000,
+            },
+            # income from a journal names no client: common
+            {**income, "cost_center": "Main - TC", "amount": 500},
+        ]
+        data = report.get_report(MONTH)
+        departments = {i["name"]: i["department"] for i in data["invoices"]}
+        self.assertEqual(departments["ACC-SINV-9"], "erp")
+        self.assertEqual(departments["ACC-SINV-10"], "dm")
+        revenue = {k: v["revenue"] for k, v in data["period"]["by_department"].items()}
+        self.assertEqual(revenue, {"erp": 17000, "dm": 7000, "common": 500})
+        review = self.slide(data, "review")
+        [books] = [
+            b
+            for b in self.blocks(review, "review")
+            if any(r["label"] == "ERP revenue" for r in b["rows"])
+        ]
+        [erp] = [r for r in books["rows"] if r["label"] == "ERP revenue"]
+        self.assertEqual(erp["now"], "₹ 17,000")
+
     def test_each_invoice_and_bill_sits_in_its_own_band(self):
         data = report.get_report(MONTH)
         owed, bills = data["owed"], data["bills"]
