@@ -81,6 +81,8 @@ TICKET_KINDS = (
 )
 # in Teams, these go to the person's current ticket when they name none
 CURRENT_TICKET_KINDS = ("question", "change_request", "fix", "build")
+# said right after a card about a record, without naming a ticket, these are about that card
+RECORD_KINDS = ("fix", "build", "change_request", "approve", "reject", "question")
 MESSAGES_PER_MINUTE = 30
 # a message is kept whole (a pasted plan is made into tasks from it), as far as its column holds:
 # 64 KB, and a Malayalam letter takes 3 bytes
@@ -122,7 +124,7 @@ change_request: they want a fix done differently ("use the price list rate inste
 new_work: they report a new problem of a customer for Copilot to work on.
 waiting: they ask what waits for them. snooze: they want a reminder later. help: they ask what you can do.
 build: they want Copilot to build a customization whose estimate the customer approved ("build ticket 0004").
-fix: they want Copilot to write the fix for a bug it diagnosed ("let Copilot fix 0009", "fix it", "go ahead and fix").
+fix: they want Copilot to write the code fix for a ticket's bug it diagnosed ("let Copilot fix 0009", "fix it", "go ahead and fix").
 press_status: they ask how a hosted site is doing on Press ("what's the status of galom.tbo365.cloud?", "is demoerp up?", "when was alpha last backed up?").
 press_backup: they want a backup of a hosted site taken now ("take a backup of demoerp").
 press_download: they want a copy of a hosted site's database or files to download ("I want the latest db of demo-tbo", "download the backup of galom").
@@ -139,6 +141,9 @@ lookup: they ask about, or want to make or change, any other record or figure in
 tickets are open?", "tickets of Alpha this week"), customers, projects, tasks of others, leads, leave, meetings; or a general
 question, a greeting or thanks. A question about one ticket or task is question. Making tasks for people is always
 lookup, one or many, also from a long plan or a forwarded message ("make these tasks for Arun").
+So is anything about TBO's own internal work that is no customer's problem: work that repeats every week, where a
+task or record shows, why it doesn't show. And so is a short message that goes on with a card or an answer about
+such a record ("fix and proceed", "correct it", "make it Friday", "assign Arun instead").
 unclear: anything else, or when you are not sure.
 When they say "it" or "this fix", they mean the one fix waiting for them, when there is exactly one; for fix, the
 ticket of the last diagnosis they got. Otherwise "it" and "this" are the thing they talked about last (their
@@ -383,8 +388,17 @@ def receive(
     incoming.db_set(
         {"intent": intent.get("intent"), "cost_usd": cost}, update_modified=False
     )
-    from helpdesk.copilot import thread
+    from helpdesk.copilot import lookup, thread
 
+    if (
+        intent.get("intent") in RECORD_KINDS
+        and not files
+        and not intent.get("ticket")
+        and not intent.get("task")
+        and about_record(chat, intent["intent"] in ("approve", "reject"))
+        and lookup.ready(user)
+    ):
+        intent["intent"] = "lookup"
     guessed = None
     if (
         # the panel too: it shows the same chat (testing fixes 6)
@@ -674,6 +688,14 @@ def _earlier_line(m, longest: int = 400) -> str:
         words = " · ".join(
             part for part in (card_.get("title") or words, first, items) if part
         )
+    action = frappe.parse_json(m.action) if m.action else {}
+    if action.get("type") == "record":
+        # what the card would do and what came of it: "fix it" and "make it Friday" are about that
+        values = json.dumps(action.get("arguments"), ensure_ascii=False, default=str)
+        outcome = f"{m.action_status}: {m.result}" if m.result else m.action_status
+        words = f"{card_.get('title') or m.text} [{outcome}]"[:longest]
+        if longest > 400:
+            words += f" {action.get('tool')} {values}"
     return f"{who}: {words[:longest]}" if words else ""
 
 
@@ -683,7 +705,7 @@ def earlier_lines(chat, longest: int = 400) -> str:
     last = frappe.get_all(
         MESSAGE,
         filters={"chat": chat.name},
-        fields=["direction", "text", "card"],
+        fields=["direction", "text", "card", "action", "action_status", "result"],
         order_by="creation desc",
         limit=6,
         start=1,
@@ -691,6 +713,28 @@ def earlier_lines(chat, longest: int = 400) -> str:
     return "\n".join(
         line for line in (_earlier_line(m, longest) for m in reversed(last)) if line
     )
+
+
+def about_record(chat, waiting_only: bool = False) -> bool:
+    """Whether the last thing in the chat, before the message being read, is a card that makes or
+    changes a record (or its refusal): "fix it" then means that card, not a ticket's bug.
+    `waiting_only`: the card must still wait for Yes."""
+    last = frappe.get_all(
+        MESSAGE,
+        filters={"chat": chat.name},
+        fields=["direction", "action", "action_status", "run", "ticket", "approval"],
+        order_by="creation desc",
+        limit=3,
+        start=1,
+    )
+    for m in last:
+        if m.direction == "In" or m.run or m.ticket or m.approval:
+            return False
+        if m.action:
+            return (frappe.parse_json(m.action) or {}).get("type") == "record" and (
+                not waiting_only or m.action_status == "Proposed"
+            )
+    return False
 
 
 # a bare yes or no to what was just shown, even when the model reads it as nothing (round 4)
@@ -809,10 +853,8 @@ def handle(
                 "warning",
             )
         ]
-    from helpdesk.copilot.lookup import LONG_TEXT
-
-    # a long text is never "not understood": the look at the records reads all of it
-    if kind == "lookup" or (kind == "unclear" and len(text) >= LONG_TEXT and not files):
+    # nothing is "not understood" before the look at the records has read it with the whole chat
+    if kind == "lookup" or (kind == "unclear" and not files):
         found = look_up(user, channel, chat, intent, text, memory, page_ticket)
         if found is not None:
             return found
@@ -864,8 +906,12 @@ def handle(
         "fix",
     ):
         run, approval, problem = resolve(user, intent, kind)
-        if kind == "question" and not run:
-            # Copilot never worked on it (or no ticket is named): the records may still answer
+        if not run and (
+            kind == "question"
+            or (problem and problem.get("asked") and not intent.get("ticket"))
+        ):
+            # Copilot never worked on it, or no ticket is named and none can be guessed: the
+            # records and the chat may still say what they mean
             named = ticket_name(intent.get("ticket")) or page_ticket
             found = look_up(user, channel, chat, intent, text, memory, named)
             if found is not None:
@@ -2565,7 +2611,16 @@ def execute(user: str, channel: str, message) -> dict:
             action.get("run"),
             message.ticket,
         )
-        return {"replies": [text_card(str(e), "warning")], "card": closed_card(message)}
+        closed = closed_card(message)
+        correcting = None
+        if kind == "record":
+            from helpdesk.copilot import lookup
+
+            correcting = lookup.correct(user, channel, message, action, str(e))
+        return {
+            "replies": [correcting or text_card(str(e), "warning")],
+            "card": closed,
+        }
     message.db_set(
         {
             "action_status": "Done",

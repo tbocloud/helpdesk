@@ -168,3 +168,9 @@ team when it is set or changed.
 - validation and API: assignee must be on the team, a schedule without dates is refused, the
   preview's dates and errors, "Make recurring…" prefill, and permissions (members view
   without the lead's task and can't change anything, the lead creates, outsiders can't see).
+
+## From TBO Copilot
+
+"Every Monday Archana should check the benches" in the Copilot panel makes the same schedule after Yes, by the
+same rules (docs/tbo-copilot.md, "Looking things up"). Unlike the tab, Copilot makes a task that is due to be
+there today at once instead of leaving it to the next daily run.

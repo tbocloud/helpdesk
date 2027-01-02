@@ -686,3 +686,161 @@ class TestRating(LookupCase):
         other = create_agent("chat.other@example.com").name
         frappe.set_user(other)
         self.assertRaises(frappe.PermissionError, copilot_chat.rate, name, "Good")
+
+
+class TestInternalWork(TaskCase):
+    """TBO's own work from the chat (2 Jan 2027): a weekly task was refused at Yes for a category
+    that doesn't exist, and "fix and proceed" asked for a ticket number."""
+
+    def weekly(self, **values):
+        return {
+            "change": {
+                "tool": "create_document",
+                "arguments": {
+                    "doctype": lookup.RECURRING,
+                    "values": {
+                        "project": self.project,
+                        "subject": "Update the benches",
+                        "description": "<p>Every week:</p><ul><li>Update the benches</li></ul>",
+                        "frequency": "Weekly",
+                        "interval": 1,
+                        "start_date": str(next_working_day(add_days(nowdate(), 3))),
+                        "is_active": 1,
+                        "assignee": self.mate,
+                        **values,
+                    },
+                },
+            }
+        }
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch(
+            "helpdesk.tasky.permissions.can_manage_project", lambda *a, **k: self.leads
+        )
+        self.leads = True
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch(
+            "helpdesk.api.recurring_tasks.can_manage_project",
+            lambda *a, **k: self.leads,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def rules(self):
+        return frappe.get_all(
+            lookup.RECURRING, {"project": self.project}, ["name", "subject", "category"]
+        )
+
+    def test_a_wrong_value_is_corrected_before_the_card(self):
+        categories = frappe._dict(custom_category=["DevOps", "Support"])
+        with patch(
+            "helpdesk.helpdesk.doctype.hd_recurring_task.hd_recurring_task.HDRecurringTask.task_options",
+            staticmethod(lambda field: categories.get(field, [])),
+        ):
+            reply = self.ask(
+                "every week please",
+                script=[
+                    {"change": self.weekly(category="Operations")["change"]},
+                    {"change": self.weekly(category="DevOps")["change"]},
+                ],
+            )[0]
+            self.assertIn("Choose one of: DevOps, Support", self.prompts[-1][1])
+            self.assertFalse(self.rules())  # the check saves nothing
+            self.assertTrue(reply["actions"])
+            result = self.press_yes(reply)
+        self.assertEqual([r.category for r in self.rules()], ["DevOps"])
+        answer = result["replies"][0]
+        self.assertIn("The next task comes on", answer["lines"][0])
+        self.assertIn(
+            f"/helpdesk/projects/{self.project}/recurring", json.dumps(answer["links"])
+        )
+        # by the project's rules, not with the app's tool (System Manager only)
+        self.assertFalse(self.calls)
+
+    def test_the_card_is_readable(self):
+        reply = self.ask("every week please", script=[self.weekly()])[0]
+        shown = "\n".join(reply["lines"])
+        self.assertNotIn("<", shown)
+        self.assertIn("- Update the benches", shown)
+        self.assertIn("Copilot servers", shown)
+        self.assertRegex(shown, r"Active: Yes")
+        self.assertIn(f"({self.mate})", shown)
+
+    def test_a_task_due_today_is_there_at_once(self):
+        today = nowdate()
+        values = {"start_date": today, "frequency": "Daily", "description": "x"}
+        reply = self.ask("daily please", script=[self.weekly(**values)])[0]
+        result = self.press_yes(reply)
+        task = frappe.get_all(
+            "Task", {"project": self.project, "subject": "Update the benches"}
+        )
+        self.assertEqual(len(task), 1)
+        self.assertIn(task[0].name, result["replies"][0]["lines"][0])
+
+    def test_only_who_leads_the_project(self):
+        self.leads = False
+        reply = self.ask(
+            "every week please", script=[self.weekly(), {"answer": "Ask the lead."}]
+        )[0]
+        self.assertFalse(reply["actions"])
+        self.assertIn("may not create this", self.prompts[-1][1])
+
+    def test_a_new_task_is_checked_as_if_saved(self):
+        change = self.change(priority="Whenever")
+        reply = self.ask("make a task", script=[change, self.change(priority="High")])[
+            0
+        ]
+        self.assertIn("Whenever", self.prompts[-1][1])
+        self.assertTrue(reply["actions"])
+        self.assertFalse(frappe.db.count("Task", {"project": self.project}))
+
+    def test_the_same_change_again_is_left_to_yes(self):
+        with patch.object(lookup, "_refusal", return_value="Something is missing"):
+            reply = self.ask(
+                "every week please", script=[self.weekly(), self.weekly()]
+            )[0]
+        self.assertTrue(reply["actions"])
+
+    def test_refused_at_yes_is_corrected_and_asked_again(self):
+        reply = self.ask("every week please", script=[self.weekly()])[0]
+        frappe.db.set_value("HD Agent", self.mate, "is_active", 0)
+        with patch.object(lookup.frappe, "enqueue") as job:
+            result = self.press_yes(reply)
+        kept = [c for c in job.call_args_list if c.args[0].endswith("lookup.finish")]
+        self.assertEqual(len(kept), 1)
+        self.assertIn("correcting it", result["replies"][0]["lines"][1])
+        self.assertFalse(self.rules())
+        names = ("user", "channel", "waiting", "asked", "state")
+        self.script = [self.weekly(assignee=self.dev)]
+        lookup.finish(**json.loads(json.dumps({k: kept[0].kwargs[k] for k in names})))
+        self.assertIn("is not an active agent", self.prompts[-1][1])
+        self.assertIn("every week please", self.prompts[-1][1])
+        last = assistant.history(self.dev, "Web")[-1]
+        self.assertTrue(last["card"]["actions"])
+
+    def test_fix_and_proceed_is_about_the_card(self):
+        self.ask("every week please", script=[self.weekly()])
+        ticket = make_ticket(subject="Printer", customer=self.customer).name
+        # also with a ticket open on the page, and when the reading says "fix"
+        for said, intent in (
+            ("fix and proceed", "fix"),
+            ("make it friday", "change_request"),
+            ("helpdesk il kananam", "unclear"),
+        ):
+            reply = self.ask(
+                said, intent=intent, script=[{"answer": "Done so."}], on_page=ticket
+            )[0]
+            self.assertEqual(reply["lines"], ["Done so."], said)
+            self.assertIn("Update the benches", self.prompts[-1][1])
+            self.ask("again", script=[self.weekly()])
+
+    def test_a_ticket_named_is_still_about_the_ticket(self):
+        self.ask("every week please", script=[self.weekly()])
+        ticket = make_ticket(subject="Printer", customer=self.customer).name
+        text = f"fix ticket {ticket}"
+        self.intents[text] = {"intent": "fix", "ticket": str(ticket)}
+        before = len(self.prompts)
+        assistant.receive(self.dev, "Web", text)
+        self.assertEqual(len(self.prompts), before)
