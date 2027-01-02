@@ -19,7 +19,17 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, get_fullname, get_url, getdate, nowdate
+from frappe.utils import (
+    add_days,
+    add_to_date,
+    cint,
+    flt,
+    get_fullname,
+    get_url,
+    getdate,
+    now_datetime,
+    nowdate,
+)
 
 from helpdesk.copilot import pages
 from helpdesk.copilot.style import READABLE
@@ -66,6 +76,8 @@ MAX_MESSAGE = 40000  # their message, whole
 LONG_TEXT = 1500
 ANSWER_TOKENS = (8192,)  # many tasks in one answer
 MAX_TASKS = 30
+# a picture sent this long ago still belongs to the task asked for now
+FILES_MINUTES = 30
 MAX_TASK_TEXT = 20000
 MAX_TASK_DAYS = 60
 MAX_VALUES = 20
@@ -285,6 +297,7 @@ def _start(user, chat, text, memory, earlier, ticket, page=None) -> dict:
         if source:
             message = f"Their earlier long message, its lines numbered:\n<<<\n{_numbered(source)}\n>>>\n\n{message}"
     on_screen = pages.describe(page)
+    files = attached(chat)
     parts = [
         f"Today is {getdate()} ({getdate().strftime('%A')}). The person: {get_fullname(user)} ({user}).",
         f"What you know about them:\n{_data(memory, 6000)}" if memory else "",
@@ -293,6 +306,9 @@ def _start(user, chat, text, memory, earlier, ticket, page=None) -> dict:
         else "",
         f"The ticket open on their page: {ticket}" if ticket else "",
         f"The Helpdesk page open on their screen: {on_screen}" if on_screen else "",
+        f"They attached {len(files)} file(s), which you can't see inside. They go on the new tasks you propose by themselves."
+        if files
+        else "",
         message,
     ]
     return {
@@ -304,6 +320,25 @@ def _start(user, chat, text, memory, earlier, ticket, page=None) -> dict:
         "cost": 0.0,
         "unfinished": False,
     }
+
+
+def attached(chat) -> list[str]:
+    """The files the person sent in this chat for what they ask now: with their newest message that
+    has any, unless a card was done since (then they were for that)."""
+    for row in frappe.get_all(
+        "HDS Copilot Chat Message",
+        filters={
+            "chat": chat.name,
+            "creation": [">", add_to_date(now_datetime(), minutes=-FILES_MINUTES)],
+        },
+        fields=["direction", "files", "action_status"],
+        order_by="creation desc",
+    ):
+        if row.action_status == "Done":
+            return []
+        if row.direction == "In" and row.files:
+            return json.loads(row.files)
+    return []
 
 
 def long_text(chat, text: str) -> str:
@@ -834,6 +869,9 @@ def _propose_tasks(
         else []
     )
     action = {"type": "record", "tool": TASKS, "arguments": {"tasks": tasks}}
+    if files := attached(chat):
+        action["files"] = files
+        lines.append(_("{0} attached file(s)").format(len(files)))
     return propose(chat, title, lines, action, items=items), ""
 
 
@@ -1069,7 +1107,7 @@ def apply(user: str, action: dict) -> dict:
         # a card from before the tasks had their own (30 Dec 2026)
         tool, arguments = TASKS, {"tasks": [arguments]}
     if tool == TASKS:
-        return _apply_tasks(part, arguments["tasks"])
+        return _apply_tasks(part, arguments["tasks"], action.get("files") or [])
     if tool not in CHANGES:
         return _apply_other(part, tool, action)
     if arguments.get("doctype") == RECURRING:
@@ -1220,7 +1258,27 @@ def correct(user: str, channel: str, message, action: dict, error: str) -> dict 
     return reply
 
 
-def _apply_tasks(part, tasks: list[dict]) -> dict:
+def _attach(task: str, files: list[str]) -> list[str]:
+    """Copies the chat's files onto the task; the names of those a task can't take."""
+    from helpdesk.api.task_attachments import add_task_attachment
+
+    left_out = []
+    for name in files:
+        file_name = name
+        try:
+            source = frappe.get_doc("File", name)
+            file_name = source.file_name
+            content = source.get_content()
+            if isinstance(content, str):
+                content = content.encode()
+            add_task_attachment(task, file_name, content)
+        except (frappe.ValidationError, frappe.PermissionError, OSError):
+            frappe.clear_last_message()
+            left_out.append(file_name)
+    return left_out
+
+
+def _apply_tasks(part, tasks: list[dict], files: list[str] = ()) -> dict:
     """Makes the card's tasks and gives them to their people: all of them, or none."""
     from helpdesk.copilot.style import with_points
     from helpdesk.tasky.api import _estimate_if_undated, give_new_task
@@ -1282,6 +1340,14 @@ def _apply_tasks(part, tasks: list[dict]) -> dict:
         work = _work_link(people[0]) if len(people) == 1 else None
         if work:
             reply["links"].append(work)
+    left_out = [name for doc, _person in made for name in _attach(doc.name, files)]
+    if left_out:
+        lines = "{0}\n\n{1}".format(
+            lines,
+            _("Not attached: {0}. Add it on the task itself.").format(
+                ", ".join(dict.fromkeys(left_out))
+            ),
+        )
     reply["lines"] = [lines]
     return {"text": done, "replies": [reply]}
 
