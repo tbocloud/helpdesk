@@ -96,6 +96,15 @@ def require_publisher(post):
         )
 
 
+def can_go_out(post) -> bool:
+    """Approved, or already live through the hub: publishing to Meta first must not shut
+    out the other networks. A post marked published by hand may be on them already."""
+    return post.status in PUBLISHABLE or (
+        post.status == "Published"
+        and any(r.status == PUBLISHED for r in post.meta_publishes)
+    )
+
+
 def blocked_reason(post, channels) -> str | None:
     """Why this post can't go through Postiz right now, or None."""
     if not frappe.db.get_single_value(SETTINGS, "enabled"):
@@ -104,7 +113,7 @@ def blocked_reason(post, channels) -> str | None:
         )
     if not channels:
         return _("Add the client's channels on the project's Social tab first.")
-    if post.status not in PUBLISHABLE:
+    if not can_go_out(post):
         return _("Only an approved post can be published. This one is {0}.").format(
             _(post.status)
         )
@@ -176,7 +185,7 @@ def queue(
             },
         )
     later = when > add_to_date(now_datetime(), minutes=1)
-    if later:
+    if later and post.status != "Published":
         post.status = "Scheduled"
     post.save(ignore_permissions=True)
     refresh_post(post.name)
@@ -222,7 +231,7 @@ def publish_row(row_name: str):
     settings = frappe.parse_json(row.postiz_settings or "{}") or {}
     started = now_datetime()
     try:
-        if post.status not in PUBLISHABLE or not channel:
+        if not can_go_out(post) or not channel:
             raise PostizError(
                 _("The post is no longer approved, or its channel is gone.")
             )
@@ -236,10 +245,13 @@ def publish_row(row_name: str):
             answer = client.create_post(payload)
             post_id = answer[0]["postId"]
         except PostizError as e:
-            if not (e.timed_out or (e.status or 0) >= 500):
+            if not e.answer_lost:
                 raise
             # Postiz may have made it before the answer was lost: never send it twice
-            post_id = find_sent(client, channel, post, started)
+            try:
+                post_id = find_sent(client, channel, post, started)
+            except PostizError:
+                post_id = None  # couldn't look either, so it may still be there
             if not post_id:
                 raise PostizError(
                     _(

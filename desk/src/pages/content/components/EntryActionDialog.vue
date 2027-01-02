@@ -103,9 +103,9 @@
           :open="open"
           @changed="emit('done')"
         />
-        <!-- a live post's dialog is for boosting, so the other networks stay out of it -->
+        <!-- also on a live post: publishing to Meta first leaves the other networks open -->
         <PostizPublishPanel
-          v-if="action === 'meta' && post.status !== 'Published'"
+          v-if="action === 'meta'"
           class="border-t border-outline-gray-2 pt-4"
           :post="post"
           :open="open"

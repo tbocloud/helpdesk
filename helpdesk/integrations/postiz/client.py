@@ -6,6 +6,7 @@ One organisation's API key goes in the `Authorization` header as it is. Errors c
 import frappe
 import requests
 from frappe import _
+from urllib3.exceptions import NewConnectionError
 
 from helpdesk.ai_engine import redact
 
@@ -18,21 +19,30 @@ UPLOAD_TIMEOUT = 600
 class PostizError(Exception):
     """Postiz refused a request or couldn't be reached.
 
-    `transient` means trying again later may work; `timed_out` that Postiz may have acted
-    before the answer was lost; `user_message` is safe to show people."""
+    `transient` means trying again later may work; `answer_lost` that Postiz may have
+    acted before the answer was lost (a timeout, a dropped connection, a 5xx);
+    `user_message` is safe to show people."""
 
     def __init__(
         self,
         user_message: str,
         transient: bool = False,
-        timed_out: bool = False,
+        answer_lost: bool = False,
         status: int | None = None,
     ):
         super().__init__(user_message)
         self.user_message = user_message
         self.transient = transient
-        self.timed_out = timed_out
+        self.answer_lost = answer_lost
         self.status = status
+
+
+def never_connected(error: requests.RequestException) -> bool:
+    """Whether no connection to Postiz was made, so it can't have got the request."""
+    if isinstance(error, requests.ConnectTimeout):
+        return True
+    cause = error.args[0] if error.args else None
+    return isinstance(getattr(cause, "reason", None), NewConnectionError)
 
 
 class PostizClient:
@@ -120,12 +130,15 @@ class PostizClient:
                 timeout=timeout,
                 **kwargs,
             )
-        except requests.Timeout as e:
-            raise PostizError(
-                _("Postiz didn't answer in time."), transient=True, timed_out=True
-            ) from e
         except requests.RequestException as e:
-            raise PostizError(_("Couldn't reach Postiz."), transient=True) from e
+            message = (
+                _("Postiz didn't answer in time.")
+                if isinstance(e, requests.Timeout)
+                else _("Couldn't reach Postiz.")
+            )
+            raise PostizError(
+                message, transient=True, answer_lost=not never_connected(e)
+            ) from e
         if response.ok:
             return response.json() if response.content else {}
         raise self.error(response)
@@ -147,6 +160,7 @@ class PostizClient:
             return PostizError(
                 _("Postiz had a problem ({0}).").format(status),
                 transient=True,
+                answer_lost=True,
                 status=status,
             )
         if status in (401, 403):

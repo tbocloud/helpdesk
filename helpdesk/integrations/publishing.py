@@ -14,7 +14,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr, now_datetime, strip_html
+from frappe.utils import add_to_date, cint, cstr, get_datetime, now_datetime, strip_html
 
 from helpdesk.content_team import head_approvers
 from helpdesk.helpdesk.doctype.hd_content_publish.hd_content_publish import (
@@ -246,6 +246,13 @@ def refresh_post(post_name: str):
     upcoming = next_auto_publish(queued)
     if rows and not pending and all(r.status == PUBLISHED for r in rows):
         links = {r.target: r.permalink for r in rows if r.permalink}
+        # a post already live names only what was added since
+        live_since = post.published_on and get_datetime(post.published_on)
+        added = [
+            r
+            for r in rows
+            if not live_since or get_datetime(r.published_on) > live_since
+        ]
         post.meta_publish_on = None
         post.status = "Published"
         # each platform's own live link, beside any added by hand for the others
@@ -255,12 +262,13 @@ def refresh_post(post_name: str):
         }
         post.published_url = published_url(post, rows, links)
         post.save(ignore_permissions=True)
-        post.add_comment(
-            "Info",
-            _("Published to {0} by the hub.").format(
-                ", ".join(_(r.target) for r in rows)
-            ),
-        )
+        if added:
+            post.add_comment(
+                "Info",
+                _("Published to {0} by the hub.").format(
+                    ", ".join(_(r.target) for r in added)
+                ),
+            )
         return
     frappe.db.set_value(
         POST, post_name, "meta_publish_on", upcoming, update_modified=False

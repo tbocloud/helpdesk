@@ -110,6 +110,10 @@ Arun, 15 Dec). This has four consequences:
 - **Only Approved or Scheduled posts** (`PUBLISHABLE`) can be queued. The sender checks the
   status again when the post is due, and a post that is no longer approved fails with that
   reason.
+- **A post already live through the hub can still be queued** (`can_go_out`). Publishing to
+  Meta first marks the post Published, and that must not shut out the other networks. It
+  stays Published while they go out, also when they are scheduled. A post someone marked
+  published by hand can't be queued: it may be on those networks already.
 - **Approvals can't be bypassed.** The existing guards stay the only way into Approved:
   `HDContentPost.guard_client_approval` (a post that went to the client needs the client's
   yes) and the Digital Marketing Head's Manager Approved step. Postiz adds no new way in.
@@ -181,7 +185,8 @@ its own **Publish now** / **Schedule** button:
 - **LinkedIn, YouTube and more** (`PostizPublishPanel.vue`): one tick per channel of the
   post's project (`channels_for`). The channels matching the post's `platforms` start
   ticked. The section is left out when Postiz is switched off and the post has no Postiz
-  rows, and it isn't in a live post's **Boost this post** dialog.
+  rows. A post already live through the hub has it in its **Boost this post** dialog; a post
+  marked published by hand doesn't.
 
 A channel that can't take this post shows why, and can't be ticked. Whoever may not publish
 sees who can; a post that can't go at all (Postiz off, no channels, not approved) shows the
@@ -267,13 +272,17 @@ server. Only `POST /posts` counts.
 The same as Meta: three tries, 5 then 15 minutes apart, for network errors and 5xx. Any other
 4xx fails the row at once.
 
-**Never retried blindly after a timeout or a 5xx on `POST /posts`**, because Postiz may
-already have taken the post. The hub first looks for it with `GET /posts` (from 5 minutes
-before the send, the same channel, the same words of the caption):
+**Never retried blindly after a timeout, a dropped connection or a 5xx on `POST /posts`**
+(`PostizError.answer_lost`), because Postiz may already have taken the post. The hub first
+looks for it with `GET /posts` (from 5 minutes before the send, the same channel, the same
+words of the caption):
 
 - found → it takes that id, and the row is Sent
-- not found → the row fails with "Postiz didn't confirm the post. Check Postiz before trying
-  again."
+- not found, or the look-up fails too → the row fails with "Postiz didn't confirm the post.
+  Check Postiz before trying again."
+
+When no connection was made at all (`never_connected`), Postiz can't have the post, so the
+row is tried again as usual.
 
 A row left Publishing for 30 minutes is freed as Failed (`free_stale_rows`), with "The post
 was interrupted. Check Postiz before trying again."
@@ -409,8 +418,10 @@ Postiz mocked by a `FakePostiz` in `helpdesk/test_utils.py`, like `FakeGraph` (w
   - temporary error, then retry
   - final failure, with notifications
   - a 429 that doesn't use an attempt
-- **The "may have posted" timeout:** found in Postiz → ids taken; not found → failed with
-  "check Postiz"
+- **The "may have posted" timeout, 5xx or dropped connection:** found in Postiz → ids taken;
+  not found, or the look-up fails → failed with "check Postiz"; never connected → tried again
+- **Already live through Meta:** the other networks can still be sent to or scheduled, and the
+  post stays Published; one marked published by hand can't
 - **Completion:**
   - poll to Published, with `releaseURL`, and without it (the post goes straight to the
     channel's profile link)

@@ -1,6 +1,6 @@
 <template>
   <section
-    v-if="!data || data.enabled || data.publishes.length"
+    v-if="shown"
     class="flex flex-col gap-4"
     :aria-label="__('Publish to other networks')"
   >
@@ -41,7 +41,7 @@
         }}
       </p>
       <p
-        v-else-if="data.blocked_reason && post?.status !== 'Published'"
+        v-else-if="data.blocked_reason"
         class="flex flex-wrap items-start gap-2 text-p-sm text-ink-gray-7"
         role="note"
       >
@@ -108,7 +108,6 @@
               v-else-if="
                 data.can_publish &&
                 row.status === 'Failed' &&
-                post?.status !== 'Published' &&
                 !data.blocked_reason
               "
               type="button"
@@ -136,12 +135,7 @@
 
       <!-- what will be posted, and where -->
       <template
-        v-if="
-          data.can_publish &&
-          !data.blocked_reason &&
-          post?.status !== 'Published' &&
-          openChannels.length
-        "
+        v-if="data.can_publish && !data.blocked_reason && openChannels.length"
       >
         <fieldset class="flex flex-col gap-1">
           <legend class="mb-1 text-xs text-ink-gray-5">
@@ -416,6 +410,15 @@ const state = createResource({
   onSuccess: keepPolling,
 });
 const data = computed(() => state.data as PublishState | undefined);
+
+// a live post that can't go out through Postiz keeps its dialog for boosting alone
+const shown = computed(() => {
+  if (!data.value || data.value.publishes.length) return true;
+  return (
+    data.value.enabled &&
+    !(props.post?.status === "Published" && data.value.blocked_reason)
+  );
+});
 
 // a channel posting, or posted, isn't offered again; a failed one is, through Retry
 const openChannels = computed(() => {

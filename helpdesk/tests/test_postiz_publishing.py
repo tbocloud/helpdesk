@@ -7,6 +7,7 @@ import frappe
 import requests
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from helpdesk.api import postiz as postiz_api
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
@@ -503,12 +504,113 @@ class TestPostizSending(PostizCase):
         self.assertEqual(row.status, "Failed")
         self.assertIn("Check Postiz before trying again", row.error)
 
+    def test_a_lost_answer_that_cant_be_looked_up_is_never_resent(self):
+        dropped = requests.ConnectionError(
+            ProtocolError("Connection aborted.", ConnectionResetError())
+        )
+        lost = (requests.ReadTimeout(), {"_status": 502}, dropped)
+        # a 429 on the look-up would otherwise queue it for the next hour
+        lookups = (requests.ReadTimeout(), {"_status": 503}, {"_status": 429})
+        for answer, lookup in zip(lost, lookups, strict=True):
+            with self.subTest(answer=answer, lookup=lookup), patch(NOTIFY):
+                fake = self.fake(**{"POST posts": answer, "GET posts": lookup})
+                row = self.send()
+                self.assertEqual(row.status, "Failed")
+                self.assertIn("Check Postiz before trying again", row.error)
+                publishing.publish_due()
+                self.assertEqual(fake.paths("POST").count("posts"), 1)
+
+    def test_a_post_that_never_reached_postiz_is_tried_again(self):
+        refused = requests.ConnectionError(
+            MaxRetryError(None, "/posts", NewConnectionError(None, "refused"))
+        )
+        for answer in (refused, requests.ConnectTimeout()):
+            with self.subTest(answer=answer):
+                fake = self.fake(**{"POST posts": answer})
+                row = self.send()
+                self.assertEqual((row.status, row.attempts), ("Queued", 1))
+                self.assertEqual(fake.paths("GET"), [])
+
     def test_cancelling_a_sent_target_deletes_it_in_postiz(self):
         fake = self.fake(**{"DELETE posts/": {}})
         self.send()
         publisher.cancel_queued(self.post.name, self.channel.name)
         self.assertEqual(fake.paths("DELETE"), ["posts/pz-1"])
         self.assertEqual(self.rows(), {})
+
+
+class TestPostizAfterMeta(PostizCase):
+    """A post Facebook already has, so it is Published."""
+
+    FACEBOOK = "https://www.facebook.com/1"
+
+    def setUp(self):
+        super().setUp()
+        self.post.reload()
+        self.post.append(
+            "meta_publishes",
+            {"target": "Facebook", "provider": "Meta", "status": "Publishing"},
+        )
+        self.post.save(ignore_permissions=True)
+        publishing.record_published(
+            self.post.meta_publishes[0].name, {"permalink": self.FACEBOOK}
+        )
+        self.assertEqual(self.post_doc().status, "Published")
+
+    def published_notes(self):
+        return frappe.get_all(
+            "Comment",
+            {
+                "reference_name": self.post.name,
+                "content": ("like", "Published to%"),
+            },
+            pluck="content",
+            order_by="creation asc",
+        )
+
+    def test_the_other_networks_can_still_be_sent_to(self):
+        self.fake(**{"GET posts": {"posts": [postiz_post()]}})
+        state = postiz_api.get_publish_state(self.post.name)
+        self.assertIsNone(state["blocked_reason"])
+        self.assertEqual(self.send().status, "Sent")
+        self.assertEqual(self.post_doc().status, "Published")
+        poll.poll_sent()
+        post = self.post_doc()
+        self.assertEqual(
+            (post.status, post.published_url), ("Published", self.FACEBOOK)
+        )
+        self.assertEqual(
+            set(frappe.parse_json(post.published_links)), {"Facebook", "LinkedIn Page"}
+        )
+        self.assertEqual(
+            self.published_notes(),
+            [
+                "Published to Facebook by the hub.",
+                "Published to LinkedIn Page by the hub.",
+            ],
+        )
+
+    def test_scheduling_and_taking_off_leave_it_published(self):
+        self.fake()
+        publisher.queue(
+            self.post.name,
+            [self.channel.name],
+            publish_at=add_to_date(now_datetime(), hours=3),
+        )
+        self.assertEqual(self.post_doc().status, "Published")
+        publisher.cancel_queued(self.post.name)
+        post = self.post_doc()
+        self.assertEqual((post.status, post.meta_publish_on), ("Published", None))
+        self.assertEqual(len(self.published_notes()), 1)
+
+    def test_one_marked_published_by_hand_stays_out(self):
+        self.fake()
+        by_hand = make_approved_post("Posted by hand", CUSTOMER)
+        by_hand.status = "Published"
+        by_hand.published_url = "https://www.linkedin.com/feed/update/9"
+        by_hand.save(ignore_permissions=True)
+        with self.assertRaisesRegex(frappe.ValidationError, "Only an approved post"):
+            publisher.queue(by_hand.name, [self.channel.name])
 
 
 class TestPostizCompletion(PostizCase):
