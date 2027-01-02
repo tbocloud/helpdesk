@@ -104,6 +104,15 @@
               )
             "
           />
+          <Switch
+            v-model="form.disable_left_employees"
+            :label="__('Disable helpdesk users whose employee status is Left')"
+            :description="
+              __(
+                'Checked every 15 minutes. They can no longer sign in or be picked anywhere. Their past work stays.'
+              )
+            "
+          />
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormControl
               v-model="form.crm_role"
@@ -637,6 +646,7 @@ interface CRMForm {
   send_welcome_email: boolean;
   add_crm_users: boolean;
   disable_left_users: boolean;
+  disable_left_employees: boolean;
   sync_customers: boolean;
   invoice_company: string;
   invoice_item: string;
@@ -744,6 +754,7 @@ const settings = createResource({
           : Boolean(doc.send_welcome_email),
       add_crm_users: onByDefault(doc.add_crm_users),
       disable_left_users: onByDefault(doc.disable_left_users),
+      disable_left_employees: onByDefault(doc.disable_left_employees),
       sync_customers: onByDefault(doc.sync_customers),
       invoice_company: doc.invoice_company || "",
       invoice_item: doc.invoice_item || "",
@@ -893,6 +904,7 @@ const save = createResource({
       send_welcome_email: f.send_welcome_email ? 1 : 0,
       add_crm_users: f.add_crm_users ? 1 : 0,
       disable_left_users: f.disable_left_users ? 1 : 0,
+      disable_left_employees: f.disable_left_employees ? 1 : 0,
       sync_customers: f.sync_customers ? 1 : 0,
       invoice_hourly_rate: Number(f.invoice_hourly_rate) || 0,
       sync_holidays: f.sync_holidays ? 1 : 0,

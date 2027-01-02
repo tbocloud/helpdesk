@@ -37,7 +37,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Reason",
-   "options": "Disabled in Microsoft\nNot in Microsoft\nUser disabled\nAgent deactivated\nAgent removed",
+   "options": "Disabled in Microsoft\nNot in Microsoft\nLeft on the ERP site\nUser disabled\nAgent deactivated\nAgent removed",
    "read_only": 1,
    "reqd": 1
   },
@@ -64,7 +64,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-05 14:00:00.000000",
+ "modified": "2027-01-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Helpdesk",
  "name": "HD Offboarding Log",

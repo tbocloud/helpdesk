@@ -335,6 +335,8 @@ disables their Microsoft account, and that must end their access to the hub too.
    (user, reason, when) and, once per run, tells the Agent Managers in one notification
    (helpdesk panel plus email or chat). Nothing is unassigned, so tickets and tasks keep
    their history.
+   An employee HR sets to Left on the ERP site is disabled too, without waiting for
+   Microsoft: [tbo-crm-integration.md](tbo-crm-integration.md), "Employees who left".
 4. **TBO Chat followed, until phase 36.6b.** A User who was disabled or an HD Agent who was
    deactivated was removed from the Chatwoot account, logged as **Removed from TBO Chat**. With
    Chatwoot gone (36.6b) there is nothing to remove; the old rows stay. See

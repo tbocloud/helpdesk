@@ -2,6 +2,7 @@ import frappe
 from frappe.automation.doctype.assignment_rule.assignment_rule import AssignmentRule
 
 from helpdesk.content_team import is_sales_employee
+from helpdesk.utils import inactive_people
 
 
 def get_agents_by_category(category: str) -> set[str]:
@@ -30,7 +31,8 @@ class HelpdeskAssignmentRule(AssignmentRule):
         fall back to the full pool (including Unavailable) only if no one else
         is available, so the ticket is never left unassigned.
         Sales Employees are never in the pool: they can't be given tickets or tasks
-        (docs/departments.md), and picking one would fail the document's save.
+        (docs/departments.md), and picking one would fail the document's save. Neither are
+        people who left.
 
         Tickets follow helpdesk.ticket_assignment instead (get_ticket_user).
         """
@@ -47,7 +49,14 @@ class HelpdeskAssignmentRule(AssignmentRule):
             return super().get_user(doc)
 
         original_pool = getattr(self, user_pool_fieldname)
-        pool = [u for u in original_pool if not is_sales_employee(u.user)]
+        gone = inactive_people(u.user for u in original_pool)
+        pool = [
+            u
+            for u in original_pool
+            if u.user.lower() not in gone and not is_sales_employee(u.user)
+        ]
+        if not pool:
+            return None
         away = get_agents_by_category("Away")
         unavailable = get_agents_by_category("Unavailable")
         if len(pool) == len(original_pool) and not away and not unavailable:

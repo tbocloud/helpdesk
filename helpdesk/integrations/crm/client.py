@@ -587,6 +587,13 @@ class CRMClient:
             [["name", "in", names]],
         )
 
+    def employee_statuses(self) -> list[dict]:
+        """Every Employee with its status and the emails it is matched by."""
+        return self.get_list(
+            "Employee",
+            ["name", "status", "user_id", "company_email", "prefered_email"],
+        )
+
 
 def plain_message(message: str) -> str:
     """An ERP message as plain text: its line breaks (ERPNext lists rows with <br>) become "; "

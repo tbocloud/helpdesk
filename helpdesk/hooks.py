@@ -84,6 +84,8 @@ scheduler_events = {
             "helpdesk.copilot.actions.remind_and_escalate",
             # each ERP site whose sync interval has passed (docs/companies.md, "ERP sites")
             "helpdesk.crm_dashboard.sync.sync_due_sources",
+            # employees HR set to Left on the ERP site lose the hub (docs/tbo-crm-integration.md)
+            "helpdesk.integrations.crm.leavers.run",
         ],
         # mid-morning: the one reminder for a sign-off unanswered for two working days
         # (docs/project-signoff.md, Reminders)

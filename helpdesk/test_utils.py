@@ -4410,6 +4410,11 @@ class FakeCRM:
             raise self.leave_error
         return [dict(e) for e in self.employee_rows if e["name"] in names]
 
+    def employee_statuses(self):
+        if self.leave_error:
+            raise self.leave_error
+        return [dict(e) for e in self.employee_rows]
+
 
 FAKE_COMPANY = "TBO India Pvt Ltd"
 FAKE_ITEM = "Support Hours"
