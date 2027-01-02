@@ -65,6 +65,7 @@ const SALES_EMPLOYEE_ROUTES = new Set([
   "SalesHeadReport",
   "Expenses",
   "TeamDashboard",
+  "PerformanceReview",
   // their meetings, holidays and leave; the server lists them no tasks
   "WorkCalendar",
   // their own meetings (no Team view) and the meeting types, to schedule calls

@@ -557,6 +557,12 @@ const portalRoutes = [
     name: "TeamDashboard",
     component: () => import("@/pages/work/TeamDashboard.vue"),
   },
+  // everyone may open it: their own week, their people's for leads and management
+  {
+    path: "/performance-review",
+    name: "PerformanceReview",
+    component: () => import("@/pages/work/PerformanceReview.vue"),
+  },
   // everyone may open it; the server decides whose numbers they see
   {
     path: "/performance",
