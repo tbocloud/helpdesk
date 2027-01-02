@@ -77,8 +77,13 @@ class HDRecurringTask(Document):
         self.subject = (self.subject or "").strip()
         if not self.subject:
             frappe.throw(_("Give the task a name."))
-        if self.category and self.category not in self.task_options("custom_category"):
-            frappe.throw(_("Category {0} isn't a task category.").format(self.category))
+        categories = self.task_options("custom_category")
+        if self.category and self.category not in categories:
+            frappe.throw(
+                _("Category {0} isn't a task category. Choose one of: {1}.").format(
+                    self.category, ", ".join(categories)
+                )
+            )
         self.priority = self.priority or "Medium"
         if flt(self.estimated_hours) < 0:
             frappe.throw(_("Estimated hours can't be negative."))
