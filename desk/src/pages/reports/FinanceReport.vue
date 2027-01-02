@@ -4,7 +4,7 @@
       :title="__('Finance monthly report')"
       :subtitle="
         __(
-          'Quotations, invoices, collections, payroll, expenses, payables and cash for a month or a date range, from the ERP site.'
+          'Till date and the month: quotations, revenue, expense and profit by department, invoices, what is owed and cash, from the ERP site.'
         )
       "
     >
@@ -127,32 +127,15 @@
         </div>
 
         <div
-          v-else-if="data"
-          class="flex flex-col gap-6 transition-opacity"
+          v-else-if="data?.available"
+          class="flex flex-col gap-5 transition-opacity"
           :class="report.loading ? 'opacity-60' : ''"
           :aria-busy="report.loading"
         >
-          <FinanceSummarySection
-            v-if="shows('summary')"
-            :report="data"
-            @drill="openDrill"
-          />
-          <FinanceReceivablesSection
-            v-if="shows('receivables')"
-            :report="data"
-            @drill="openDrill"
-          />
-          <FinanceBillingSection
-            v-if="shows('billing')"
-            :report="data"
-            @drill="openDrill"
-          />
-          <FinanceCostsSection v-if="shows('costs')" :report="data" />
-          <FinanceCashSection v-if="shows('cash')" :report="data" />
-          <FinanceReviewSection
-            v-if="shows('review')"
-            :report="data"
-            @drill="openReview"
+          <FinanceSlide
+            v-for="slide in slides"
+            :key="slide.id"
+            :slide="slide"
           />
         </div>
       </div>
@@ -160,47 +143,17 @@
 
     <ChoosePagesDialog
       v-model:open="choosing"
-      method="helpdesk.api.finance_report.export_pdf"
+      method="helpdesk.api.finance_director.export_pdf"
       :params="periodParams()"
       :sections="SECTIONS"
       :shown="shown"
       @show="showSections"
     />
-
-    <SlideOver
-      v-model:open="drillOpen"
-      :title="drill?.title ?? ''"
-      :subtitle="drill?.subtitle"
-      :copy-text="
-        drill && drillMetric
-          ? metricSummary(drill.title, drill.subtitle, drillMetric)
-          : undefined
-      "
-    >
-      <div v-if="drill && data" class="flex flex-col gap-6">
-        <DrillSummary v-if="drillMetric" :metric="drillMetric" />
-        <section>
-          <h3 class="mb-2 text-sm font-semibold text-ink-gray-8">
-            {{ __("Details") }}
-          </h3>
-          <FinanceTable
-            :columns="drill.columns"
-            :rows="drill.rows"
-            :currency="data.currency"
-            :caption="drill.title"
-            :empty="drill.empty"
-          />
-        </section>
-      </div>
-    </SlideOver>
   </div>
 </template>
 
 <script setup lang="ts">
-import DrillSummary from "@/components/DrillSummary.vue";
-import { metricSummary, tileMetric, type Metric } from "@/components/drill";
 import LayoutHeader from "@/components/LayoutHeader.vue";
-import SlideOver from "@/components/SlideOver.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
 import { switchDivision } from "@/pages/divisions/divisions";
 import { useAuthStore } from "@/stores/auth";
@@ -212,25 +165,13 @@ import { useRoute, useRouter } from "vue-router";
 import LucideFileText from "~icons/lucide/file-text";
 import LucideInfo from "~icons/lucide/info";
 import ChoosePagesDialog from "./ChoosePagesDialog.vue";
-import FinanceBillingSection from "./finance/FinanceBillingSection.vue";
-import FinanceCashSection from "./finance/FinanceCashSection.vue";
-import FinanceCostsSection from "./finance/FinanceCostsSection.vue";
-import FinanceReceivablesSection from "./finance/FinanceReceivablesSection.vue";
-import FinanceReviewSection from "./finance/FinanceReviewSection.vue";
-import FinanceSummarySection from "./finance/FinanceSummarySection.vue";
-import FinanceTable from "./finance/FinanceTable.vue";
+import FinanceSlide from "./finance/FinanceSlide.vue";
 import {
-  COLUMNS,
   monthLabel,
-  overdue,
   SECTIONS,
-  type Drill,
   type FinanceReport,
-  type Receivable,
-  type ReviewDrill,
 } from "./finance/financeReport";
 import { useReportSections } from "./reportSections";
-import type { ReviewRow } from "./ReviewCards.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -268,7 +209,7 @@ function periodParams(): Record<string, string> {
 }
 
 const report = createResource({
-  url: "helpdesk.api.finance_report.get_report",
+  url: "helpdesk.api.finance_director.get_report",
   makeParams: periodParams,
   auto: true,
 });
@@ -281,11 +222,13 @@ const {
   showSections,
   tabs: sectionOptions,
   sectionQuery,
-} = useReportSections(SECTIONS, {
-  counts: () => ({
-    receivables: data.value?.available ? data.value.receivables.length : null,
-  }),
-});
+} = useReportSections(SECTIONS);
+/** The slides of the sections shown. */
+const slides = computed(() =>
+  data.value?.available
+    ? data.value.slides.filter((slide) => shows(slide.section))
+    : []
+);
 const choosing = ref(false);
 
 const auth = useAuthStore();
@@ -323,155 +266,4 @@ const monthOptions = computed(() => [
   ),
   { label: __("Custom dates"), value: CUSTOM },
 ]);
-
-const drill = ref<Drill | null>(null);
-const drillOpen = ref(false);
-const drillMetric = computed<Metric | null>(() => {
-  const d = drill.value;
-  if (!d) return null;
-  // a review row and a tile bring their figure and last month's; a client or a list,
-  // its own figures
-  if (d.metric) return d.metric;
-  if (d.tile)
-    return {
-      ...tileMetric(
-        d.tile,
-        data.value?.custom ? data.value.previous_label : undefined
-      ),
-      facts: d.facts,
-    };
-  return d.facts?.length
-    ? {
-        value: d.facts[0].value,
-        tag: d.facts[0].label,
-        facts: d.facts.slice(1),
-      }
-    : { value: String(d.rows.length), tag: __("in this period") };
-});
-function openDrill(next: Drill) {
-  drill.value = next;
-  drillOpen.value = true;
-}
-
-/** A review row: its figure in words, and the invoices, clients or accounts behind it. */
-function openReview(row: ReviewRow<ReviewDrill>) {
-  const d = data.value;
-  if (!d || !row.drill) return;
-  // the clients, with their overdue total for the table, largest `key` first
-  const clients = (
-    keep: (r: Receivable) => boolean,
-    key: "collected" | "outstanding" | "overdue"
-  ) =>
-    d.receivables
-      .filter(keep)
-      .map((r) => ({ ...r, overdue: overdue(r) }))
-      .sort((a, b) => b[key] - a[key]);
-  const owing = (r: Receivable) => r.outstanding > 0;
-  const views: Record<
-    ReviewDrill,
-    Pick<Drill, "columns" | "rows" | "empty"> & { rule: string }
-  > = {
-    invoices: {
-      rule: __(
-        "Sales invoices raised in this period, with what is still owed on each."
-      ),
-      columns: COLUMNS.invoices,
-      rows: d.invoices,
-      empty: __("No invoice was raised in this period."),
-    },
-    collected: {
-      rule: __(
-        "What clients paid in this period, set against what they were invoiced. Biggest payers first."
-      ),
-      columns: COLUMNS.receivables,
-      rows: clients(() => true, "collected"),
-      empty: __("No client paid anything in this period."),
-    },
-    outstanding: {
-      rule: __("What each client still owes on open invoices. Largest first."),
-      columns: COLUMNS.receivables,
-      rows: clients(owing, "outstanding"),
-      empty: __("No client owes anything."),
-    },
-    late: {
-      rule: __(
-        "Clients with an invoice more than 60 days past its due date. Most overdue first."
-      ),
-      columns: COLUMNS.receivables,
-      rows: clients(
-        (r) => owing(r) && overdue(r, ["61_90", "90_plus"]) > 0,
-        "overdue"
-      ),
-      empty: __("No client is more than 60 days overdue."),
-    },
-    very_late: {
-      rule: __(
-        "Of everything clients owe, the share that is more than 90 days past due. These are the clients behind it."
-      ),
-      columns: COLUMNS.receivables,
-      rows: clients((r) => owing(r) && overdue(r, ["90_plus"]) > 0, "overdue"),
-      empty: __("Nothing is more than 90 days overdue."),
-    },
-    expected: {
-      rule: __(
-        "Client invoices falling due in this period that are not paid yet."
-      ),
-      columns: COLUMNS.forecast,
-      rows: d.forecast,
-      empty: __("No invoice falls due in this period."),
-    },
-    payroll: d.payroll.rows
-      ? {
-          rule: __("The period's salary slips, per person."),
-          columns: COLUMNS.salaries,
-          rows: d.payroll.rows,
-          empty: __("No salary slip in this period."),
-        }
-      : {
-          rule: __(
-            "The period's salary slips by department. Salaries by person are restricted to HR Managers and System Managers on the ERP site."
-          ),
-          columns: COLUMNS.payroll,
-          rows: d.payroll.by_department,
-          empty: __("No payroll in this period."),
-        },
-    expenses: {
-      rule: __(
-        "Expense claims and purchase bills in this period by category, against the budget where one is set."
-      ),
-      columns: COLUMNS.expenses,
-      rows: d.expenses.by_category,
-      empty: __("No expense in this period."),
-    },
-    payables: {
-      rule: __("Supplier bills still waiting to be paid."),
-      columns: COLUMNS.payables,
-      rows: d.payables,
-      empty: __("No supplier bill is waiting to be paid."),
-    },
-    accounts: {
-      rule: __(
-        "The cash and bank accounts the balance is made of, at the start and end of the period."
-      ),
-      columns: COLUMNS.accounts,
-      rows: d.cash_flow.by_account,
-      empty: __("The ERP site has no cash or bank account."),
-    },
-  };
-  const { rule, ...view } = views[row.drill];
-  openDrill({
-    title: row.label,
-    subtitle: d.label,
-    metric: {
-      value: row.value,
-      rule,
-      previous: row.previous
-        ? d.custom
-          ? __("{0}: {1}", d.previous_label, row.previous)
-          : __("Last month: {0}", row.previous)
-        : undefined,
-    },
-    ...view,
-  });
-}
 </script>
