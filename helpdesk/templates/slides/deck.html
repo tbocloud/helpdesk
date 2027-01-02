@@ -58,7 +58,7 @@
 <table class="data">
   <tr>
     {% for c in slide.columns %}
-    <th class="{{ 'num' if c.num else '' }}"{% if c.width %} style="width: {{ c.width }}"{% endif %}>{{ c.label|e }}</th>
+    <th class="{{ 'num' if c.num else '' }}"{% if c.width %} style="width: {{ c.width }}{{ '; white-space: normal' if c.wrap else '' }}"{% endif %}>{{ c.label|e }}</th>
     {% endfor %}
   </tr>
   {% for r in slide.rows %}

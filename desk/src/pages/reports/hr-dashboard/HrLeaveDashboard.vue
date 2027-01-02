@@ -77,6 +77,15 @@
               />
               {{ __("Refresh") }}
             </button>
+            <button
+              type="button"
+              class="flex h-9 items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3.5 text-sm text-hero-ink transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+              aria-haspopup="dialog"
+              @click="reportOpen = true"
+            >
+              <LucideDownload class="size-4" aria-hidden="true" />
+              {{ __("Download leave report") }}
+            </button>
           </template>
           <template #aside>
             <!-- who is out today: opens today on the Attendance step -->
@@ -470,6 +479,8 @@
         />
       </template>
     </SlideOver>
+
+    <HrLeaveReportDialog v-model:open="reportOpen" />
   </div>
 </template>
 
@@ -491,6 +502,7 @@ import LucideBuilding2 from "~icons/lucide/building-2";
 import LucideChartColumn from "~icons/lucide/chart-column";
 import LucideChartPie from "~icons/lucide/chart-pie";
 import LucideChevronDown from "~icons/lucide/chevron-down";
+import LucideDownload from "~icons/lucide/download";
 import LucideInbox from "~icons/lucide/inbox";
 import LucideInfo from "~icons/lucide/info";
 import LucideLayoutDashboard from "~icons/lucide/layout-dashboard";
@@ -501,6 +513,7 @@ import HrCard from "./HrCard.vue";
 import HrHero from "./HrHero.vue";
 import HrLeaveApprovals from "./HrLeaveApprovals.vue";
 import HrLeaveCalendar from "./HrLeaveCalendar.vue";
+import HrLeaveReportDialog from "./HrLeaveReportDialog.vue";
 import HrLeaveTimeline from "./HrLeaveTimeline.vue";
 import HrLeavePeopleList from "./HrLeavePeopleList.vue";
 import HrMiniChart from "./HrMiniChart.vue";
@@ -602,6 +615,8 @@ const monthsChart = computed<Chart>(() => ({
     value: m.days,
   })),
 }));
+
+const reportOpen = ref(false);
 
 // a tile's panel: the people its figure counts
 type Panel = "today" | "month" | "requests";

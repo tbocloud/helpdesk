@@ -22,6 +22,7 @@ from helpdesk.api import (
     hr_experience,
     hr_hiring,
     hr_leave,
+    hr_leave_balance,
     hr_letter_settings,
     hr_offer_email,
     hr_offer_letters,
@@ -380,6 +381,219 @@ class TestHrDashboard(FrappeTestCase):
         worker = next(p for p in report["people"] if p["key"] == WORKER)
         # unknown, never 0
         self.assertEqual((worker["taken"], worker["total_left"]), (None, None))
+
+    # --- the employee leave balance report (helpdesk.api.hr_leave_balance) -----------
+
+    def leave_balance_erp(self):
+        """2025 on the ERP site: Wafa's casual leave is allocated from 1 January with 2
+        days carried forward, Omid's from October 2024; Wafa also took unpaid leave."""
+        year = self.erp()
+        year["leaves"] = [
+            {"employee": "HR-EMP-TEST", "leave_type": kind, "days": days}
+            for kind, days in (("Casual Leave", 3), ("Leave Without Pay", 1))
+        ]
+        year["leave_balances"] = {
+            "HR-EMP-TEST": {"Casual Leave": 11},
+            "HR-EMP-OTHER": {"Casual Leave": 4},
+        }
+        eve = {**year, "leave_balances": {"HR-EMP-OTHER": {"Casual Leave": 4}}}
+        self.crm.lead_answers["get_hr_data"] = lambda **asked: (
+            eve if asked["to_date"] == "2024-12-31" else year
+        )
+
+        def allocation(employee, first, last, new, total, docstatus=1):
+            return {
+                "employee": employee,
+                "leave_type": "Casual Leave",
+                "from_date": first,
+                "to_date": last,
+                "new_leaves_allocated": new,
+                "total_leaves_allocated": total,
+                "docstatus": docstatus,
+            }
+
+        def application(employee, first, last, days, status, docstatus):
+            return {
+                "employee": employee,
+                "leave_type": "Casual Leave",
+                "from_date": first,
+                "to_date": last,
+                "total_leave_days": days,
+                "status": status,
+                "docstatus": docstatus,
+                "description": "Fever",
+            }
+
+        self.crm.hr_rows.update(
+            {
+                "Employee": [
+                    {"name": "HR-EMP-TEST", "branch": "Kochi"},
+                    {"name": "HR-EMP-OTHER", "branch": "Calicut"},
+                ],
+                "Leave Allocation": [
+                    allocation("HR-EMP-TEST", "2025-01-01", "2025-12-31", 12, 14),
+                    allocation("HR-EMP-TEST", "2025-01-01", "2025-12-31", 9, 9, 2),
+                    allocation("HR-EMP-TEST", "2024-01-01", "2024-12-31", 9, 9),
+                    allocation("HR-EMP-OTHER", "2024-10-01", "2025-09-30", 10, 10),
+                ],
+                "Leave Application": [
+                    # two of its four days are in 2025
+                    application(
+                        "HR-EMP-TEST", "2025-12-30", "2026-01-02", 4, "Open", 0
+                    ),
+                    application(
+                        "HR-EMP-OTHER", "2025-03-03", "2025-03-03", 1, "Rejected", 1
+                    ),
+                    application(
+                        "HR-EMP-OTHER", "2024-03-03", "2024-03-03", 1, "Approved", 1
+                    ),
+                ],
+            }
+        )
+
+    def leave_balance_report(self, **filters):
+        """The report's deck for 2025, or for the dates given."""
+        asked = {"from_date": "2025-01-01", "to_date": "2025-12-31", **filters}
+        with patch.object(hr_leave_balance.slides, "send_deck") as send:
+            run_as_user(HR, lambda: hr_leave_balance.export_report(**asked))
+        return send.call_args.args[0]
+
+    def leave_balance_lines(self, **filters):
+        figures = ("leave_type", "opening", "allocated", "taken", "pending", "balance")
+        return {
+            (row["employee"], row["leave_type"]): tuple(row[f] for f in figures[1:])
+            for row in self.leave_balance_report(**filters).slides[1]["rows"]
+        }
+
+    def test_the_leave_balance_report(self):
+        self.leave_balance_erp()
+        self.assertEqual(
+            self.leave_balance_lines(),
+            {
+                # the allocation already running opens with what was left the day before
+                ("HR-EMP-OTHER", "Casual Leave"): (4, 0, 0, 0, 4),
+                ("HR-EMP-TEST", "Casual Leave"): (2, 12, 3, 2, 11),
+                ("HR-EMP-TEST", "Leave Without Pay"): (None, None, 1, 0, None),
+            },
+        )
+        deck = self.leave_balance_report()
+        row = deck.slides[1]["rows"][-1]
+        self.assertEqual(
+            [row[k] for k in ("number", "name", "department", "designation", "branch")],
+            [3, "Omid Other", "Sales", "Executive", "Calicut"],
+        )
+        self.assertEqual(row["year"], "2025")
+        self.assertEqual(len(deck.slides[1]["columns"]), 13)
+        self.assertNotIn("Fever", render_deck(deck))
+
+    def test_the_leave_balance_report_fits_its_slides(self):
+        def row(number, title):
+            return {
+                "number": number,
+                "employee": "HR-EMP-00001",
+                "name": "Asha",
+                "department": None,
+                "designation": title,
+                "branch": None,
+                "leave_type": "Casual Leave",
+            }
+
+        long = "Senior Business Development Executive"
+        rows = [row(i, long if i > 20 else "Analyst") for i in range(40)]
+        pages = hr_leave_balance.slide_pages(rows)
+        self.assertEqual([r for page in pages for r in page], rows)
+        # the longer a slide's titles, the fewer rows it holds
+        self.assertLess(len(pages[-2]), len(pages[0]))
+        self.assertEqual(hr_leave_balance.slide_pages([]), [[]])
+
+    def test_the_leave_balance_report_filters(self):
+        self.leave_balance_erp()
+        wafa = [("HR-EMP-TEST", "Casual Leave"), ("HR-EMP-TEST", "Leave Without Pay")]
+        omid = [("HR-EMP-OTHER", "Casual Leave")]
+        for filters, expected in (
+            ({"employee": WORKER}, wafa),
+            ({"department": "Sales"}, omid),
+            ({"branch": "Kochi"}, wafa),
+            ({"designation": "Executive"}, omid),
+            ({"leave_type": "Leave Without Pay"}, wafa[1:]),
+            ({"approval_status": "Open"}, wafa[:1]),
+            ({"approval_status": "Rejected"}, omid),
+            ({"approval_status": "Approved"}, []),
+            # rejected leave was never taken
+            ({"leave_status": "Completed", "employee": OTHER}, []),
+        ):
+            with self.subTest(filters):
+                self.assertEqual(list(self.leave_balance_lines(**filters)), expected)
+        for wrong in (
+            {"from_date": "2025-12-31", "to_date": "2025-01-01"},
+            {"from_date": "2023-01-01"},
+            {"from_date": str(add_days(self.today, 1)), "to_date": "2099-01-01"},
+            {"approval_status": "Maybe"},
+            {"leave_status": "Maybe"},
+        ):
+            with self.subTest(wrong), self.assertRaises(frappe.ValidationError):
+                self.leave_balance_report(**wrong)
+
+    def test_the_leave_balance_report_tells_leave_ahead_from_leave_done(self):
+        day = self.today
+        for first, last, when in (
+            (add_days(day, 1), add_days(day, 2), "Upcoming"),
+            (add_days(day, -1), day, "On leave"),
+            (add_days(day, -2), add_days(day, -1), "Completed"),
+        ):
+            leave = {"status": "Approved", "from_date": first, "to_date": last}
+            self.assertEqual(
+                [
+                    s
+                    for s in hr_leave_balance.LEAVE_STATUSES
+                    if hr_leave_balance.application_matches(
+                        leave, {"leave_status": s}, day
+                    )
+                ],
+                [when],
+            )
+
+    def test_the_leave_balance_report_lists_someone_without_leave(self):
+        self.leave_balance_erp()
+        self.crm.hr_rows["Leave Allocation"] = []
+        self.assertEqual(
+            self.leave_balance_lines(employee=OTHER),
+            {("HR-EMP-OTHER", None): (None, None, 0, 0, None)},
+        )
+
+    def test_the_leave_balance_report_choices(self):
+        self.leave_balance_erp()
+        for rows in ("Leave Allocation", "Leave Application"):
+            for row in self.crm.hr_rows[rows]:
+                row.update(from_date=str(self.today), to_date=str(self.today))
+        choices = run_as_user(HR, hr_leave_balance.get_filters)
+        self.assertEqual(choices["branch_options"], ["Calicut", "Kochi"])
+        self.assertEqual(choices["department_options"], ["Delivery", "Sales"])
+        self.assertEqual(choices["leave_types"], ["Casual Leave"])
+        self.assertEqual({e["value"] for e in choices["employees"]}, {WORKER, OTHER})
+
+    def test_no_leave_balance_report_without_the_erp(self):
+        self.leave_balance_erp()
+        self.crm.hr_error = CRMError("The ERP site is down")
+        with self.assertRaises(frappe.ValidationError):
+            self.leave_balance_report()
+        self.assertFalse(
+            run_as_user(HR, hr_leave_balance.get_filters)["erp"]["available"]
+        )
+        self.crm.lead_answers["get_hr_data"] = CRMPermissionError("refused", 403)
+        with self.assertRaises(frappe.ValidationError):
+            self.leave_balance_report()
+        self.assertFalse(
+            run_as_user(HR, hr_leave_balance.get_filters)["erp"]["available"]
+        )
+
+    def test_the_leave_balance_report_is_only_for_hr(self):
+        for read in (
+            hr_leave_balance.get_filters,
+            lambda: hr_leave_balance.export_report("2025-01-01", "2025-12-31"),
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                run_as_user(OUTSIDER, read)
 
     # --- the Leave dashboard (helpdesk.api.hr_leave.get_leave_dashboard) -------------
 

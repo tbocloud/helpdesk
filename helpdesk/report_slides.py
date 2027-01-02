@@ -236,7 +236,8 @@ class Deck:
         empty: str,
         size: int | None = None,
     ):
-        """`columns`: {key, label, num?}; `rows`: dicts of words. One slide per `size`
+        """`columns`: {key, label, num?, width?, wrap?} (`wrap` lets a number column of a set
+        width break its label over lines); `rows`: dicts of words. One slide per `size`
         rows; a single slide saying `empty` when there are none."""
         size = size or (self.LARGE_TABLE_ROWS if self.large else self.TABLE_ROWS)
         for page in pages(rows, size):
