@@ -1751,6 +1751,123 @@ class TestTheReceptionist(PurposesCase):
         # said once, not under every reply of the night
         self.assertEqual(self.public_posts()[-1], "A demo is free.")
 
+    def job_reply(self, **openings):
+        jobs = self.purpose(
+            "Jobs", team=self.hr_team, ai_mode="Automatic", knowledge_purpose="Jobs"
+        )
+        with patch("helpdesk.api.careers.published_openings", **openings):
+            return self.say(
+                "Any vacancy for a developer?",
+                read=reading(jobs, 95),
+                answer=reply("Yes: Frappe Developer.", sources=("OPEN-ROLES",)),
+            )
+
+    def test_a_job_chat_is_answered_from_the_published_openings(self):
+        opening = {
+            "name": "frappe-developer",
+            "title": "Frappe Developer",
+            "location": "Kozhikode",
+            "employment_type": "Full-time",
+            "closes_on": None,
+            "salary": "₹ 20,000 per month",
+        }
+        ai = self.job_reply(return_value=[opening])
+        prompt = ai.prompt("inbox_reply")
+        self.assertIn("Frappe Developer; Kozhikode; Full-time", prompt)
+        self.assertNotIn("20,000", prompt)
+        self.assertTrue(self.public_posts()[-1].endswith("Yes: Frappe Developer."))
+
+    def test_without_readable_openings_the_job_chat_goes_on(self):
+        from helpdesk.api.careers import CareersUnavailableError
+
+        ai = self.job_reply(side_effect=CareersUnavailableError)
+        self.assertNotIn("OPEN-ROLES", ai.prompt("inbox_reply"))
+        self.assertEqual(self.row().handover_reason, "no answer in the knowledge")
+
+    def test_a_sales_chat_isnt_given_the_openings(self):
+        with patch("helpdesk.api.careers.published_openings") as openings:
+            self.sales_chat()
+        openings.assert_not_called()
+
+    def handed_over(self, **settings):
+        """A sales chat the AI handed over, which no person has answered."""
+        self.settings(purposes_on=1, **settings)
+        self.sales_chat()
+        self.say("person", message_id=self.mid + 1)
+        self.assertEqual(self.row().status, "Open")
+
+    def again(self, text="Do you serve traders?", answer=None, n=2, **o):
+        return self.say(
+            text, message_id=self.mid + n, status="open", answer=answer, **o
+        )
+
+    def test_a_handed_over_chat_waits_for_us(self):
+        self.handed_over()
+        self.assertEqual(self.row().waiting_on, "Us")
+
+    def test_after_the_hand_over_the_ai_is_silent_by_default(self):
+        self.handed_over()
+        posts = len(self.public_posts())
+        ai = self.again(answer=reply("Yes, traders."))
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(len(self.public_posts()), posts)
+
+    def test_it_helps_until_a_person_replies(self):
+        self.handed_over(ai_until_person=1)
+        ai = self.again(answer=reply("Yes, we serve traders."))
+        self.assertIn("A colleague has this chat", ai.prompt("inbox_reply"))
+        self.assertEqual(self.public_posts()[-1], "Yes, we serve traders.")
+        row = self.row()
+        # still the people's chat, still in To answer
+        self.assertEqual((row.status, row.waiting_on), ("Open", "Us"))
+
+    def test_what_the_knowledge_has_not_gets_the_waiting_line_once(self):
+        self.handed_over(ai_until_person=1)
+        self.again("Any update?", answer=reply("Soon!", step="handover"))
+        self.assertEqual(self.public_posts()[-1], ai_receptionist.HOLDING)
+        posts = len(self.public_posts())
+        self.again("Hello??", answer=reply("Soon!", step="handover"), n=3)
+        self.assertEqual(len(self.public_posts()), posts)
+        self.assertEqual(self.row().waiting_on, "Us")
+
+    def test_a_refund_while_waiting_never_reaches_the_ai(self):
+        self.handed_over(ai_until_person=1)
+        ai = self.again("I want a refund", answer=reply("never"))
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.public_posts()[-1], ai_receptionist.HOLDING)
+
+    def test_silent_once_a_person_took_the_chat(self):
+        self.handed_over(ai_until_person=1)
+        posts = len(self.public_posts())
+        with patch.object(inbox_purposes, "person_has_it", return_value=True):
+            ai = self.again(answer=reply("Yes, traders."))
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(len(self.public_posts()), posts)
+
+    def test_silent_once_a_person_replied(self):
+        self.handed_over(ai_until_person=1)
+        posts = len(self.public_posts())
+        with patch.object(inbox_purposes, "staff_replied", return_value=True):
+            ai = self.again(answer=reply("Yes, traders."))
+        self.assertNotIn("inbox_reply", ai.jobs())
+        self.assertEqual(len(self.public_posts()), posts)
+
+    def test_a_failed_answer_while_waiting_gives_the_month_back(self):
+        self.handed_over(ai_until_person=1)
+        with patch.object(ai_receptionist, "release_month_answer") as back:
+            self.again(answer=ValueError("down"))
+        back.assert_called_once()
+        self.assertEqual(self.public_posts()[-1], ai_receptionist.HOLDING)
+
+    def test_the_patch_puts_unanswered_chats_back_in_to_answer(self):
+        from helpdesk.patches.v16_0_3 import handed_over_chats_wait_for_us
+
+        self.handed_over()
+        name = self.row().name
+        frappe.db.set_value("HD Chat Conversation", name, "waiting_on", "Customer")
+        handed_over_chats_wait_for_us.execute()
+        self.assertEqual(self.row().waiting_on, "Us")
+
     def test_off_mode_hands_over_without_a_word(self):
         frappe.db.set_value(PURPOSE, self.sales, "ai_mode", "Off")
         ai = self.sales_chat()
