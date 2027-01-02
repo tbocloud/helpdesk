@@ -82,7 +82,7 @@ keeps the report, they are its member (or a Super Admin), and Leads are open to 
 | Contact Designation | `job_title` |
 | Requirement | `custom_lead_segment` (Erpnext → ERPNext, Digital → Digital Marketing), else `tbo_lead_type` |
 | Quoted (Yes/No) | Yes when the lead has a quotation that isn't cancelled (`quotation_to` Lead) |
-| Quoted (Value), Quotation Number | The latest of those (by date): its grand total and currency, and its number; *latest of N* when there are several |
+| Quoted (Value), Quotation Number | The latest revision of each of those added up (`tbo_is_latest`; a lead may have several proposals), in the currency of the latest by date, whose number shows; *total of N* when there are several. Quotations in another currency aren't added; with none marked latest (made by hand), the latest by date alone |
 | Conversion Possibility | `custom_conversion_possibility` |
 | Number of Visits This Week | `custom_visits_this_week` |
 | Future Follow-up Plan | `custom_follow_up_plan` |

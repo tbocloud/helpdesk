@@ -143,7 +143,14 @@ def read_quotations(client, names: list[str]) -> dict[str, list[dict]]:
     by_lead: dict[str, list[dict]] = defaultdict(list)
     for quotation in client.get_list(
         "Quotation",
-        ["name", "party_name", "grand_total", "currency", "transaction_date"],
+        [
+            "name",
+            "party_name",
+            "grand_total",
+            "currency",
+            "transaction_date",
+            "tbo_is_latest",
+        ],
         [
             ["quotation_to", "=", "Lead"],
             ["party_name", "in", names],
@@ -161,6 +168,7 @@ def lead_columns(lead: dict, quotations: list[dict]) -> dict:
         key=lambda q: (str(q.get("transaction_date") or ""), q["name"]),
         default=None,
     )
+    current = current_quotations(quotations, latest)
     segment = lead.get(SEGMENT_FIELD)
     return {
         "lead": lead["name"],
@@ -177,15 +185,30 @@ def lead_columns(lead: dict, quotations: list[dict]) -> dict:
         or lead.get("tbo_lead_type")
         or "",
         "quoted": bool(quotations),
-        "quoted_value": flt(latest["grand_total"], 2) if latest else None,
+        "quoted_value": flt(sum(flt(q["grand_total"]) for q in current), 2)
+        if latest
+        else None,
         "currency": latest.get("currency") if latest else None,
         "quotation": latest["name"] if latest else "",
-        "quotation_count": len(quotations),
+        "quotation_count": len(current),
         "conversion": lead.get(CONVERSION_FIELD) or "",
         "visits": cint(lead.get(VISITS_FIELD)),
         "follow_up": lead.get(FOLLOW_UP_FIELD) or "",
         "remarks": remarks_text(lead.get(REMARKS_FIELD)),
     }
+
+
+def current_quotations(quotations: list[dict], latest: dict | None) -> list[dict]:
+    """The quotations that make up the lead's quoted value: the latest revision of each (a lead
+    may have several proposals), in the latest one's currency since the sheet shows one. Without
+    TBO Smart's revisions (made by hand on the ERP site), the latest alone."""
+    if not latest:
+        return []
+    return [
+        q
+        for q in quotations
+        if cint(q.get("tbo_is_latest")) and q.get("currency") == latest.get("currency")
+    ] or [latest]
 
 
 def remarks_text(html: str | None) -> str:

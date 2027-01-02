@@ -215,6 +215,15 @@ refusal (not sent yet, already accepted, an older version, past its validity or 
 the owner, a head or a manager, a lost lead) shows in the dialog in the ERP site's words. On the
 lead the chain is read again; on the proposal the proposal is.
 
+**Several proposals on one lead** (the owner's request of 2027-01-02: a client who wants ERP and
+digital marketing): the chain follows one proposal (an accepted one, else the newest), so a row
+under the steps lists the latest version of each with its status and its quotation's total, and
+**Add another proposal** opens the start page. Each proposal has its own ERPNext Quotation, and the
+ERP site adds the latest revisions up in the lead's Billing, the pipeline and the won value; the
+*proposals sent* count is of leads, so two to one lead count once. The steps after the proposal
+stay one of each per lead. The button isn't shown while the first proposal is still to make, on a
+lost lead, or over a proposal sent outside the system (making one clears that record).
+
 ### Lead page: Proposals (`LeadProposals.vue`)
 
 Each proposal (the proposals only; the later documents are in the strip) with its version, views

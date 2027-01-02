@@ -17,7 +17,7 @@ from helpdesk.test_utils import (
     make_tasky_user,
     weekly_report_lead,
 )
-from helpdesk.weekly_lead_report import report_division, week_start
+from helpdesk.weekly_lead_report import lead_columns, report_division, week_start
 
 SAM = "sam.weekly@example.com"  # KSA Division Sales User
 SARA = "sara.weekly@example.com"  # another KSA Division Sales User
@@ -172,7 +172,7 @@ class TestReading(WeeklyLeadReportCase):
         self.assertTrue(pacific["quoted"])
         self.assertEqual(pacific["quotation"], "QTN-2", "the latest")
         self.assertEqual(pacific["quoted_value"], 1500.5)
-        self.assertEqual(pacific["quotation_count"], 2)
+        self.assertEqual(pacific["quotation_count"], 1, "none marked latest revision")
         self.assertEqual(pacific["conversion"], "Medium")
         self.assertEqual(pacific["visits"], 1)
         self.assertEqual(pacific["follow_up"], "Yes")
@@ -183,6 +183,26 @@ class TestReading(WeeklyLeadReportCase):
         self.assertEqual(
             oryx["contact_number"], "538444796", "the phone, with no mobile"
         )
+
+    def test_several_proposals_add_up_without_their_older_versions(self):
+        quotations = [
+            {
+                "name": name,
+                "grand_total": total,
+                "currency": currency,
+                "transaction_date": day,
+                "tbo_is_latest": latest,
+            }
+            for name, total, currency, day, latest in (
+                ("ERP", 1000, "SAR", "2026-11-01", 0),
+                ("ERP-1", 900, "SAR", "2026-11-02", 1),
+                ("DIGITAL", 500, "SAR", "2026-11-03", 1),
+                ("DOLLARS", 70, "USD", "2026-11-01", 1),
+            )
+        ]
+        row = lead_columns({"name": "CRM-LEAD-1"}, quotations)
+        self.assertEqual(row["quoted_value"], 1400)
+        self.assertEqual((row["quotation"], row["quotation_count"]), ("DIGITAL", 2))
 
     def test_a_salesperson_sees_only_their_own_leads(self):
         week = self.week_as(SAM, salesperson=SARA)
