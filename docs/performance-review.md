@@ -29,6 +29,7 @@ A measure without figures is left out and the others count more. 70 and over is 
   than everyone else still shows.
 - **Too few records**: under a quarter of the working hours recorded. There is no score, but it
   counts as a weak week, so an empty timesheet is no way out.
+- **Under half of the working hours recorded**, a week is never Good: the score stops at 69.
 - **Hours not recorded** are not called wasted. They are time nobody wrote down, and the person is
   asked what it went to.
 - **Standing still**: a task being worked on or late, with no time on it for three working days.

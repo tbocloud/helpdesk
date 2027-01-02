@@ -53,6 +53,8 @@ GOOD, WEAK = 70, 50
 FULL_HOURS_SHARE = 0.85
 # under this share there is too little to judge by, which is a weak week of its own kind
 FEW_RECORDS_SHARE = 0.25
+# under this share the week is never Good, however good the rest: half of it is unknown
+GOOD_NEEDS_SHARE = 0.5
 # a pace of three times the plan scores nothing
 WORST_PACE = 3.0
 # the team's own pace is only a measure when enough people have one
@@ -483,6 +485,8 @@ def score(f: dict) -> dict:
     else:
         weight = sum(PARTS[k] for k in known)
         total = round(sum(v * PARTS[k] for k, v in known.items()) / weight)
+        if counted and share < GOOD_NEEDS_SHARE:
+            total = min(total, GOOD - 1)
         state = STEADY if total >= GOOD else WATCH if total >= WEAK else BEHIND
     return {"score": total, "state": state, "parts": parts}
 
