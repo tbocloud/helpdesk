@@ -105,7 +105,7 @@ Telephony providers and pending invites.
 | Page | Notes |
 | --- | --- |
 | Profile | Photo (upload, change and remove are buttons), availability, emails and signature (sub-page), password. |
-| Preferences | Theme (a radio group of buttons; the current theme carries the brand border), language and timezone; saving reloads the app. |
+| Preferences | Theme (a radio group of buttons; the current theme carries the brand border), the **Old look** switch (the teal look from before January 2027; kept in the browser like the theme, also in the profile menu), language and timezone; saving reloads the app. |
 | Email Accounts | List with each account's role badge (Default Inbox, Default Sending…; info tone when that direction is on). Add and edit are sub-pages with Back, Save in the header and Pull emails now. |
 | Email Notifications | List of the four emails; each opens an editor with Enabled and Save in the header. |
 | General | Branding, Tickets, Workflow and knowledge base, User sign-up, Mobile app (Mobile push, see tbo-smart-api.md) and, for System Managers, Offboarding (switch, domains, dry run, limit, Preview and Run now with their results, and the recently disabled; see tbo-smart-api.md "Offboarding") sections. The Offboarding settings save with Save changes; Preview and Run now use the saved settings, so they wait until the page is saved. |

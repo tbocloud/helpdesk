@@ -4,9 +4,12 @@
  * Warm paper, one clear blue, and the chosen thing drawn like a chosen spreadsheet cell. It
  * only re-points the tokens of theme.css and quiets its cards, so it comes after theme.css;
  * a token that isn't here keeps theme.css's value.
+ *
+ * Whoever prefers the teal look before it switches it on for themselves (composables/useLook.ts
+ * sets data-look="old"): then nothing in this file applies, and the `old-look:` classes do.
  */
 
-:root:not([data-theme="dark"]) {
+:root:not([data-look="old"]):not([data-theme="dark"]) {
   --brand: #2457d6;
   --brand-hover: #1b43a8;
   --brand-soft: #e6edfb;
@@ -87,7 +90,7 @@
   --human-soft: #fdf0dc;
 }
 
-:root[data-theme="dark"] {
+:root:not([data-look="old"])[data-theme="dark"] {
   --brand: #7aa2ff;
   --brand-hover: #9bb9ff;
   --brand-soft: #1b2747;
@@ -167,14 +170,14 @@
 }
 
 /* the Leave calendar's light hero panel, on paper */
-:root:not([data-theme="dark"]) .hero-soft {
+:root:not([data-look="old"]):not([data-theme="dark"]) .hero-soft {
   --hero: #e6edfb;
   --hero-ink: #16151c;
   --hero-muted: #48474f;
 }
 
 /* a faint spreadsheet behind the page's title, gone before the cards begin */
-main.bg-canvas {
+:root:not([data-look="old"]) main.bg-canvas {
   background-image: linear-gradient(
       to bottom,
       transparent,
@@ -190,24 +193,24 @@ main.bg-canvas {
  * Cards are quiet: one thin line all round, no coloured edge and no glow. A card's colour
  * stays where it has a meaning, on its icon, figures and bars.
  */
-:root:root
+:root:not([data-look="old"])
   .rounded-xl.border-outline-gray-2.bg-surface-base:is([style*="--accent"], .border-t-\[3px\]),
-:root:root .cc-card {
+:root:not([data-look="old"]) .cc-card {
   border-top: 1px solid var(--outline-gray-2);
   box-shadow: var(--depth-card);
 }
-:root:root
+:root:not([data-look="old"])
   :is(a, button).rounded-xl.border-outline-gray-2.bg-surface-base:is([style*="--accent"], .border-t-\[3px\]):hover,
-:root:root :is(a.cc-card, .cc-card-link):hover {
+:root:not([data-look="old"]) :is(a.cc-card, .cc-card-link):hover {
   box-shadow: var(--depth-card-hover);
 }
-:root:root .cc-pill {
+:root:not([data-look="old"]) .cc-pill {
   box-shadow: none;
 }
-:root:root .cc-glow {
+:root:not([data-look="old"]) .cc-glow {
   text-shadow: none;
 }
-:root:root .cc-arc {
+:root:not([data-look="old"]) .cc-arc {
   filter: none;
 }
 
@@ -215,21 +218,21 @@ main.bg-canvas {
  * The chosen cell: the open menu item and the open chat carry a spreadsheet's selection, a
  * thin blue outline with its handle in the corner.
  */
-#nav-panel .nav-pill,
-.chosen-cell,
-.chosen-cell:hover {
+:root:not([data-look="old"]) #nav-panel .nav-pill,
+:root:not([data-look="old"]) .chosen-cell,
+:root:not([data-look="old"]) .chosen-cell:hover {
   border-radius: 4px;
   background-color: var(--brand-soft);
   box-shadow: inset 0 0 0 1.5px var(--brand);
 }
-.chosen-cell {
+:root:not([data-look="old"]) .chosen-cell {
   position: relative;
 }
-#nav-panel .nav-pill::before {
+:root:not([data-look="old"]) #nav-panel .nav-pill::before {
   content: none;
 }
-#nav-panel .nav-pill::after,
-.chosen-cell::after {
+:root:not([data-look="old"]) #nav-panel .nav-pill::after,
+:root:not([data-look="old"]) .chosen-cell::after {
   content: "";
   position: absolute;
   inset-inline-end: -3px;
@@ -240,9 +243,13 @@ main.bg-canvas {
   box-shadow: 0 0 0 1.5px var(--surface-sidebar);
 }
 /* with a sub-page open, the sub-page is the chosen cell and its item is only tinted */
-#nav-panel .nav-pill:has(+ .nav-pill[style*="opacity: 1"]) {
+:root:not([data-look="old"])
+  #nav-panel
+  .nav-pill:has(+ .nav-pill[style*="opacity: 1"]) {
   box-shadow: none;
 }
-#nav-panel .nav-pill:has(+ .nav-pill[style*="opacity: 1"])::after {
+:root:not([data-look="old"])
+  #nav-panel
+  .nav-pill:has(+ .nav-pill[style*="opacity: 1"])::after {
   content: none;
 }

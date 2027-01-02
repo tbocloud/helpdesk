@@ -68,13 +68,13 @@ function readColors(): ChartColors {
   };
 }
 
-/** Chart colours that follow the app's light / dark theme. */
+/** Chart colours that follow the app's light / dark theme and its look. */
 export function useChartColors() {
   const colors = ref<ChartColors>(readColors());
   const observer = new MutationObserver(() => (colors.value = readColors()));
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme"],
+    attributeFilter: ["data-theme", "data-look"],
   });
   onBeforeUnmount(() => observer.disconnect());
   return colors;

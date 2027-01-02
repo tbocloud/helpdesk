@@ -89,6 +89,7 @@
               :image="authStore.userImage"
               :label="authStore.userName"
               size="md"
+              class="rounded-full ring-1 ring-outline-gray-3 old-look:ring-0"
             />
           </button>
         </template>

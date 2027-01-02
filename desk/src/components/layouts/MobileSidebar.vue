@@ -44,12 +44,14 @@ import { isCustomerPortal } from "@/utils";
 
 import { mobileSidebarOpened as sidebarOpened } from "@/composables/mobile";
 import { useApps } from "@/composables/useApps";
+import { useLook } from "@/composables/useLook";
 import { useThemeToggle } from "@/composables/useThemeToggle";
 import { __ } from "@/translation";
 import AppSidebar from "./AppSidebar.vue";
 import AvailabilityMenuMobile from "../AvailabilityMenuMobile.vue";
 
 const { menuItem: themeMenuItem } = useThemeToggle();
+const { menuItem: lookMenuItem } = useLook();
 const { appsMenuOption } = useApps();
 const route = useRoute();
 const router = useRouter();
@@ -67,6 +69,7 @@ const customerPortalDropdown = computed(() => [
 const agentPortalDropdown = computed(() => [
   appsMenuOption.value,
   themeMenuItem.value,
+  lookMenuItem.value,
   ...(authStore.hasAgentRecord
     ? [
         {

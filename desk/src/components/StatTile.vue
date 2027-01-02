@@ -42,7 +42,8 @@
         v-if="!compact"
         class="flex w-full items-center justify-between gap-2"
       >
-        <span class="min-w-0 text-[13px] font-medium text-ink-gray-6"
+        <span
+          class="min-w-0 text-[13px] font-medium text-ink-gray-6 old-look:text-[11px] old-look:font-bold old-look:uppercase old-look:tracking-[0.06em] old-look:text-ink-gray-7"
           >{{ label }}
           <LucideInfo
             v-if="hint"

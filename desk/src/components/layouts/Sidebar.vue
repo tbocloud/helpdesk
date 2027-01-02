@@ -77,6 +77,7 @@ import SettingsModal from "@/components/Settings/SettingsModal.vue";
 import { confirmLoginToFrappeCloud } from "@/composables/fc";
 import { useApps } from "@/composables/useApps";
 import { useScreenSize } from "@/composables/screen";
+import { useLook } from "@/composables/useLook";
 import { useThemeToggle } from "@/composables/useThemeToggle";
 import { showNewContactModal } from "@/pages/contact/dialogState";
 import {
@@ -131,6 +132,7 @@ const configStore = useConfigStore();
 const showShortcutsModal = ref(false);
 const { appsMenuOption } = useApps();
 const { menuItem: themeMenuItem } = useThemeToggle();
+const { menuItem: lookMenuItem } = useLook();
 
 const isFCSite = ref(window.is_fc_site);
 
@@ -152,6 +154,7 @@ const customerPortalDropdown = computed(() => [
 const agentPortalDropdown = computed(() => [
   appsMenuOption.value,
   themeMenuItem.value,
+  lookMenuItem.value,
   {
     label: __("Customer portal"),
     icon: "lucide-users",

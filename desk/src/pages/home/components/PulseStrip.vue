@@ -5,6 +5,7 @@
         <RouterLink
           :to="chip.to"
           class="inline-flex h-9 items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-3.5 text-[13px] text-ink-gray-8 transition-colors hover:border-outline-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
+          :class="OLD_CHIP[chip.tone]"
         >
           <component
             :is="chip.icon"
@@ -74,6 +75,18 @@ const TONE_INK: Record<Tone, string> = {
   warning: "text-warning",
   success: "text-success",
   danger: "text-danger",
+};
+
+// the old look fills the whole chip with its tone
+const OLD_CHIP: Record<Tone, string> = {
+  neutral: "",
+  info: "old-look:border-transparent old-look:bg-info-soft old-look:text-info",
+  warning:
+    "old-look:border-transparent old-look:bg-warning-soft old-look:text-warning",
+  success:
+    "old-look:border-transparent old-look:bg-success-soft old-look:text-success",
+  danger:
+    "old-look:border-transparent old-look:bg-danger-soft old-look:text-danger",
 };
 
 const chips = computed<Chip[]>(() => {

@@ -1,8 +1,8 @@
 <template>
   <button
     type="button"
-    class="flex w-full gap-3 px-2 py-2.5 text-left transition-colors hover:bg-surface-gray-2"
-    :class="open ? 'chosen-cell inbox-row-open' : 'rounded-lg'"
+    class="flex w-full gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-surface-gray-2"
+    :class="{ 'chosen-cell inbox-row-open': open }"
     :aria-current="open ? 'true' : undefined"
   >
     <InboxAvatar
@@ -40,7 +40,7 @@
       }}</span>
       <span class="mt-0.5 flex items-center gap-1.5 text-xs text-ink-gray-6">
         <span
-          v-if="row.holder"
+          v-if="row.holder && !isOld"
           class="truncate rounded-[4px] px-1.5 font-medium leading-[18px]"
           :class="HOLDER_CLASSES[row.holder]"
           >{{ row.people }}</span
@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLook } from "@/composables/useLook";
 import { __ } from "@/translation";
 import { timeAgo } from "@/utils";
 import { computed } from "vue";
@@ -64,6 +65,8 @@ import InboxAvatar from "./InboxAvatar.vue";
 import { leftLabel, minutesLeft, urgencyOf, type InboxRow } from "./inbox";
 
 const props = defineProps<{ row: InboxRow; open: boolean }>();
+
+const { isOld } = useLook();
 
 // who has the chat, as a small tag: orange for a person, blue for the AI
 const HOLDER_CLASSES = {
@@ -73,7 +76,10 @@ const HOLDER_CLASSES = {
 };
 
 const words = computed(() =>
-  [props.row.about || props.row.channel, !props.row.holder && props.row.people]
+  [
+    props.row.about || props.row.channel,
+    (isOld.value || !props.row.holder) && props.row.people,
+  ]
     .filter(Boolean)
     .join(" · ")
 );
@@ -95,6 +101,10 @@ const timeClass = computed(() => {
 </script>
 
 <style>
+.inbox-row-open,
+.inbox-row-open:hover {
+  background: var(--brand-soft);
+}
 .inbox-row-open .inbox-channel {
   border-color: var(--brand-soft);
 }
