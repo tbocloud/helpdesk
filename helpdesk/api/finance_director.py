@@ -364,6 +364,24 @@ class Figures:
             or COMMON
         )
 
+    def sale_department(
+        self,
+        cost_centers: list,
+        customer: str | None = None,
+        lead: str | None = None,
+    ) -> str:
+        """An invoice's department, and its revenue's: the first of its cost centers that names
+        one, else its client's quotations' (by the customer, or the lead it came from)."""
+        for cost_center in cost_centers:
+            department = self.department(cost_center) if cost_center else COMMON
+            if department != COMMON:
+                return department
+        return (
+            self.customer_departments.get(customer)
+            or self.customer_departments.get(lead)
+            or COMMON
+        )
+
     def expense_type(self, account: str) -> str:
         if account in self.types:
             return self.types[account]
@@ -407,11 +425,17 @@ class Figures:
         by_department = {d: {"revenue": 0.0, "expense": 0.0} for d in DEPARTMENTS}
         by_type = {t: dict.fromkeys(DEPARTMENTS, 0.0) for t in EXPENSE_TYPE_KEYS}
         for row in rows:
-            department = self.department(row.get("cost_center"))
             amount = flt(row["amount"])
             if row["root_type"] == "Income":
+                # an invoice's revenue goes where the invoice does (sale_department)
+                department = self.sale_department(
+                    [row.get("cost_center"), row.get("invoice_cost_center")],
+                    row.get("customer"),
+                    row.get("lead"),
+                )
                 by_department[department]["revenue"] += amount
             else:
+                department = self.department(row.get("cost_center"))
                 by_department[department]["expense"] += amount
                 by_type[self.expense_type(row["account"])][department] += amount
         revenue = sum(d["revenue"] for d in by_department.values())
@@ -546,15 +570,11 @@ class Figures:
         }
 
     def invoice(self, row: dict) -> dict:
-        department = (
-            self.department(row.get("cost_center")) if row.get("cost_center") else None
+        department = self.sale_department(
+            [row.get("cost_center"), *(row.get("item_cost_centers") or [])],
+            row.get("customer"),
+            row.get("lead"),
         )
-        if not department or department == COMMON:
-            department = (
-                self.customer_departments.get(row.get("customer"))
-                or department
-                or COMMON
-            )
         total, balance = flt(row.get("total")), max(flt(row.get("outstanding")), 0)
         due = getdate(row.get("due_date") or row.get("posting_date"))
         if balance <= 0.005:
