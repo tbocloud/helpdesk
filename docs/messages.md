@@ -1768,6 +1768,18 @@ chats given to a team at once) come as one notice, with the *Mine* list as its l
 
 `bench migrate` (the two new fields). Tests: `helpdesk/tests/test_messages_notices.py`.
 
+## No messages are coming (built)
+
+Meta gives no sign when it stops calling the hub. `helpdesk/messages_silence.py`, every 15 minutes: when nothing at all
+(no customer's message, no tick on ours) has come from WhatsApp, Messenger or Instagram for **8 work hours**, the
+infrastructure people of Copilot People hear of it, else a Leader. Once for each silence, in work hours only, and once
+more when messages come again. Mail and the website chat are not counted.
+
+What to do: send a test message to TBO's number. If it doesn't show in Messages, look at where Meta sends the number's
+messages (Going live, below). A quiet day can look the same, so the notice asks for the test first.
+
+Tests: `helpdesk/tests/test_messages_silence.py`.
+
 ## Late replies (built)
 
 So that no customer's chat runs out of its 24 hours unseen. `helpdesk/messages_late.py`, every minute.
