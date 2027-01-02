@@ -30,6 +30,8 @@
           v-for="(row, i) in rows"
           :key="String(row.name ?? row.opening ?? row.user ?? i)"
           class="border-b border-outline-gray-1 last:border-b-0"
+          :class="rowLink(row) ? ROW_CLASS : ''"
+          @click="openRow($event, rowLink(row))"
         >
           <td
             v-for="c in columns"
@@ -70,6 +72,7 @@
 import { TONE_CLASSES, type Tone } from "@/components/tone";
 import { __ } from "@/translation";
 import type { RouteLocationRaw } from "vue-router";
+import { ROW_CLASS, useOpenRow } from "../hr-dashboard/rowClick";
 import { dateText } from "./hrReport";
 
 export interface RecruitmentColumn {
@@ -82,12 +85,19 @@ export interface RecruitmentColumn {
   link?: (row: Record<string, unknown>) => RouteLocationRaw | null;
 }
 
-defineProps<{
+const props = defineProps<{
   columns: RecruitmentColumn[];
   rows: Record<string, unknown>[];
   caption: string;
   empty: string;
 }>();
+
+const openRow = useOpenRow();
+// a row opens what its linked cell does
+function rowLink(row: Record<string, unknown>) {
+  const column = props.columns.find((c) => c.link);
+  return column?.link?.(row) ?? null;
+}
 
 // a status's colour says how it went; the status is always written beside it
 const TONES: Record<string, Tone> = {

@@ -51,15 +51,19 @@
             <tr
               v-for="r in shown"
               :key="r.name"
-              class="border-b border-outline-gray-1 last:border-b-0 hover:bg-surface-gray-1"
+              class="border-b border-outline-gray-1 last:border-b-0"
+              :class="ROW_CLASS"
+              @click="openRow($event, recordRoute('Leave Application', r.name))"
             >
               <td class="py-2.5 pl-4 pr-3">
                 <span class="flex items-center gap-2.5">
                   <PersonAvatar :name="r.employee_name" size="sm" />
                   <span class="flex min-w-0 flex-col">
-                    <span class="truncate font-semibold text-ink-gray-9">{{
-                      r.employee_name
-                    }}</span>
+                    <RouterLink
+                      :to="recordRoute('Leave Application', r.name)"
+                      class="truncate rounded font-semibold text-ink-gray-9 hover:text-brand-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight"
+                      >{{ r.employee_name ?? r.employee }}</RouterLink
+                    >
                     <span class="truncate text-xs text-ink-gray-6">{{
                       [r.department, applied(r.waiting_days)]
                         .filter(Boolean)
@@ -91,7 +95,7 @@
               >
                 {{ balance(r) }}
               </td>
-              <td class="pl-3 pr-4">
+              <td class="cursor-default pl-3 pr-4" @click.stop>
                 <HrRecordActions
                   doctype="Leave Application"
                   :name="r.name"
@@ -118,6 +122,8 @@ import HrCard from "./HrCard.vue";
 import HrPartState from "./HrPartState.vue";
 import HrRecordActions from "./HrRecordActions.vue";
 import { daysText, rangeText, type LeaveRequests } from "./hrDashboard";
+import { recordRoute } from "./hrRecord";
+import { ROW_CLASS, useOpenRow } from "./rowClick";
 
 type Row = LeaveRequests["rows"][number];
 
@@ -131,6 +137,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: "retry"): void; (e: "changed"): void }>();
 
+const openRow = useOpenRow();
 const all = ref(false);
 const rows = computed(() => props.requests.data?.rows ?? []);
 const shown = computed(() =>

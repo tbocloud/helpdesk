@@ -381,6 +381,8 @@ export type LeaveReport = {
   leave_types: string[];
   people: {
     key: string;
+    /** their Employee record, when the ERP site's is known */
+    employee: string | null;
     name: string;
     department: string | null;
     /** the month's leave, earliest first; days are those inside the month */

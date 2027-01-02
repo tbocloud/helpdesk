@@ -321,6 +321,8 @@ class TestHrDashboard(FrappeTestCase):
         self.assertEqual(report["leave_types"], ["Casual Leave", "Sick Leave"])
         people = {p["key"]: p for p in report["people"]}
         wafa, omid = people[WORKER], people[OTHER]
+        # the Employee record its row opens
+        self.assertEqual(wafa["employee"], "HR-EMP-TEST")
         self.assertEqual((wafa["taken"], wafa["taken_year"]), (1, 3))
         self.assertEqual(wafa["leaves"][0]["from_date"], "2025-06-30")
         self.assertEqual(wafa["total_left"], 5.5)

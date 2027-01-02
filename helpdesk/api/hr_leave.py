@@ -200,6 +200,7 @@ def report_rows(staff: dict, month: dict, year: dict) -> list[dict]:
         rows.append(
             {
                 "key": key,
+                "employee": person["employee"],
                 "name": person["name"],
                 "department": person["team"],
                 "leaves": sorted(leaves, key=lambda leave: leave["from_date"]),
