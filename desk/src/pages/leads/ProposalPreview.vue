@@ -699,7 +699,7 @@
                   }}</span>
                 </td>
                 <td
-                  class="py-2 text-right font-mono tabular-nums text-ink-gray-8"
+                  class="whitespace-nowrap py-2 text-right font-mono tabular-nums text-ink-gray-8"
                 >
                   {{ money(quotation.net_total, quotation.currency) }}
                 </td>
@@ -725,7 +725,7 @@
                   >
                 </td>
                 <td
-                  class="py-2 text-right font-mono tabular-nums text-ink-gray-8"
+                  class="whitespace-nowrap py-2 text-right font-mono tabular-nums text-ink-gray-8"
                 >
                   {{ money(line.amount ?? 0, quotation.currency) }}
                 </td>
@@ -738,7 +738,9 @@
                 "
               >
                 <td class="pt-2">{{ __("Discount") }}</td>
-                <td class="pt-2 text-right font-mono tabular-nums">
+                <td
+                  class="whitespace-nowrap pt-2 text-right font-mono tabular-nums"
+                >
                   − {{ money(quotation.discount_amount, quotation.currency) }}
                 </td>
               </tr>
@@ -749,21 +751,27 @@
               >
                 <tr>
                   <td class="pt-1">{{ __("Net total") }}</td>
-                  <td class="pt-1 text-right font-mono tabular-nums">
+                  <td
+                    class="whitespace-nowrap pt-1 text-right font-mono tabular-nums"
+                  >
                     {{ money(quotation.net_total, quotation.currency) }}
                   </td>
                 </tr>
                 <!-- each tax line as the client's page shows it ("GST 18%") -->
                 <tr v-for="(tax, k) in taxLines" :key="`tax-${k}`">
                   <td class="pt-1">{{ tax.label }}</td>
-                  <td class="pt-1 text-right font-mono tabular-nums">
+                  <td
+                    class="whitespace-nowrap pt-1 text-right font-mono tabular-nums"
+                  >
                     {{ money(tax.amount, quotation.currency) }}
                   </td>
                 </tr>
               </template>
               <tr class="text-base font-semibold text-ink-gray-9">
                 <td class="pt-2">{{ __("Grand total") }}</td>
-                <td class="pt-2 text-right font-mono tabular-nums">
+                <td
+                  class="whitespace-nowrap pt-2 text-right font-mono tabular-nums"
+                >
                   {{ money(quotation.grand_total, quotation.currency) }}
                 </td>
               </tr>
@@ -986,7 +994,7 @@ const breakdown = computed(() => {
       (l) =>
         [
           l.description && l.description !== l.item_name
-            ? l.description
+            ? l.description.trim().split("\n")[0]
             : l.item_name || l.item_code,
           l.amount ?? 0,
         ] as [string, number]

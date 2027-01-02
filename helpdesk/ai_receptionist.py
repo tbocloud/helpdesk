@@ -998,9 +998,12 @@ def answer(conversation, message: dict, purpose) -> bool:
     if newer_message(conversation, message):
         # a newer message is on its way; its job answers with the fuller chat
         return False
-    if not cint(row.get("disclosed")) and is_greeting(text):
-        if hello := welcome(settings):
-            return say_welcome(conversation, purpose, hello)
+    if (
+        not cint(row.get("disclosed"))
+        and is_greeting(text)
+        and (hello := welcome(settings))
+    ):
+        return say_welcome(conversation, purpose, hello)
     if not within_limits(settings, row):
         # the contact's limit or the month's cap: a person, without an AI message
         return conversation.hand_off()
