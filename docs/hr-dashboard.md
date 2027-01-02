@@ -723,6 +723,37 @@ on 2026-12-19: one month's leave for every employee, in one table.
   tabs and in *Choose sections* (`docs/sales-reports.md`; `hr_leave.REPORT_SECTIONS`). In the
   PDF the Summary is the cover's figures.
 
+## Employee leave balance report
+
+**Download leave report** in the Leave dashboard's hero (`HrLeaveReportDialog.vue`;
+`helpdesk.api.hr_leave_balance`), asked for on 2027-01-02: a PDF for HR with each employee's
+entitlement and balance, a row per employee and leave type, in the reports' slide deck: a cover
+with the totals, then the table, each slide holding the rows that fit (`slide_pages` counts their
+height, as a slide cuts off what runs past it).
+
+- **Columns**: Sl. No., employee ID, name, department, designation, branch, leave type, opening
+  balance, allocated, taken, pending, balance and year.
+- **Filters**: from and to date (this calendar year at first; a year at most, and not starting
+  after today), employee, department, branch, designation, leave type, approval status and
+  leave status. `get_filters` gives their choices as the dialog opens.
+- **Opening**: for an allocation already running when the period starts, what was left the day
+  before; otherwise the days the period's first allocation carried forward. **Allocated** is the
+  new days of the allocations starting in the period, without those carried forward.
+- **Taken** and **balance** are as of the to date, or today while the period still runs, so a
+  balance never counts leave not yet taken. **Pending** is the open applications of the whole
+  period, also those ahead. The balance is the ERP site's own, so expired, encashed or monthly
+  earned days can make it differ from opening + allocated − taken.
+- A leave type without an allocation (leave without pay) reads — for opening, allocated and
+  balance. Someone with no leave at all still has a row.
+- **Approval status** (open, approved, rejected) and **leave status** (upcoming, on leave now,
+  completed) keep the rows with an application like that in the period, one application having
+  both; they don't change a row's figures, so its balance stays the real one. Leave status alone
+  passes over rejected leave.
+- **Source**: `get_hr_data` for the period (employees, leave taken, balances) and, when an
+  allocation was already running, for the day before it; branches, Leave Allocations and Leave
+  Applications with `get_hr_rows`; all as the signed-in person. Without the ERP site there is no
+  PDF: the dialog says why. No reasons for leave.
+
 ## Work anniversary notices
 
 `hr_dashboard.notify_work_anniversaries`, daily at 09:00 (`hooks.py`): when the CRM
@@ -861,7 +892,8 @@ year; a new interview refused without an interviewer;
 an employee's Microsoft 365 account read, created and refreshed through TBO Smart as the
 person, no card without the feature, an older TBO Smart or the role, and a refusal's reason
 (the hub account made from the record: `test_employee_onboarding.py`);
-the Leave dashboard with and without allocations, and leave only for the employees the ERP
+the Leave dashboard with and without allocations, the leave balance report's figures,
+filters, choices and refusals, and leave only for the employees the ERP
 lists; and each journey step: onboarding, employees without birth dates, attendance,
 engagement without birth years or grievance subjects, expenses,
 separation and attrition, goals, feedback and self-appraisals, payroll history and
