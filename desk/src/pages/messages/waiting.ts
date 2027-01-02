@@ -28,10 +28,21 @@ export type WaitingRow = {
 };
 
 export type LateNotices = {
+  /** whoever answers for a chat or ticket nobody has, and who does on their leave days */
+  watcher: string;
+  watcher_name: string;
+  deputy: string;
+  deputy_name: string;
+  /** who watches today */
+  today: string;
+  today_name: string;
   target: number;
   person: string;
   person_name: string;
   person_after: number;
+  /** "09:30"; empty: the support desk's own hours */
+  opens: string;
+  closes: string;
   can_change: boolean;
 };
 
@@ -67,4 +78,33 @@ export function waitTone(row: WaitingRow): string {
   if (row.late || row.minutes >= 120) return "bg-danger-soft text-danger";
   if (row.minutes >= 30) return "bg-warning-soft text-warning";
   return "bg-surface-gray-2 text-ink-gray-7";
+}
+
+type Late = Pick<LateNotices, "target" | "person_name" | "person_after"> & {
+  person: string;
+};
+
+/** nobody is told of a late reply */
+export function lateOff({ target, person, person_after }: Late): boolean {
+  return !target && !(person && person_after > 0);
+}
+
+/** who is told of a late reply, and when */
+export function lateSentence(late: Late): string {
+  const { target, person, person_name, person_after } = late;
+  if (lateOff(late))
+    return __("Nobody is told when a customer waits too long.");
+  if (!person || !person_after)
+    return __(
+      "After {0} the people who have the chat are told.",
+      waitedLabel(target)
+    );
+  if (!target)
+    return __("After {0} {1} is told.", waitedLabel(person_after), person_name);
+  return __(
+    "After {0} the people who have the chat are told, after {1} {2} too.",
+    waitedLabel(target),
+    waitedLabel(person_after),
+    person_name
+  );
 }

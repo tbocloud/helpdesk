@@ -73,6 +73,8 @@
 		"closing_notice_hours",
 		"late_person",
 		"late_person_minutes",
+		"chat_watcher",
+		"chat_deputy",
 		"column_break_messages_replies",
 		"reply_signature",
 		"customer_chats_section",
@@ -541,6 +543,20 @@
 			"description": "A customer still waiting this long is told to the person above too, once, in office hours, e.g. 120. 0: only when the reply window is about to close."
 		},
 		{
+			"fieldname": "chat_watcher",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Watches the chats every day",
+			"description": "Every chat and ticket nobody has taken is on this person's \"Needs me\", and a late one is told to them."
+		},
+		{
+			"fieldname": "chat_deputy",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Watches when they are away",
+			"description": "Takes over by itself on the watcher's leave days."
+		},
+		{
 			"fieldname": "column_break_messages_replies",
 			"fieldtype": "Column Break"
 		},
@@ -566,7 +582,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2027-01-02 17:00:00.000000",
+	"modified": "2027-01-02 20:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

@@ -20,7 +20,13 @@
     >
       <slot />
       <span
-        v-if="dot"
+        v-if="count"
+        class="absolute -end-0.5 top-0 min-w-[18px] rounded-full bg-danger px-1 text-center text-[11px] font-semibold leading-[18px] tabular-nums text-ink-base"
+        aria-hidden="true"
+        >{{ count > 99 ? "99+" : count }}</span
+      >
+      <span
+        v-else-if="dot"
         class="absolute end-2.5 top-2 size-[9px] rounded-full bg-[color:var(--rail-dot)] ring-2 ring-[color:var(--surface-rail)]"
         aria-hidden="true"
       />
@@ -40,6 +46,8 @@ defineProps<{
   current?: boolean;
   /** an unread marker; the count itself lives in the label */
   dot?: boolean;
+  /** how many things wait, in place of the marker; the label says it too */
+  count?: number;
   mobile?: boolean;
   /** the list draws the active mark itself (useSlidingPill) */
   sliding?: boolean;

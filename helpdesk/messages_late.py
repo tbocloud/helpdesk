@@ -7,7 +7,8 @@ A chat with a person whose customer still waits for a person's reply is told abo
 in office hours only:
 
 - **late**: the response target passed (HD Chatwoot Settings → Response target), counted from the
-  office's opening when the customer wrote while it was closed. The people who have the chat.
+  office's opening when the customer wrote while it was closed. The people who have the chat; with
+  nobody on it, whoever watches the chats (`chat_watch`), else its team.
 - **still late**: it passed *Tell that person after* too, counted the same way. The person to tell
   when late, once.
 - **closing**: the reply window closes within *Tell before the window closes*. The same people,
@@ -25,7 +26,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime
 
-from helpdesk import ai_receptionist, chat_messages, messages_notices
+from helpdesk import ai_receptionist, chat_messages, chat_watch, messages_notices
 
 CONVERSATION = chat_messages.CONVERSATION
 LATE, CLOSING = "late_told_at", "closing_told_at"
@@ -151,7 +152,12 @@ def tell(row, closing: bool, closes, settings, now):
     chat = messages_notices.chat_to_tell(row.hd_ticket, row.name)
     if not chat or chat.status != "Open":
         return
-    people = messages_notices.people_to_tell(chat)
+    # late with nobody on it: one person answers for it, whoever watches the chats
+    people = (
+        messages_notices.holders_of(chat)
+        or chat_watch.watcher_of(chat, settings)
+        or messages_notices.people_to_tell(chat)
+    )
     if closing:
         people = list(dict.fromkeys([*people, *late_person(chat, settings)]))
     if not people:

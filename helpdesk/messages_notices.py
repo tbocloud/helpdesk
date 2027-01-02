@@ -455,21 +455,30 @@ def got_it_assigned(msg) -> bool:
     )
 
 
-def people_to_tell(chat) -> list[str]:
-    """The people who have the chat; with nobody on it, the ticket team's people working today who
-    may see it, else the front desk's. Only people who can get a notice (an enabled account): the
-    mark is set only when someone is told."""
+def holders_of(chat) -> list[str]:
+    """The people who have the chat and can get a notice (an enabled account)."""
     from helpdesk import inbox_purposes
     from helpdesk.work_reminders import enabled_users
 
     machines = machine_users()
-    holders = enabled_users(
+    return enabled_users(
         t.allocated_to
         for t in inbox_purposes.open_todos(chat.hd_ticket)
         if t.allocated_to not in machines
     )
+
+
+def people_to_tell(chat) -> list[str]:
+    """The people who have the chat; with nobody on it, the ticket team's people working today who
+    may see it, else the front desk's, else whoever watches the chats. Only people who can get a
+    notice: the mark is set only when someone is told."""
+    from helpdesk import chat_watch, inbox_purposes
+    from helpdesk.work_reminders import enabled_users
+
+    holders = holders_of(chat)
     if holders:
         return holders
+    machines = machine_users()
     front_desk = frappe.db.get_single_value(chat_messages.SETTINGS, "messages_team")
     for team in dict.fromkeys(t for t in (chat.agent_group, front_desk) if t):
         members = frappe.get_all(MEMBER, filters={"parent": team}, pluck="user")
@@ -480,7 +489,7 @@ def people_to_tell(chat) -> list[str]:
         )
         if working:
             return working
-    return []
+    return chat_watch.watcher_of(chat)
 
 
 def claim(conversation: str, marks_from) -> bool:
