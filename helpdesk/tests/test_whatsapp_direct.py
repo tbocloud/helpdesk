@@ -559,6 +559,87 @@ class TestTheCustomersChat(WhatsAppCase):
         self.assertEqual(self.graph.sent(), [])
 
 
+class TestACustomerWhoHidesTheirNumber(WhatsAppCase):
+    """A customer with a WhatsApp username: Meta sends its own id for them and no number."""
+
+    def setUp(self):
+        super().setUp()
+        self.user_id = f"IN.1349{self.cid}"
+
+    def writes(self, body="Hello", hidden=True):
+        message = wa_message(self.number, "text", text={"body": body})
+        message["from_user_id"] = self.user_id
+        contact = {"profile": {"name": "Anita"}, "user_id": self.user_id}
+        if hidden:
+            del message["from"]
+        else:
+            contact["wa_id"] = self.number
+        self.deliver([message], contacts=[contact])
+        return message
+
+    def chats(self):
+        return frappe.get_all(
+            CONVERSATION,
+            filters={"messaging_account": self.account.name},
+            fields=[
+                "name",
+                "channel_customer_id",
+                "whatsapp_user_id",
+                "contact_name",
+                "contact_phone",
+            ],
+        )
+
+    def test_a_first_message_opens_a_chat_under_metas_id(self):
+        self.writes("First")
+        self.writes("Second")
+        [chat] = self.chats()
+        self.assertEqual(
+            (chat.channel_customer_id, chat.whatsapp_user_id, chat.contact_name),
+            (self.user_id, self.user_id, "Anita"),
+        )
+        self.assertFalse(chat.contact_phone)
+        self.assertEqual(frappe.db.count(MESSAGE, {"conversation": chat.name}), 2)
+
+    def test_the_chat_goes_on_when_the_number_stops_coming(self):
+        self.writes("With my number", hidden=False)
+        self.writes("Without it")
+        [chat] = self.chats()
+        self.assertEqual(chat.channel_customer_id, self.number)
+        self.assertEqual(frappe.db.count(MESSAGE, {"conversation": chat.name}), 2)
+
+    def test_the_chat_takes_the_number_when_it_shows(self):
+        self.writes("Without it")
+        self.writes("With my number", hidden=False)
+        [chat] = self.chats()
+        self.assertEqual(
+            (chat.channel_customer_id, chat.contact_phone),
+            (self.number, f"+{self.number}"),
+        )
+        self.assertEqual(self.row().name, chat.name)
+
+    def test_an_older_chat_learns_the_id_from_the_next_message(self):
+        self.says()
+        self.assertFalse(self.row().whatsapp_user_id)
+        self.writes(hidden=False)
+        self.assertEqual(self.row().whatsapp_user_id, self.user_id)
+
+    def test_two_hidden_customers_have_two_chats(self):
+        self.writes()
+        self.user_id += "9"
+        self.writes()
+        self.assertEqual(len(self.chats()), 2)
+
+    def test_a_reply_goes_to_metas_id(self):
+        chat = SimpleNamespace(
+            row=frappe._dict(name="test-chat", channel_customer_id=self.user_id)
+        )
+        WhatsAppSender(self.account.name).send_text(chat, "Hello Anita")
+        [sent] = self.graph.sent()
+        self.assertEqual(sent["recipient"], self.user_id)
+        self.assertNotIn("to", sent)
+
+
 class TestTheTimeMetaGivesDecides(WhatsAppCase):
     """Decision 2: a retried older message arrives after a newer one and gets the higher number;
     the time Meta gives decides which is newer."""

@@ -281,7 +281,8 @@ def receipt(
 def open_conversation(account, customer: dict) -> str:
     """The customer's conversation on this account (one per customer and account, reopened like
     Chatwoot's): theirs; else the one Chatwoot carried on this channel, taken over; else a new one,
-    numbered from 1,000,000,000. Two first messages at once both insert: the unique channel key
+    numbered from 1,000,000,000. A WhatsApp customer is also known by Meta's id for them
+    (`user_id`), so the chat goes on when their number stops or starts coming. Two first messages at once both insert: the unique channel key
     stops the second, and the bridge retries it in a new transaction, which finds the row."""
     from helpdesk import chat_messages
 
@@ -291,6 +292,9 @@ def open_conversation(account, customer: dict) -> str:
     key = channel_key(account, customer_id)
     name = frappe.db.get_value(CONVERSATION, {"channel_key": key})
     if name:
+        keep_user_id(name, customer)
+        return name
+    if name := known_by_user_id(account, customer, key):
         return name
     values = {
         "connection": account.connection,
@@ -298,6 +302,7 @@ def open_conversation(account, customer: dict) -> str:
         "channel_customer_id": customer_id,
         "channel_key": key,
         "inbox_id": account.inbox_id,
+        "whatsapp_user_id": customer.get("user_id") or None,
     }
     name = chatwoot_conversation(account, customer_id, customer.get("phone"))
     if name:
@@ -316,6 +321,41 @@ def open_conversation(account, customer: dict) -> str:
         }
     ).insert(ignore_permissions=True)
     return row.name
+
+
+def keep_user_id(name: str, customer: dict) -> None:
+    """Meta's id for the customer on their chat: it finds the chat the day their number is hidden."""
+    user_id = customer.get("user_id")
+    if user_id and user_id != frappe.db.get_value(
+        CONVERSATION, name, "whatsapp_user_id"
+    ):
+        frappe.db.set_value(
+            CONVERSATION, name, "whatsapp_user_id", user_id, update_modified=False
+        )
+
+
+def known_by_user_id(account, customer: dict, key: str) -> str | None:
+    """The chat of a WhatsApp customer whose number was hidden before, or is hidden now. A number
+    that shows for the first time becomes the chat's id; a known number is never given up."""
+    user_id = customer.get("user_id")
+    if not user_id:
+        return None
+    chat = frappe.db.get_value(
+        CONVERSATION,
+        {"messaging_account": account.name, "whatsapp_user_id": user_id},
+        ["name", "channel_customer_id"],
+        as_dict=True,
+        order_by="modified desc",
+    )
+    if not chat:
+        return None
+    if customer.get("phone") and chat.channel_customer_id == user_id:
+        frappe.db.set_value(
+            CONVERSATION,
+            chat.name,
+            {"channel_customer_id": customer["id"], "channel_key": key},
+        )
+    return chat.name
 
 
 def chatwoot_conversation(account, customer_id: str, phone: str | None) -> str | None:
