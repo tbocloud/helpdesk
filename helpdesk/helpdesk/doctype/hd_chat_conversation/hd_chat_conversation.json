@@ -73,6 +73,7 @@
 		"handover_reason",
 		"disclosed",
 		"out_of_hours_told_at",
+		"waiting_told_at",
 		"erp_lead",
 		"lead_owner"
 	],
@@ -535,6 +536,13 @@
 			"read_only": 1
 		},
 		{
+			"fieldname": "waiting_told_at",
+			"fieldtype": "Datetime",
+			"label": "Told A Colleague Will Reply At",
+			"read_only": 1,
+			"description": "When the AI last told a customer waiting for a person that a colleague will reply here."
+		},
+		{
 			"fieldname": "erp_lead",
 			"fieldtype": "Data",
 			"label": "ERP Lead",
@@ -551,7 +559,7 @@
 	"in_create": 1,
 	"index_web_pages_for_search": 0,
 	"links": [],
-	"modified": "2026-12-31 14:00:00.000000",
+	"modified": "2027-01-02 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chat Conversation",

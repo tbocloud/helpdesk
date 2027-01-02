@@ -712,7 +712,10 @@ the move at once (their choice confirms it).
   *Earlier tickets* (which still lists such a ticket for the person it is assigned to). Ticket lists keep the tickets a
   person owns or raised, as their record permission does. Changing a purpose, **Read again**, **Do it** and *Create
   lead* need the ticket's write permission, as *Assign* does.
-- Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*); no ERP Job Applicant (decision 11).
+- Vacancies come from company knowledge (kind *Vacancy*, purpose *Jobs*), and from the openings HR publishes on the
+  career page ([careers-site.md](careers-site.md)): a purpose whose company knowledge is *Jobs* always gets today's
+  list (`ai_receptionist.open_roles`; title, place, type, closing date and the page's link; never a salary). No ERP
+  Job Applicant (decision 11).
 
 ### The AI receptionist per purpose (`ai_receptionist.take_turn`)
 
@@ -739,6 +742,14 @@ promises cut (`safe_text`). The details the customer gives are kept on the chat 
 - the knowledge has no answer;
 - it has replied the purpose's maximum times;
 - the purpose says so: *At once*, or *Details collected* once every detail is given.
+
+**Until a person replies** (*AI helps until a person replies*, off by default; `help_while_waiting`): a customer who
+writes again after the hand-over, before a person replied on the ticket or took the chat (I'll answer, Assign), still
+gets an answer when the knowledge has one, up to as many again as the maximum. Anything else (and a person asked for, a
+complaint, a refund, a price) gets "A colleague will reply here shortly", once in 12 hours. The window, the contact's
+limit and the month's cap count as always. The chat stays with its people: a handed-over chat no person has answered is
+**waiting for us**, so it shows in *To answer*, whatever the AI writes in it (until 2 Jan 2027 the AI's hand-over line
+took it off that list; the patch `handed_over_chats_wait_for_us` put the last 30 days' back).
 
 It says the purpose's hand-over message, the ticket gets **why** (*AI Handed Over Because*) and a **summary** (the
 bridge's `summarise`) with the details, and the chat shows "Handed over: …".
