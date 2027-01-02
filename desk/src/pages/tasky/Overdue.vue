@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { __ } from "@/translation";
 import { Button, createResource, dayjs } from "frappe-ui";
 import { computed, watch } from "vue";
@@ -313,4 +314,7 @@ function dueLabel(task: Task) {
   if (days === 1) return __("Due tomorrow");
   return __("Due {0}", dayjs(task.due_date).format("ddd D MMM"));
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => tasks.reload());
 </script>

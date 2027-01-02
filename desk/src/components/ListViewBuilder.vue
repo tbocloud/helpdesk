@@ -143,6 +143,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { MultipleAvatar, StarRating } from "@/components";
 import {
   ColumnSettings,
@@ -916,4 +917,7 @@ onMounted(async () => {
 });
 
 defineExpose(exposeFunctions);
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => reload());
 </script>

@@ -315,6 +315,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import PersonAvatar from "@/components/PersonAvatar.vue";
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import TaskyState from "@/components/TaskyState.vue";
@@ -436,4 +437,7 @@ async function remove() {
     busy.value = null;
   }
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => rules.reload());
 </script>

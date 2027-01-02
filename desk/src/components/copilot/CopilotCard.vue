@@ -158,6 +158,7 @@
         target="_blank"
         rel="noopener"
         class="inline-flex items-center rounded px-2 py-1 text-sm text-ink-gray-7 underline underline-offset-2 hover:text-ink-gray-9"
+        @click="openHere($event, url)"
       >
         {{ label }}
       </a>
@@ -169,6 +170,7 @@
 import type { CopilotItem } from "@/stores/copilotChat";
 import { Button } from "frappe-ui";
 import { computed, reactive } from "vue";
+import { useRouter } from "vue-router";
 
 export type CopilotAction = {
   label: string;
@@ -216,6 +218,19 @@ const values = reactive<Record<string, string>>(
     ),
   ])
 );
+
+const router = useRouter();
+
+/** a Helpdesk page opens beside the panel; a new tab stays one click with Ctrl or Cmd away */
+function openHere(event: MouseEvent, url: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const target = new URL(url, window.location.origin);
+  const base = "/helpdesk";
+  if (target.origin !== window.location.origin) return;
+  if (!target.pathname.startsWith(`${base}/`)) return;
+  event.preventDefault();
+  router.push(target.pathname.slice(base.length) + target.search);
+}
 
 function ticked(id: string): string[] {
   return (values[id] || "").split(",").filter(Boolean);

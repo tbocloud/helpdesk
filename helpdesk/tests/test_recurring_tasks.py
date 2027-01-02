@@ -15,6 +15,7 @@ from helpdesk.helpdesk.doctype.hd_recurring_task.hd_recurring_task import (
 )
 from helpdesk.test_utils import (
     add_company_holiday,
+    call_as_user,
     get_recurring_tasks_created,
     get_task_comments,
     hold_commits,
@@ -257,6 +258,42 @@ class TestRecurringTasks(FrappeTestCase):
             month_day=1, start_date="2026-11-01", skip_non_working_days=1
         )
         self.assertEqual(due_dates_of(first, 1, is_working), [date(2026, 11, 3)])
+
+    # --- My Work: Coming up ---
+
+    def coming_up(self, viewer, of=None):
+        """In My Work of `of`, as `viewer` sees it. A weekly task made with Copilot was "nowhere"
+        until its first Monday (2 Jan 2027)."""
+        answer = call_as_user(
+            viewer[0], "helpdesk.api.work.get_my_work", user=of[0] if of else None
+        )
+        return [row["subject"] for row in answer["upcoming"]]
+
+    def test_my_work_shows_recurring_work_from_the_day_it_is_set_up(self):
+        self.rule("Yearly audit", assignee=MEMBER[0], start_date="2030-01-01")
+        self.rule("Monthly check", assignee=MEMBER[0], start_date="2029-01-01")
+        self.rule("Someone else's", assignee=LEAD[0], start_date="2029-01-01")
+        self.assertEqual(self.coming_up(MEMBER), ["Monthly check", "Yearly audit"])
+        # a lead who opens their work sees it there too
+        self.assertEqual(
+            self.coming_up(LEAD, MEMBER), ["Monthly check", "Yearly audit"]
+        )
+
+    def test_paused_and_closed_work_is_not_coming_up(self):
+        paused = self.rule("Paused", assignee=MEMBER[0], start_date="2029-01-01")
+        self.rule("Monthly check", assignee=MEMBER[0], start_date="2029-01-01")
+        frappe.set_user(PM[0])
+        api.set_recurring_task_active(paused.name, False)
+        frappe.set_user("Administrator")
+        self.assertEqual(self.coming_up(MEMBER), ["Monthly check"])
+        frappe.db.set_value("Project", self.project, "status", "Completed")
+        self.assertEqual(self.coming_up(MEMBER), [])
+
+    def test_only_who_sees_the_whole_project_sees_anothers_coming_up(self):
+        self.rule("Monthly check", assignee=MEMBER[0], start_date="2029-01-01")
+        with patch("helpdesk.api.recurring_tasks.sees_all_tasks", return_value=False):
+            self.assertEqual(self.coming_up(LEAD, MEMBER), [])
+            self.assertEqual(self.coming_up(MEMBER), ["Monthly check"])
 
     # --- the daily job ---
 

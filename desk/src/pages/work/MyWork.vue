@@ -429,7 +429,7 @@
 
               <!-- Empty: nothing open, or the filter matches nothing -->
               <div
-                v-else-if="!visibleItems.length"
+                v-else-if="!visibleItems.length && !upcoming.length"
                 class="rounded-xl border border-outline-gray-2 bg-surface-base"
               >
                 <TaskyState
@@ -448,43 +448,45 @@
 
               <!-- Open work, by when it's due -->
               <div v-else class="flex flex-col gap-4">
-                <SectionCard
-                  v-for="group in groups"
-                  :key="group.key"
-                  :title="group.label"
-                  :count="group.items.length"
-                  :description="group.description"
-                  :icon="group.icon"
-                  :icon-class="group.iconClass"
-                  class="overflow-hidden"
-                >
-                  <ul role="list">
-                    <li
-                      v-for="item in group.items"
-                      :key="itemKey(item)"
-                      class="border-b border-outline-gray-1 last:border-b-0"
-                    >
-                      <!-- a task opens its details here, which also clears its New mark -->
-                      <WorkItemRow
-                        :item="item"
-                        :opens="item.kind === 'task'"
-                        card
-                        :checkable="!viewUser && item.kind === 'task'"
-                        @open="openTask(item, null)"
-                        @complete="onStep('complete', item)"
+                <template v-for="group in sections" :key="group.key">
+                  <ComingUp v-if="group.key === 'upcoming'" :items="upcoming" />
+                  <SectionCard
+                    v-else
+                    :title="group.label"
+                    :count="group.items.length"
+                    :description="group.description"
+                    :icon="group.icon"
+                    :icon-class="group.iconClass"
+                    class="overflow-hidden"
+                  >
+                    <ul role="list">
+                      <li
+                        v-for="item in group.items"
+                        :key="itemKey(item)"
+                        class="border-b border-outline-gray-1 last:border-b-0"
                       >
-                        <template v-if="item.kind === 'task'" #actions>
-                          <WorkItemActions
-                            :item="item"
-                            :mine="!viewUser"
-                            :busy="busy === item.name"
-                            @step="onStep"
-                          />
-                        </template>
-                      </WorkItemRow>
-                    </li>
-                  </ul>
-                </SectionCard>
+                        <!-- a task opens its details here, which also clears its New mark -->
+                        <WorkItemRow
+                          :item="item"
+                          :opens="item.kind === 'task'"
+                          card
+                          :checkable="!viewUser && item.kind === 'task'"
+                          @open="openTask(item, null)"
+                          @complete="onStep('complete', item)"
+                        >
+                          <template v-if="item.kind === 'task'" #actions>
+                            <WorkItemActions
+                              :item="item"
+                              :mine="!viewUser"
+                              :busy="busy === item.name"
+                              @step="onStep"
+                            />
+                          </template>
+                        </WorkItemRow>
+                      </li>
+                    </ul>
+                  </SectionCard>
+                </template>
               </div>
             </div>
           </div>
@@ -514,6 +516,7 @@ import TaskDetailDialog, {
 } from "@/pages/tasky/components/TaskDetailDialog.vue";
 import NewTaskDialog from "@/pages/tasky/components/NewTaskDialog.vue";
 import { useAssignablePeople } from "@/composables/assignablePeople";
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { useApproveTask } from "@/pages/tasky/useApproveTask";
 import { useAuthStore } from "@/stores/auth";
 import { useUserStore } from "@/stores/user";
@@ -546,6 +549,7 @@ import LucideX from "~icons/lucide/x";
 import WorkItemActions, {
   type WorkStep,
 } from "./components/WorkItemActions.vue";
+import ComingUp from "./components/ComingUp.vue";
 import NeedsAttention from "./components/NeedsAttention.vue";
 import WorkingNow from "./components/WorkingNow.vue";
 import WorkItemRow from "./components/WorkItemRow.vue";
@@ -555,6 +559,7 @@ import {
   isAtRisk,
   itemKey,
   type DueGroup,
+  type UpcomingWork,
   type WorkItem,
 } from "./workMeta";
 
@@ -583,6 +588,7 @@ interface DoneItem {
 interface MyWork {
   items: WorkItem[];
   done?: DoneItem[];
+  upcoming?: UpcomingWork[];
   counts: { total: number; overdue: number; key: number; at_risk?: number };
 }
 
@@ -619,6 +625,9 @@ function reload() {
   given.reload();
   attention.value?.reload();
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(reload);
 
 const people = createResource({
   url: "helpdesk.tasky.api.get_users",
@@ -664,6 +673,14 @@ watch(viewUser, (user) => {
   });
   reload();
 });
+
+// a link to someone's work, while this page is open (Copilot's answers)
+watch(
+  () => route.query.user,
+  (user) => {
+    if (route.name === "MyWork") viewUser.value = (user as string) || "";
+  }
+);
 
 const tabs = computed<{ key: Tab; label: string; icon?: Component }[]>(() => [
   { key: "all", label: __("All") },
@@ -894,6 +911,24 @@ const groups = computed(() => {
     ...GROUP_META.value[key],
     items: byGroup.get(key)!,
   }));
+});
+
+/** Recurring work, seen before its first task is made. */
+const upcoming = computed<UpcomingWork[]>(() =>
+  ["all", "task"].includes(activeTab.value)
+    ? (work.data as MyWork | undefined)?.upcoming ?? []
+    : []
+);
+
+// what comes by itself stands after the work due within the week
+const sections = computed(() => {
+  const soon = groups.value.filter((g) =>
+    ["overdue", "today", "week"].includes(g.key)
+  );
+  const rest = groups.value.filter((g) => !soon.includes(g));
+  return upcoming.value.length
+    ? [...soon, { key: "upcoming" as const }, ...rest]
+    : groups.value;
 });
 
 const emptyState = computed(() => {

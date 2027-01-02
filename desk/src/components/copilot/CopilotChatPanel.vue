@@ -383,7 +383,7 @@ async function send() {
   const names = files.value.map((f) => f.name);
   draft.value = "";
   files.value = [];
-  await store.send(text, names, pageTicket.value);
+  await store.send(text, names, pageTicket.value, route.fullPath);
 }
 
 /** an answer as plain text, as it is read on the card */

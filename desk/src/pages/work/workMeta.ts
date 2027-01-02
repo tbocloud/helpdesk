@@ -1,8 +1,5 @@
 import type { TaskPullRequest } from "@/pages/tasky/pullRequestMeta";
-import {
-  taskStatusMeta,
-  type AssignmentState,
-} from "@/pages/tasky/taskMeta";
+import { taskStatusMeta, type AssignmentState } from "@/pages/tasky/taskMeta";
 import { __ } from "@/translation";
 import { dayjs } from "frappe-ui";
 
@@ -54,6 +51,19 @@ export interface WorkItem {
   given_to?: string[];
   /** My Work, the viewer's own tasks: given to them since they last opened it. */
   assignment_state?: AssignmentState | null;
+}
+
+/** Recurring work that is theirs: its next task comes on `next_create_on`. */
+export interface UpcomingWork {
+  name: string;
+  subject: string;
+  project: string;
+  project_name?: string | null;
+  /** in words: "Every week on Monday" */
+  schedule: string;
+  next_create_on: string;
+  next_due_date?: string | null;
+  is_key: boolean;
 }
 
 export function isAtRisk(item: WorkItem) {
@@ -173,7 +183,7 @@ export const DUE_GROUPS = [
   "on_hold",
   "review",
 ] as const;
-export type DueGroup = (typeof DUE_GROUPS)[number];
+export type DueGroup = typeof DUE_GROUPS[number];
 
 /**
  * Where an open item sits on My Work. Held and in-review tasks wait on someone,

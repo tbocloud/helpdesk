@@ -105,6 +105,11 @@ The list shows one of (`_state` in `helpdesk/api/recurring_tasks.py`):
   leads of the project; not on a task a schedule created): opens the dialog prefilled from
   the task (name, description, category, priority, estimate, its assignee if on the team,
   key task; monthly on the task's due day, starting from that date or today).
+- **My Work → Coming up** (`work/components/ComingUp.vue`; `get_upcoming`): the active schedules
+  that make the person's tasks, from the day they are set up: the schedule in words, when the
+  next task comes and is due; a row opens the project's Recurring tab. On the All and Tasks
+  tabs. Someone else's are shown only for projects whose every task the viewer sees; paused
+  schedules and closed projects are left out.
 - **A created task's panel** says "Created by a recurring schedule" and links to the tab.
 - Labels, tones and icons of the states: `desk/src/pages/tasky/recurringMeta.ts`.
 

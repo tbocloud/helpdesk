@@ -423,6 +423,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { errorText } from "@/utils";
 import { useAuthStore } from "@/stores/auth";
 import { loadErrorMessage } from "./taskMeta";
@@ -650,4 +651,7 @@ function onChecklistAddTask() {
   showChecklistModal.value = false;
   nav.value?.openNewTask();
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(reloadAll);
 </script>

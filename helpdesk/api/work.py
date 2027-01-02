@@ -19,6 +19,7 @@ from frappe.utils import (
     nowdate,
 )
 
+from helpdesk.api.recurring_tasks import get_upcoming
 from helpdesk.company_roles import ticked, ticked_company, ticked_people
 from helpdesk.content_team import (
     DM_COORDINATOR_ROLE,
@@ -417,6 +418,7 @@ def get_my_work(user: str | None = None) -> dict:
     return {
         "items": items,
         "done": done,
+        "upcoming": get_upcoming(user),
         "counts": {
             "total": len(items),
             "overdue": sum(i["is_overdue"] for i in items),
@@ -476,15 +478,21 @@ def _work_owner(user: str | None) -> str:
     user = (user or "").strip() or viewer
     if user == viewer:
         return user
-    allowed = can_see_team(viewer) and (
-        is_tasky_admin(viewer) or user in _team_members(viewer, None)
-    )
-    if not allowed:
+    if not may_see_work(user):
         frappe.throw(
             _("You can only see the work of people on your projects."),
             frappe.PermissionError,
         )
     return user
+
+
+def may_see_work(user: str) -> bool:
+    """Whether the current user may open `user`'s My Work."""
+    viewer = frappe.session.user
+    return user == viewer or bool(
+        can_see_team(viewer)
+        and (is_tasky_admin(viewer) or user in _team_members(viewer, None))
+    )
 
 
 def given_out_query(assigner: str):

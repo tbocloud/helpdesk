@@ -348,12 +348,13 @@ def receive(
     text: str,
     files: list[str] | None = None,
     on_page: str | None = None,
+    page: str | None = None,
 ) -> list[dict]:
     """A person's message: read what they want and answer, or propose an action to confirm.
 
     `files` are File names the channel already saved (private, attached to the incoming message's
     chat); they go to a ticket only when the person confirms new work. `on_page` is the ticket open
-    beside the panel."""
+    beside the panel, `page` the address of the Helpdesk page there."""
     from helpdesk.copilot import colleague, person_memory, suspicious
 
     check_rate(user)
@@ -419,7 +420,7 @@ def receive(
             intent["ticket"] = guessed
     page_ticket = _ticket_on_page(user, on_page)
     replies = handle(
-        user, channel, chat, intent, text, files or [], memory, page_ticket
+        user, channel, chat, intent, text, files or [], memory, page_ticket, page
     )
     cost += intent.pop("lookup_cost", 0.0)
     # the replies that only ask which one, and the messages not understood, go on the board's list
@@ -812,7 +813,14 @@ def read_intent(
 
 
 def look_up(
-    user: str, channel: str, chat, intent: dict, text: str, memory: str, ticket
+    user: str,
+    channel: str,
+    chat,
+    intent: dict,
+    text: str,
+    memory: str,
+    ticket,
+    page=None,
 ) -> list[dict] | None:
     """The answer from the site's own records (lookup.py); None when Copilot can't look here."""
     from helpdesk.copilot import lookup
@@ -827,6 +835,7 @@ def look_up(
         memory,
         earlier_lines(chat, lookup.MAX_EARLIER),
         ticket,
+        page,
     )
     # the reply is written already: colleague.personalize leaves it as it is
     intent["intent"] = "lookup"
@@ -842,6 +851,7 @@ def handle(
     files: list[str],
     memory: str = "",
     page_ticket: str | None = None,
+    page: str | None = None,
 ) -> list[dict]:
     kind = intent.get("intent")
     if intent.get("error"):
@@ -855,7 +865,7 @@ def handle(
         ]
     # nothing is "not understood" before the look at the records has read it with the whole chat
     if kind == "lookup" or (kind == "unclear" and not files):
-        found = look_up(user, channel, chat, intent, text, memory, page_ticket)
+        found = look_up(user, channel, chat, intent, text, memory, page_ticket, page)
         if found is not None:
             return found
         kind = intent["intent"] = "unclear"

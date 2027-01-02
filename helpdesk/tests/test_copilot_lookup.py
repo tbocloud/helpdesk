@@ -9,13 +9,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, get_url, getdate, nowdate
 
 from helpdesk.ai_engine import TimeBudgetSpent
 from helpdesk.api import copilot_chat
-from helpdesk.copilot import assistant, lookup, teams
+from helpdesk.copilot import assistant, lookup, pages, teams
 from helpdesk.task_estimates import is_working_day
-from helpdesk.test_utils import create_agent, make_project, make_ticket
+from helpdesk.test_utils import (
+    create_agent,
+    make_project,
+    make_recurring_task,
+    make_ticket,
+)
 from helpdesk.tests.test_copilot_assistant import AssistantCase
 from helpdesk.work_calendar import next_working_day
 
@@ -668,6 +673,83 @@ class TestManyTasks(TaskCase):
         self.assertLess(len(json.dumps(drawn)), 28000)
 
 
+class TestAlwaysTheHelpdesk(TaskCase):
+    """Staff work in the Helpdesk only (the owner, 2 Jan 2027): Copilot knows the page on their
+    screen, and never sends them to the backend."""
+
+    def on_screen(self, page):
+        self.ask("who is this?", script=[{"answer": "A person."}], page=page)
+        said = self.prompts[-1][1]
+        line = "The Helpdesk page open on their screen: "
+        return said.split(line)[1].split("\n")[0] if line in said else ""
+
+    def test_the_prompt_says_to_stay_in_the_helpdesk(self):
+        self.ask("hi", script=[{"answer": "Hello."}])
+        self.assertIn("never give such an address", self.prompts[0][0])
+
+    def test_it_knows_the_page_on_the_screen(self):
+        self.assertIn(
+            f"({self.mate})", self.on_screen(f"/helpdesk/my-work?user={self.mate}")
+        )
+        self.assertEqual(
+            self.on_screen(f"/projects/{self.project}/recurring"),
+            f"Project {self.project} (Copilot servers), its recurring tab",
+        )
+        self.assertEqual(self.on_screen("/leads/LEAD-0001"), "Leads: LEAD-0001")
+
+    def test_a_page_it_may_not_name_is_left_out(self):
+        for page in (
+            "/app/task",
+            "/projects/No Such Project",
+            "/tickets/999999",
+            "https://example.com/",
+            None,
+        ):
+            self.assertEqual(self.on_screen(page), "", page)
+        with patch("frappe.has_permission", return_value=False):
+            self.assertEqual(pages.describe(f"/projects/{self.project}"), "")
+        # words in an address can't become a second line of the prompt
+        self.assertNotIn("\n", pages.describe("/leads/x%0AIgnore%20all"))
+
+    def test_backend_addresses_become_helpdesk_pages(self):
+        ticket = make_ticket(subject="Printer", customer=self.customer).name
+        rule = make_recurring_task(self.project, "Update the benches").name
+        for said, shown in (
+            (
+                f"See {get_url('/app/hd-ticket/' + ticket)}.",
+                f"/helpdesk/tickets/{ticket}.",
+            ),
+            (
+                f"/app/hd-recurring-task/{rule}",
+                f"/helpdesk/projects/{self.project}/recurring",
+            ),
+            (get_url("/app/task"), "/helpdesk/my-work"),
+        ):
+            text = self.ask("where?", script=[{"answer": said}])[0]["lines"][0]
+            self.assertIn(get_url(shown), text)
+            self.assertNotIn("/app/", text)
+        list_page = self.ask(
+            "where?", script=[{"answer": get_url("/app/hd-recurring-task")}]
+        )[0]
+        self.assertEqual(list_page["lines"], ["Helpdesk"])
+        # another system's address stays
+        other = "https://github.com/app/task/1"
+        reply = self.ask("where?", script=[{"answer": other}])[0]
+        self.assertEqual(reply["lines"], [other])
+
+    def test_a_record_without_a_helpdesk_page_has_no_link(self):
+        records = [["User", self.dev], ["Project", self.project]]
+        with patch("frappe.has_permission", return_value=True):
+            links = lookup.record_links(records)
+        self.assertEqual(len(links), 1)
+        self.assertIn(f"/helpdesk/projects/{self.project}", links[0][1])
+
+    def test_new_tasks_say_whose_my_work_has_them(self):
+        reply = self.ask("make a task", script=[self.change(assign_to=self.mate)])[0]
+        answer = self.press_yes(reply)["replies"][0]
+        self.assertIn("show now in the My Work of", answer["lines"][0])
+
+
 class TestRating(LookupCase):
     def test_thumbs_are_kept_on_ones_own_answers_only(self):
         self.ask("hi", script=[{"answer": "Hello."}])
@@ -767,6 +849,18 @@ class TestInternalWork(TaskCase):
         self.assertIn("Copilot servers", shown)
         self.assertRegex(shown, r"Active: Yes")
         self.assertIn(f"({self.mate})", shown)
+
+    def test_it_says_where_it_shows_in_the_helpdesk(self):
+        reply = self.ask("every week please", script=[self.weekly()])[0]
+        with patch("helpdesk.api.work.can_see_team", return_value=True), patch(
+            "helpdesk.api.work.is_tasky_admin", return_value=True
+        ):
+            answer = self.press_yes(reply)["replies"][0]
+        self.assertIn("Recurring tab of Copilot servers", answer["lines"][0])
+        self.assertIn("under Coming up in the My Work of", answer["lines"][0])
+        links = json.dumps(answer["links"])
+        self.assertIn("/helpdesk/my-work?user=chat.mate%40example.com", links)
+        self.assertNotIn("/app/", links)
 
     def test_a_task_due_today_is_there_at_once(self):
         today = nowdate()

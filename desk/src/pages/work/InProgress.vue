@@ -274,6 +274,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { Link } from "@/components";
 import { useListUpdate } from "@/composables/realtime";
 import LayoutHeader from "@/components/LayoutHeader.vue";
@@ -606,4 +607,7 @@ function openPost(post: InProgressPost) {
   };
   postOpen.value = true;
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => resource.reload());
 </script>

@@ -458,6 +458,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { errorText } from "@/utils";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import { __ } from "@/translation";
@@ -737,4 +738,7 @@ const estimateDates = createResource({
 });
 
 onBeforeUnmount(clearReloadTimers);
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(reload);
 </script>

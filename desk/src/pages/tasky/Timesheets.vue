@@ -687,6 +687,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SectionCard from "@/components/SectionCard.vue";
 import PersonAvatar from "@/components/PersonAvatar.vue";
@@ -1274,4 +1275,7 @@ function formatHours(h: number | string | null | undefined) {
 function formatDate(d: string) {
   return d ? dayjs(d).format("D MMM") : "—";
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(reload);
 </script>

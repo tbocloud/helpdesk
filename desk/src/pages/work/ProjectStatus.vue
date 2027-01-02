@@ -371,6 +371,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import AmcStatusBadge from "@/components/AmcStatusBadge.vue";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import SectionCard from "@/components/SectionCard.vue";
@@ -527,4 +528,7 @@ function printReport() {
   });
   window.print();
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => report.reload());
 </script>
