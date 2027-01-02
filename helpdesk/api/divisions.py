@@ -228,8 +228,12 @@ def save_division(values: dict | str, name: str | None = None) -> dict:
     if doc.erp_company != company_before:
         problems = doc.apply_erp_roles()
         if company_before:
+            # the role's other ERP roles go too, unless a company still on the ERP site
+            # gives them: with no company limit left they would open every company's books
             problems += doc.revoke_erp_access(
-                {m.user: None for m in doc.members}, company_before
+                {m.user: None for m in doc.members},
+                company_before,
+                lost_others={m.user: doc.erp_roles_of(m) for m in doc.members},
             )
     elif doc.division_admin != admin_before:
         problems = doc.apply_erp_roles([doc.division_admin])

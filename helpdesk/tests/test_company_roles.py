@@ -231,6 +231,14 @@ class TestERPSiteRoles(CompanyRolesCase):
         self.give_ann("Employee")
         self.assertEqual(self.erp_roles(ANN), set())
 
+    def test_a_company_taken_off_the_erp_site_takes_them_back(self):
+        self.give_ann("Accountant")
+        divisions_api.save_division({"erp_company": "ERP India"}, "IND")
+        self.assertEqual(self.erp_roles(ANN), self.ACCOUNTS, "the new one gives them")
+        result = divisions_api.save_division({"erp_company": None}, "IND")
+        self.assertEqual(result["erp_problems"], [])
+        self.assertEqual(self.erp_roles(ANN), set())
+
     def test_one_another_role_still_gives_stays(self):
         auditor = roles_api.save_role(
             "KSA", "Auditor", {"home": {"open": 1}}, erp_roles=["Accounts User"]

@@ -304,8 +304,11 @@ the line between companies.
   - someone left in **no company** loses both Sales Manager and Sales User there: with no User
     Permission on Company the site would show them every company's records. This also takes
     roles they had on the site before the hub gave them, and so their leads there.
-    A changed ERP company takes no role away. What couldn't be done is listed like a save's
-    problems (a deleted company's in its toast).
+  - the **other ERP roles** their company role gave (an Accountant's) go, unless a company
+    role they still have in a company on the ERP site gives them. So another ERP company takes
+    none away, and a cleared one takes them all.
+
+  What couldn't be done is listed like a save's problems (a deleted company's in its toast).
 - **What can't be done is shown, not hidden:** the save goes through and the People section lists
   each person the site couldn't set (no enabled user there for a sales role; a Role Profile that
   puts a role back; the site unreachable). Members without a sales role and without a user there
