@@ -343,6 +343,12 @@ function messageRow(r: Row): InboxRow {
       r.state === "AI talking"
         ? __("The AI")
         : names(r.assignees) || __("Nobody yet"),
+    holder:
+      r.state === "AI talking"
+        ? "ai"
+        : r.assignees?.length
+        ? "person"
+        : "nobody",
     flag: flagOf(r),
   };
 }
@@ -371,6 +377,7 @@ function erpRow(r: ErpRow): InboxRow {
     group: view.value === "answer" ? "waiting" : "",
     about: __("ERP support"),
     people: names(r.assignees) || r.user,
+    holder: r.assignees?.length ? "person" : "",
     flag: r.asked_for_person ? __("Asked for a person") : "",
   };
 }

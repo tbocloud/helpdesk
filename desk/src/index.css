@@ -1,6 +1,7 @@
 @import "frappe-ui/style.css";
 @import "frappe-ui/editor-style.css";
 @import "./theme.css";
+@import "./paper.css";
 
 @tailwind base;
 @tailwind components;

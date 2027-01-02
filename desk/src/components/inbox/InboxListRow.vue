@@ -1,8 +1,8 @@
 <template>
   <button
     type="button"
-    class="flex w-full gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-surface-gray-2"
-    :class="{ 'inbox-row-open': open }"
+    class="flex w-full gap-3 px-2 py-2.5 text-left transition-colors hover:bg-surface-gray-2"
+    :class="open ? 'chosen-cell inbox-row-open' : 'rounded-lg'"
     :aria-current="open ? 'true' : undefined"
   >
     <InboxAvatar
@@ -19,7 +19,7 @@
         >
         <span
           v-if="row.unread"
-          class="size-2 shrink-0 self-center rounded-full inbox-unread"
+          class="size-2 shrink-0 self-center rounded-full bg-brand"
           role="img"
           :aria-label="__('Unread')"
         />
@@ -38,10 +38,14 @@
       <span class="block truncate text-p-sm text-ink-gray-7">{{
         row.preview || "—"
       }}</span>
-      <span class="flex items-center gap-1.5 text-xs text-ink-gray-6">
-        <span class="truncate">{{
-          [row.about || row.channel, row.people].filter(Boolean).join(" · ")
-        }}</span>
+      <span class="mt-0.5 flex items-center gap-1.5 text-xs text-ink-gray-6">
+        <span
+          v-if="row.holder"
+          class="truncate rounded-[4px] px-1.5 font-medium leading-[18px]"
+          :class="HOLDER_CLASSES[row.holder]"
+          >{{ row.people }}</span
+        >
+        <span class="truncate">{{ words }}</span>
         <span
           v-if="row.flag"
           class="ml-auto shrink-0 font-medium text-ink-gray-8"
@@ -61,6 +65,19 @@ import { leftLabel, minutesLeft, urgencyOf, type InboxRow } from "./inbox";
 
 const props = defineProps<{ row: InboxRow; open: boolean }>();
 
+// who has the chat, as a small tag: orange for a person, blue for the AI
+const HOLDER_CLASSES = {
+  person: "bg-[color:var(--human-soft)] text-[color:var(--human)]",
+  ai: "bg-brand-soft text-brand-ink",
+  nobody: "text-danger ring-1 ring-inset ring-danger",
+};
+
+const words = computed(() =>
+  [props.row.about || props.row.channel, !props.row.holder && props.row.people]
+    .filter(Boolean)
+    .join(" · ")
+);
+
 // how long is left while it waits for us; else when the last message came
 const left = computed(() =>
   props.row.group && props.row.group !== "over"
@@ -78,24 +95,7 @@ const timeClass = computed(() => {
 </script>
 
 <style>
-.inbox-unread {
-  background: #1a6680;
-}
-[data-theme="dark"] .inbox-unread {
-  background: #6bb5d0;
-}
-.inbox-row-open,
-.inbox-row-open:hover {
-  background: #e8f2f5;
-}
 .inbox-row-open .inbox-channel {
-  border-color: #e8f2f5;
-}
-[data-theme="dark"] .inbox-row-open,
-[data-theme="dark"] .inbox-row-open:hover {
-  background: #132c3a;
-}
-[data-theme="dark"] .inbox-row-open .inbox-channel {
-  border-color: #132c3a;
+  border-color: var(--brand-soft);
 }
 </style>

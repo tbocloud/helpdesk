@@ -218,6 +218,7 @@ function inboxRow(r: Row): InboxRow {
     group: "",
     about: r.user,
     people: people || (r.ticket ? __("Ticket #{0}", r.ticket) : ""),
+    holder: people ? "person" : "",
     flag: r.asked_for_person ? __("Asked for a person") : stateLabel(r.state),
   };
 }
