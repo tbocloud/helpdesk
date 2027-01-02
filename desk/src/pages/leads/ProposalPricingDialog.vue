@@ -107,6 +107,8 @@
           <FormControl
             v-model="line.description"
             class="col-span-2 sm:col-span-5"
+            type="textarea"
+            :rows="3"
             :label="__('Description (optional)')"
           />
         </div>
