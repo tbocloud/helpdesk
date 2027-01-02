@@ -287,6 +287,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import LayoutHeader from "@/components/LayoutHeader.vue";
 import StatTile from "@/components/StatTile.vue";
 import ViewTabs from "@/components/ViewTabs.vue";
@@ -538,4 +539,7 @@ function openTask(task: Task) {
   task.assignment_state = null;
   selectedTask.value = task;
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => tasks.reload());
 </script>

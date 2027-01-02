@@ -161,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { __ } from "@/translation";
 import { Button, createResource, dayjs } from "frappe-ui";
 import { computed, watch } from "vue";
@@ -235,4 +236,7 @@ const groups = computed(() => {
   }
   return out;
 });
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => tasks.reload());
 </script>

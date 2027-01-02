@@ -81,6 +81,44 @@ def get_recurring_tasks(project: str) -> dict:
     }
 
 
+def get_upcoming(user: str) -> list[dict]:
+    """The active schedules that make `user`'s tasks, the next one first (My Work's Coming up): a
+    recurring task is seen from the day it is set up, not from its first task. Of someone else's,
+    only those in projects whose every task the viewer sees."""
+    viewer = frappe.session.user
+    rules = frappe.qb.get_query(
+        RECURRING_TASK,
+        fields=["project", *(f for f in LIST_FIELDS if f != "description")],
+        filters={
+            "assignee": user,
+            "is_active": 1,
+            "next_create_on": ("is", "set"),
+        },
+        order_by="next_create_on asc, next_due_date asc, creation asc",
+    ).run(as_dict=True)
+    projects = {
+        project: frappe.db.get_value(
+            "Project", project, ["project_name", "status"], as_dict=True
+        )
+        for project in {r.project for r in rules}
+        if user == viewer or sees_all_tasks(project)
+    }
+    return [
+        {
+            "name": r.name,
+            "subject": r.subject,
+            "project": r.project,
+            "project_name": projects[r.project].project_name,
+            "schedule": describe(r),
+            "next_create_on": r.next_create_on,
+            "next_due_date": r.next_due_date,
+            "is_key": bool(r.is_key),
+        }
+        for r in rules
+        if projects.get(r.project) and projects[r.project].status not in CLOSED_PROJECT
+    ]
+
+
 @frappe.whitelist()
 def get_recurring_task_form(project: str, task: str | None = None) -> dict:
     """The project's active team for the assignee, and with `task`, values copied from it

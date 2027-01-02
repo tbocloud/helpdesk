@@ -107,6 +107,7 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     text: string;
     files: string[];
     ticket: string;
+    page: string;
     failed: boolean;
   } | null>(null);
   const steps = ref<CopilotStep[]>([]);
@@ -129,6 +130,10 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     onError: () => {},
   });
 
+  /** goes up when a button pressed in the panel was carried out: the page beside it loads again
+   * (composables/copilotChanges.ts) */
+  const changed = ref(0);
+
   async function call(url: string, params: Record<string, unknown>) {
     busy.value = true;
     try {
@@ -138,6 +143,7 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
       );
       apply(data);
       pending.value = null;
+      return true;
     } catch (error: any) {
       // a message says so under itself, with Try again; a pressed button has only the toast
       if (pending.value) pending.value.failed = true;
@@ -150,20 +156,22 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     }
   }
 
-  /** `ticket`: the one open on the page, for a message that names none */
-  function send(message: string, files: string[], ticket = "") {
-    pending.value = { text: message, files, ticket, failed: false };
+  /** `ticket`: the one open on the page, for a message that names none; `page`: its address,
+   * so that "this page" and "here" have a meaning */
+  function send(message: string, files: string[], ticket = "", page = "") {
+    pending.value = { text: message, files, ticket, page, failed: false };
     steps.value = [{ now: __("Reading your message") }];
     return call("helpdesk.api.copilot_chat.send", {
       message,
       files: JSON.stringify(files),
       ticket,
+      page,
     });
   }
 
   function retry() {
     const last = pending.value;
-    if (last) return send(last.text, last.files, last.ticket);
+    if (last) return send(last.text, last.files, last.ticket, last.page);
   }
 
   async function rate(message: string, rating: CopilotRating, note = "") {
@@ -183,18 +191,19 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     }
   }
 
-  function press(
+  async function press(
     cardMessage: string,
     verb: string,
     data: Record<string, unknown>,
     inputs: Record<string, string>
   ) {
-    return call("helpdesk.api.copilot_chat.press", {
+    const done = await call("helpdesk.api.copilot_chat.press", {
       verb,
       data: JSON.stringify(data),
       inputs: JSON.stringify(inputs),
       card_message: cardMessage,
     });
+    if (done) changed.value++;
   }
 
   function showDecision(decision: { kind: string; name: string }) {
@@ -238,6 +247,7 @@ export const useCopilotChatStore = defineStore("copilotChat", () => {
     pending,
     steps,
     working,
+    changed,
     composed,
     compose,
     toggle,

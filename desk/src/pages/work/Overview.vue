@@ -368,6 +368,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { INK, type Tone } from "@/components/tone";
 import { Link } from "@/components";
 import { useListUpdate } from "@/composables/realtime";
@@ -660,4 +661,7 @@ const activeTile = computed(() => tiles.value[activeBucket.value]);
 const visibleItems = computed<WorkItem[]>(
   () => data.value?.buckets?.[activeBucket.value] ?? []
 );
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => overview.reload());
 </script>

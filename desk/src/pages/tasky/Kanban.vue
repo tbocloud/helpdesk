@@ -636,6 +636,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopilotChanges } from "@/composables/copilotChanges";
 import { errorText } from "@/utils";
 import { useAuthStore } from "@/stores/auth";
 import { __ } from "@/translation";
@@ -1385,4 +1386,7 @@ function moveToColumn(task: Task, newStatus: string, insertAt: number = -1) {
     columnTasks.value[newStatus].push(task);
   }
 }
+
+// a Yes in the Copilot panel made or changed something
+useCopilotChanges(() => kanban.reload());
 </script>
