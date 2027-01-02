@@ -10,9 +10,16 @@ reply). It shows only what Messages and Customer chats show the same person.
 
 import frappe
 from frappe import _
-from frappe.utils import cint, escape_html, get_datetime, get_fullname, now_datetime
+from frappe.utils import (
+    cint,
+    escape_html,
+    get_datetime,
+    get_fullname,
+    get_time,
+    now_datetime,
+)
 
-from helpdesk import chat_messages, inbox_purposes
+from helpdesk import chat_messages, chat_watch, inbox_purposes
 from helpdesk.api import customer_chats, messages
 from helpdesk.escalations import CLOSE_AT_MOST, MAX_NOTE, OUTCOMES
 from helpdesk.utils import agent_only
@@ -74,6 +81,7 @@ def _chats() -> tuple[list[dict], bool]:
                 "channel": row["channel"],
                 "channel_key": row["channel_key"],
                 "about": row["subject"] or row["purpose"],
+                "purpose": r.purpose or "",
                 "text": row["last_message"],
                 "ticket": row["ticket"],
                 "team": row["team"],
@@ -102,6 +110,7 @@ def _erp_chats() -> list[dict]:
             "channel": _("ERP support"),
             "channel_key": "erp",
             "about": r["title"],
+            "purpose": "",
             "text": r["last_message"],
             "ticket": r["ticket"],
             "team": "",
@@ -259,24 +268,50 @@ def get_people() -> list[dict]:
 
 
 def _notices() -> dict:
-    """Late replies' settings, and whether this person may change them."""
+    """Who watches the chats, who is told of a late reply and when, and whether this person may
+    change it."""
     settings = frappe.get_cached_doc(SETTINGS)
-    person = settings.get("late_person") or ""
+    named = {
+        "watcher": settings.get("chat_watcher") or "",
+        "deputy": settings.get("chat_deputy") or "",
+        "person": settings.get("late_person") or "",
+    }
+    today = chat_watch.watcher(settings)
     return {
+        **named,
+        **{f"{key}_name": _name(user) for key, user in named.items()},
+        "today": today,
+        "today_name": _name(today),
         "target": chat_messages.response_target(settings),
-        "person": person,
-        "person_name": get_fullname(person) if person else "",
         "person_after": max(cint(settings.get("late_person_minutes")), 0),
+        "opens": _clock(settings.get("office_opens")),
+        "closes": _clock(settings.get("office_closes")),
         "can_change": bool(frappe.has_permission(SETTINGS, "write")),
     }
+
+
+def _name(user: str) -> str:
+    return get_fullname(user) if user else ""
+
+
+def _clock(value) -> str:
+    """ "09:30", or "" when no time is set."""
+    return get_time(value).strftime("%H:%M") if value not in (None, "") else ""
 
 
 @frappe.whitelist(methods=["POST"])
 @agent_only
 def save_notices(
-    target: int | str, person: str = "", person_after: int | str = 0
+    target: int | str,
+    person: str = "",
+    person_after: int | str = 0,
+    watcher: str | None = None,
+    deputy: str | None = None,
+    opens: str | None = None,
+    closes: str | None = None,
 ) -> dict:
-    """After how many minutes the people with a chat are told, and the person after them."""
+    """After how many minutes the people with a chat are told, and the person after them; who
+    watches the chats nobody has, and the office's hours. What isn't sent (None) stays."""
     frappe.has_permission(SETTINGS, "write", throw=True)
     target, after = cint(target), cint(person_after)
     if not 0 <= target <= DAY_MINUTES or not 0 <= after <= DAY_MINUTES:
@@ -287,11 +322,31 @@ def save_notices(
         frappe.throw(
             _("The second person is told later than the people who have the chat.")
         )
-    if person and not chat_messages.can_use(person):
-        frappe.throw(_("{0} doesn't work in Messages.").format(get_fullname(person)))
     settings = frappe.get_doc(SETTINGS)
-    settings.response_target_minutes = target
-    settings.late_person = person or None
-    settings.late_person_minutes = after
+    if watcher is None:
+        watcher = settings.get("chat_watcher")
+    if deputy is None:
+        deputy = settings.get("chat_deputy")
+    if deputy and not watcher:
+        frappe.throw(_("Choose who watches the chats first."))
+    if deputy and deputy == watcher:
+        frappe.throw(_("Choose someone else for when they are away."))
+    for user in filter(None, (person, watcher, deputy)):
+        if not chat_messages.can_use(user):
+            frappe.throw(_("{0} doesn't work in Messages.").format(get_fullname(user)))
+    settings.update(
+        {
+            "response_target_minutes": target,
+            "late_person": person or None,
+            "late_person_minutes": after,
+            "chat_watcher": watcher or None,
+            "chat_deputy": deputy or None,
+        }
+    )
+    if opens is not None and closes is not None:
+        # the settings check them: both or neither, and open before close
+        settings.update(
+            {"office_opens": opens or None, "office_closes": closes or None}
+        )
     settings.save()
     return _notices()

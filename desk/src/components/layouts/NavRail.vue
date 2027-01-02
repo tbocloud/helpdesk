@@ -65,6 +65,7 @@
         id="notifications-btn"
         :label="notificationLabel"
         :mobile="mobile"
+        :count="needsMe.count"
         :dot="notificationStore.unread > 0"
         @click="emit('notifications')"
       >
@@ -103,6 +104,7 @@ import BrandLogo from "@/components/BrandLogo.vue";
 import { showSettingsModal } from "@/components/Settings/settingsModal";
 import { useAuthStore } from "@/stores/auth";
 import { useCopilotChatStore } from "@/stores/copilotChat";
+import { useNeedsMeStore } from "@/stores/needsMe";
 import { useNotificationStore } from "@/stores/notification";
 import { useSidebarStore } from "@/stores/sidebar";
 import { __ } from "@/translation";
@@ -138,12 +140,12 @@ useSlidingPill(list, pill, "area");
 
 const authStore = useAuthStore();
 const copilotChat = useCopilotChatStore();
+const needsMe = useNeedsMeStore();
 const notificationStore = useNotificationStore();
 const sidebarStore = useSidebarStore();
 
-const notificationLabel = computed(() =>
-  notificationStore.unread
-    ? __("Notifications ({0} unread)", String(notificationStore.unread))
-    : __("Notifications")
-);
+const notificationLabel = computed(() => {
+  if (needsMe.count) return __("Needs me ({0})", String(needsMe.count));
+  return notificationStore.unread ? __("Needs me (news)") : __("Needs me");
+});
 </script>

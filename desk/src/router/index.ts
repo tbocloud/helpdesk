@@ -88,6 +88,13 @@ const portalRoutes = [
       parent: "TicketsAgent",
     },
   },
+  // everyone: what waits for them, and the news (docs/needs-me.md)
+  {
+    path: "/needs-me",
+    name: "NeedsMe",
+    component: () => import("@/pages/needs-me/NeedsMe.vue"),
+  },
+  // every notice, read ones too
   {
     path: "/notifications",
     name: "Notifications",

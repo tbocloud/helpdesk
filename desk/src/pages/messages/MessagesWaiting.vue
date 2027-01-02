@@ -42,9 +42,6 @@
         <LateNoticesBar
           v-if="data.notices"
           :notices="data.notices"
-          :people="people"
-          :loading-people="loadingPeople"
-          @people="loadPeople"
           @saved="saved"
         />
         <div

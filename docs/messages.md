@@ -1803,15 +1803,15 @@ They go the way *Given to you* goes: the helpdesk bell, and Teams or an email as
 
 | Notice | When | Who is told |
 | --- | --- | --- |
-| Late | the customer has waited longer than the **Response target** | the people who have the chat; with nobody on it, its team's people working today, else the front desk's |
+| Late | the customer has waited longer than the **Response target** | the people who have the chat; with nobody on it, whoever watches the chats ([Needs me](needs-me.md)), else its team's people working today, else the front desk's |
 | Still late | the customer has waited longer than **Tell that person after (minutes)** too | the person to tell when late, once per wait |
 | Closing | the reply window closes within **Tell before the window closes (hours)** | the same people, and the person to tell when late |
 
 - **Settings.** *HD Chatwoot Settings*: *Response target*, *Tell before the window closes (hours)* and *Person to tell
   when a reply is late*. An *HD Inbox Purpose* can name its own person. Each notice is off while its number is 0, as both
   are at first.
-- The first and the third are also set on *Waiting for a reply*, below, by whoever may change the settings (System
-  Managers).
+- The response target, the person to tell, who watches the chats and the office's hours are also set on *Waiting for a
+  reply*, below, and on [Needs me](needs-me.md), by whoever may change the settings (System Managers).
 - **Only in office hours** (the office's hours in the settings, else the default SLA's; not on holidays). A message that
   came while the office was closed counts from its next opening.
 - **Closing while the office is shut:** when the time to tell falls outside office hours, it goes in the last half hour

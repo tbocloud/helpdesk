@@ -138,7 +138,7 @@ function selectArea(areaId: string) {
 // The Notifications panel's click-outside handler ignores #notifications-btn,
 // so this button's own click stays the single owner of open/close.
 function openNotifications() {
-  if (props.mobile) router.push({ name: "Notifications" });
+  if (props.mobile) router.push({ name: "NeedsMe" });
   else notificationStore.toggle();
 }
 </script>

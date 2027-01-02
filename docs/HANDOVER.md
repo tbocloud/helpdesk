@@ -159,6 +159,7 @@ Each line links to the spec, which is the source of truth for that feature.
 - Overview, In progress, Team, Project status, Summaries, Projects, My Work, Timesheets: [workspace-pages.md](workspace-pages.md)
 - Scoreboard / champions: [team-dashboard.md](team-dashboard.md)
 - Follow-ups, escalation and delegates: [follow-ups.md](follow-ups.md)
+- Needs me, the news and who watches the chats: [needs-me.md](needs-me.md)
 - Async daily stand-up: [standup.md](standup.md)
 - Recurring tasks: [recurring-tasks.md](recurring-tasks.md)
 - AI-written task descriptions and estimates: [ai-task-descriptions.md](ai-task-descriptions.md)
