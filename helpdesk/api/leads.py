@@ -1068,10 +1068,14 @@ def read_department_documents(department: str) -> list[dict]:
         except LeadsError:
             # no table yet, or the API user can't read it: the standard box, and why in the log
             frappe.clear_last_message()
-            frappe.log_error(
-                title=f"Couldn't read the Lead Stages of lead department {department}",
-                message=frappe.get_traceback(),
-            )
+            # it stays so until someone sets the table up: once a day is enough to see it
+            told = f"{CACHE_PREFIX}:lead-stages-unread:{department}"
+            if not frappe.cache.get_value(told):
+                frappe.cache.set_value(told, 1, expires_in_sec=86400)
+                frappe.log_error(
+                    title=f"Couldn't read the Lead Stages of lead department {department}",
+                    message=frappe.get_traceback(),
+                )
             return []
 
     return cached_read(
