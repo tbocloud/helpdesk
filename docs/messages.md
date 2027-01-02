@@ -732,8 +732,14 @@ purpose=…)`, filtered by kinds). Checked as every TBO Chat reply: an answer mu
 (else a person answers), prices only from items that allow them and only where the purpose may give prices, links and
 promises cut (`safe_text`). The details the customer gives are kept on the chat and go on the ticket once all are given.
 
-**It says** (`say`): its first message in a chat starts with the **disclosure**: "Hi, I'm TBO's AI assistant. Type
-*person* at any time to talk to a person." (*The AI's first line*). Each message is kept as the AI's at once.
+**It says** (`say`): its first message in a chat starts with the **disclosure**: "Hi, I'm TBO's AI assistant,
+here for Team Back Office. Type *person* at any time to talk to a person." (*The AI's first line*). Each message is kept as the AI's at once.
+
+**It says who TBO is** (the owner, 2 Jan 2027). A first message that is only "hi" or the like gets the **Welcome
+message** of HD Chatwoot Settings; blank: who TBO is, the services published in Company knowledge, and "What can we
+help you with?". The AI isn't asked for it. Other greetings are the AI's, which always has the "About TBO" items.
+**"person"** before any need is said still hands over at once, and asks for the name, the company and what they need
+(`person_line`), unless the purpose has its own hand-over message.
 
 **It hands over** (`hand_over`) when:
 - the customer types *person* or asks for a person (checked in code, before the AI);

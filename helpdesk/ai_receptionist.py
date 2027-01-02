@@ -612,9 +612,22 @@ def customer_texts(messages: list[dict]) -> list[str]:
 
 # --- phase 34: office hours (decision 6) -----------------------------------------------------------
 
-DISCLOSURE = (
-    "Hi, I'm TBO's AI assistant. Type *person* at any time to talk to a person."
+# in a message that says so itself, the disclosure is not said again before it
+AI_NAME = "TBO's AI assistant"
+DISCLOSURE = "Hi, I'm TBO's AI assistant, here for Team Back Office. Type *person* at any time to talk to a person."
+# "hi" and nothing more: who TBO is, what it does (the company knowledge's services) and a question
+WELCOME = (
+    "Hello, and welcome to Team Back Office (TBO)! I'm TBO's AI assistant.\n\n"
+    "We look after the back-office work of businesses in India, the UAE, Saudi Arabia and the UK:"
 )
+WELCOME_ASKS = "What can we help you with? Tell me in your own words, or type *person* to talk to a colleague."
+WELCOME_SERVICES = 10
+# "person" before they said what it is about: the colleague needs something to start from
+PERSON_ASKS = (
+    "Of course. I'm passing you to a colleague at Team Back Office (TBO), who will reply here.\n\n"
+    "So they can help you straight away, please tell us your name, your company and what you need."
+)
+PERSON_MEANWHILE = "Until then you can ask me about our services and offices."
 OUT_OF_HOURS = "Our team is away now and back {back}."
 HOLDING = "Thanks for your message! A colleague will reply here shortly."
 # the out-of-hours line is said once in a while, not under every reply of the night
@@ -720,6 +733,10 @@ ASKS_FOR_PERSON = re.compile(
     r"(person|human|someone|somebody|agent|staff|representative|executive)\b",
     re.IGNORECASE,
 )
+GREETING = re.compile(
+    r"(hi+|hello+|hey+|hai|hlo|helo|namaste|namaskaram|greetings|good (morning|afternoon|evening|day))"
+    r"( (there|sir|madam|mam|maam|team|tbo|all|dear))*"
+)
 # what is never the AI's to handle: a complaint, a refund, legal matters, a price negotiation
 NEEDS_PERSON = re.compile(
     r"\b(refunds?|complain(t|ts|ed|ing)?|lawyers?|legal|court|sue|consumer forum|fraud|"
@@ -741,7 +758,9 @@ Answer with JSON only:
 How to choose next:
 - answer: a question about TBO that the company knowledge items or articles in the chat's data answer. Answer from
   them alone, in a few sentences, and name what you used in sources.
-- question: ask ONE thing still missing from "Ask for", or what they need, when there is nothing to answer.
+- question: ask ONE thing still missing from "Ask for", or what they need, when there is nothing to answer. To a
+  greeting, or when they don't know TBO, first say in a sentence who TBO is and what it does, from the "About TBO"
+  item, and never only "How can I help you?".
 - handover: the customer asks for a person or is upset; a complaint, a refund, a legal matter or a price
   negotiation; nothing in the chat's data answers their question; you are unsure; or the instructions say so. Your
   text then says a colleague will reply.
@@ -762,8 +781,57 @@ def disclosure(settings) -> str:
 
 
 def asks_for_person(text: str) -> bool:
-    words = " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
-    return words in PERSON_WORDS or bool(ASKS_FOR_PERSON.search(str(text or "")))
+    return plain(text) in PERSON_WORDS or bool(ASKS_FOR_PERSON.search(str(text or "")))
+
+
+def plain(text) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+
+
+def is_greeting(text) -> bool:
+    """ "hi", "Good morning sir!" and nothing more (in English; the AI reads the others)."""
+    return bool(GREETING.fullmatch(plain(text)))
+
+
+def welcome(settings) -> str:
+    """The answer to a first "hi": the setting's words, else who TBO is, the services the company
+    knowledge publishes, and what they need. "" without either: the AI answers then."""
+    if own := (settings.get("ai_welcome") or "").strip():
+        return own
+    from helpdesk import company_knowledge
+
+    services = [
+        row.title
+        for row in frappe.get_all(
+            company_knowledge.ITEM,
+            filters={"kind": "Service", "status": company_knowledge.PUBLISHED},
+            fields=["title", "valid_to"],
+            order_by="name asc",
+        )
+        if not company_knowledge.expired(row.valid_to)
+    ][:WELCOME_SERVICES]
+    if not services:
+        return ""
+    listed = "\n".join(f"• {title}" for title in services)
+    return f"{_(WELCOME)}\n{listed}\n\n{_(WELCOME_ASKS)}"
+
+
+def person_line(conversation, purpose) -> str | None:
+    """To "person" before they said what it is about: a colleague comes, and what to tell them.
+    None once they said it, or when the purpose has its own words: the hand-over line then."""
+    if ((purpose or {}).get("handover_message") or "").strip():
+        return None
+    said = [
+        text
+        for text in customer_texts(stored_messages(conversation))
+        if not is_greeting(text) and plain(text) not in PERSON_WORDS
+    ]
+    if said:
+        return None
+    line = _(PERSON_ASKS)
+    if cint(conversation.settings.get("ai_until_person")):
+        line = f"{line} {_(PERSON_MEANWHILE)}"
+    return line
 
 
 def needs_person(text: str) -> bool:
@@ -793,7 +861,7 @@ def say(conversation, text: str):
     if not text:
         return None
     first = not cint(conversation.row.get("disclosed"))
-    if first:
+    if first and AI_NAME not in text:
         text = f"{disclosure(conversation.settings)}\n\n{text}"
     if not within_budget(conversation, MESSENGER_LIMIT_SECONDS):
         return None
@@ -905,7 +973,12 @@ def answer(conversation, message: dict, purpose) -> bool:
     row = conversation.row
     text = message_text(message)
     if asks_for_person(text):
-        return hand_over(conversation, purpose, _("asked for a person"))
+        return hand_over(
+            conversation,
+            purpose,
+            _("asked for a person"),
+            text=person_line(conversation, purpose),
+        )
     if needs_person(text):
         return hand_over(
             conversation, purpose, _("a complaint, refund, legal matter or price")
@@ -925,6 +998,9 @@ def answer(conversation, message: dict, purpose) -> bool:
     if newer_message(conversation, message):
         # a newer message is on its way; its job answers with the fuller chat
         return False
+    if not cint(row.get("disclosed")) and is_greeting(text):
+        if hello := welcome(settings):
+            return say_welcome(conversation, purpose, hello)
     if not within_limits(settings, row):
         # the contact's limit or the month's cap: a person, without an AI message
         return conversation.hand_off()
@@ -1002,6 +1078,21 @@ def answer(conversation, message: dict, purpose) -> bool:
     from helpdesk import inbox_purposes
 
     inbox_purposes.lead_when_ready(conversation)
+    return True
+
+
+def say_welcome(conversation, purpose, text: str) -> bool:
+    """The welcome, without asking the AI (out of hours, with when people are back)."""
+    late = out_of_hours_line(conversation, purpose)
+    if late:
+        text = f"{text}\n\n{late}"
+    if say(conversation, text) is None:
+        return conversation.hand_off()
+    values = {"ai_reply_count": cint(conversation.row.ai_reply_count) + 1}
+    if late:
+        values["out_of_hours_told_at"] = now_datetime()
+    conversation.set_values(values)
+    warn_whatsapp_month(conversation)
     return True
 
 
@@ -1217,9 +1308,26 @@ def knowledge(purpose, customer_text: list[str]) -> list[dict]:
     if (purpose or {}).get("knowledge_purpose") == "Jobs":
         # first, as every vacancy question is about them
         found = [*open_roles(), *found]
+    # who TBO is, always: a chat can't be led by an AI that may not say where it is from
+    known = {a["name"] for a in found}
+    found += [a for a in about_tbo() if a["name"] not in known]
     if not cint((purpose or {}).get("may_give_prices")):
         found = [{**a, "price_allowed": False, "prices": []} for a in found]
     return found
+
+
+def about_tbo() -> list[dict]:
+    from helpdesk import company_knowledge
+
+    names = frappe.get_all(
+        company_knowledge.ITEM,
+        filters={"kind": "About TBO", "status": company_knowledge.PUBLISHED},
+        order_by="name asc",
+        limit=2,
+        pluck="name",
+    )
+    items = [company_knowledge._item_for_reply(name) for name in names]
+    return [item for item in items if item]
 
 
 def open_roles() -> list[dict]:
