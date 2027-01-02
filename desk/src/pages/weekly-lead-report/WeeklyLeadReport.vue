@@ -262,7 +262,7 @@
                         {{ row.quotation }}
                         <template v-if="row.quotation_count > 1">
                           {{
-                            __("(latest of {0})", String(row.quotation_count))
+                            __("(total of {0})", String(row.quotation_count))
                           }}
                         </template>
                       </p>

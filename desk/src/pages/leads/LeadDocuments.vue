@@ -302,6 +302,56 @@
         </div>
       </li>
     </ol>
+    <!-- a client may want several (ERP and digital marketing): the chain follows one, so
+         each is listed here, with its own price -->
+    <div
+      v-if="canAddProposal || liveProposals.length > 1"
+      class="flex flex-wrap items-center gap-2 border-t border-outline-gray-1 px-4 py-2"
+    >
+      <ul
+        v-if="liveProposals.length > 1"
+        role="list"
+        class="flex min-w-0 flex-wrap gap-2"
+        :aria-label="__('Proposals of this lead')"
+      >
+        <li v-for="p in liveProposals" :key="p.name" class="min-w-0 max-w-full">
+          <router-link
+            :to="{
+              name: 'LeadProposal',
+              params: { leadId, proposalId: p.name },
+            }"
+            class="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg border border-outline-gray-2 px-3 text-sm hover:bg-surface-gray-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight sm:min-h-[36px]"
+          >
+            <span class="truncate leading-5 text-ink-gray-8" :title="p.title">{{
+              p.title
+            }}</span>
+            <span
+              v-if="p.price"
+              class="shrink-0 font-mono tabular-nums text-ink-gray-8"
+              >{{ p.price }}</span
+            >
+            <TaskyBadge :label="__(p.status)" :tone="proposalTone(p.status)" />
+          </router-link>
+        </li>
+      </ul>
+      <p v-else class="text-p-sm text-ink-gray-6">
+        {{
+          __(
+            "Needs something else too? Each proposal has its own price, and all count in the lead's value."
+          )
+        }}
+      </p>
+      <Button
+        v-if="canAddProposal"
+        class="ml-auto"
+        :label="__('Add another proposal')"
+        :route="{ name: 'LeadNewProposal', params: { leadId } }"
+      >
+        <template #prefix>
+          <LucidePlus class="size-4" aria-hidden="true" />
+        </template>
+      </Button>
+    </div>
     <!-- a chain started further on: the steps before it, marked not used in one go -->
     <div
       v-if="chain.can_steer && unusedSteps.length"
@@ -402,6 +452,7 @@
 </template>
 
 <script setup lang="ts">
+import { money } from "@/components/invoicing/invoices";
 import TaskyBadge from "@/components/TaskyBadge.vue";
 import { shortDate } from "@/pages/tasky/taskMeta";
 import { useAuthStore } from "@/stores/auth";
@@ -434,6 +485,7 @@ import LucidePlus from "~icons/lucide/plus";
 import LucideSend from "~icons/lucide/send";
 import { attachable, LEAD_FILE_ACCEPT, leadFileUrl } from "./leadFiles";
 import { readBase64 } from "./place";
+import type { LeadQuotation } from "./leads";
 import LeadFilesDialog, { type ViewedFile } from "./LeadFilesDialog.vue";
 import ProposalAcceptedDialog from "./ProposalAcceptedDialog.vue";
 import ProposalSentOutsideDialog from "./ProposalSentOutsideDialog.vue";
@@ -444,6 +496,7 @@ import {
   type DocumentChain,
   type DocumentStep,
   type Proposal,
+  type ProposalRow,
   type ProposalStatus,
   type StepSkipStatus,
 } from "./proposals";
@@ -451,6 +504,9 @@ import {
 const props = defineProps<{
   leadId: string;
   chain?: DocumentChain | null;
+  /** the lead's proposals, every version; only its own page gives them */
+  proposals?: ProposalRow[];
+  quotations?: LeadQuotation[];
   canWrite: boolean;
 }>();
 const emit = defineEmits<{
@@ -582,6 +638,38 @@ useIntervalFn(() => {
   )
     uat.reload();
 }, LIVE_EVERY);
+
+// ---------- several proposals on one lead ----------
+
+/** The latest version of each, with its quotation's total. */
+const liveProposals = computed(() =>
+  (props.proposals ?? [])
+    .filter((p) => p.is_latest)
+    .map((p) => {
+      const quotation = props.quotations?.find(
+        (q) => q.tbo_proposal === p.name
+      );
+      return {
+        ...p,
+        price:
+          quotation?.grand_total && quotation.currency
+            ? money(quotation.grand_total, quotation.currency)
+            : "",
+      };
+    })
+);
+// not while the first is still to make (the primary button), nor over one sent outside:
+// making a proposal clears that record on the ERP site
+const canAddProposal = computed(() => {
+  const step = props.chain?.steps.find((s) => s.document_type === "Proposal");
+  return (
+    props.canWrite &&
+    !props.chain?.blocked &&
+    !!liveProposals.value.length &&
+    !!step?.name &&
+    !step.skipped
+  );
+});
 
 function isNext(step: DocumentStep) {
   return props.chain?.next?.document_type === step.document_type;

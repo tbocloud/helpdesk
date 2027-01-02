@@ -257,6 +257,8 @@
             class="lg:col-span-2"
             :lead-id="leadId"
             :chain="data.documents"
+            :proposals="proposals"
+            :quotations="data.quotations || []"
             :can-write="!!lead?.can_write"
             @changed="detail.reload()"
             @attached="filesVersion++"
@@ -407,11 +409,7 @@
             <LeadQuotations :quotations="data.quotations || []" />
             <LeadProposals
               :lead-id="leadId"
-              :proposals="
-                (data.proposals || []).filter(
-                  (p) => (p.document_type || 'Proposal') === 'Proposal'
-                )
-              "
+              :proposals="proposals"
               :can-write="!!lead?.can_write"
               :blocked="data.documents?.blocked"
             />
@@ -949,6 +947,12 @@ watch(
 
 const data = computed(() => detail.data as LeadDetail | undefined);
 const lead = computed(() => data.value?.lead);
+/** the proposals alone: the documents after them are steps of the chain */
+const proposals = computed(() =>
+  (data.value?.proposals ?? []).filter(
+    (p) => (p.document_type || "Proposal") === "Proposal"
+  )
+);
 
 const leadName = computed(() => lead.value?.lead_name || props.leadId);
 
