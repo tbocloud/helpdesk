@@ -712,11 +712,11 @@
                 class="border-b border-outline-gray-1 align-top"
               >
                 <td class="py-2 pr-2 text-ink-gray-8">
-                  {{
+                  <span class="whitespace-pre-line break-words">{{
                     line.description && line.description !== line.item_name
                       ? line.description
                       : line.item_name || line.item_code
-                  }}
+                  }}</span>
                   <span
                     v-if="line.qty !== 1"
                     class="font-mono tabular-nums text-ink-gray-6"

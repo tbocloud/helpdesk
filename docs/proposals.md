@@ -513,6 +513,9 @@ shows inline and stays on the page.
   Quotation's number as a small staff-only reference linking to its desk form, its status, lines
   and discount, then the **net total, each tax line ("GST 18%") and the grand total**, the same
   figures as the client's Investment section, unsaved changes included (Live price); "No GST on this price…" (VAT for a Gulf company) when it has no taxes.
+  In the pricing dialog a line's **Description** is a text area: Enter starts a new line, and the
+  preview keeps the line breaks. The client's page and PDF keep them too, with a TBO Smart whose
+  `client_document_style.html` does (`td .desc`, `pre-line`); an older one joins the lines.
 - **Changes asked:** a revision the ERP site made because the client asked for changes shows who
   asked, when and their words at the top ("No reason given. Ask the client what to change." when
   they gave none).
