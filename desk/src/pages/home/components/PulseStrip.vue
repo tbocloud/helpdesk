@@ -4,17 +4,19 @@
       <li v-for="chip in shown" :key="chip.key">
         <RouterLink
           :to="chip.to"
-          class="inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
-          :class="CHIP_CLASSES[chip.tone]"
+          class="inline-flex h-9 items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-3.5 text-[13px] text-ink-gray-8 transition-colors hover:border-outline-gray-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-gray-4"
         >
           <component
             :is="chip.icon"
             class="size-4 shrink-0"
+            :class="TONE_INK[chip.tone]"
             aria-hidden="true"
           />
-          <span class="font-mono font-medium tabular-nums">{{
-            chip.value
-          }}</span>
+          <span
+            class="font-mono font-medium tabular-nums"
+            :class="TONE_INK[chip.tone]"
+            >{{ chip.value }}</span
+          >
           <span>{{ chip.label }}</span>
           <span v-if="chip.hint" class="text-ink-gray-5"
             >· {{ chip.hint }}</span
@@ -65,17 +67,13 @@ interface Chip {
   hidden?: boolean;
 }
 
-// full class strings so Tailwind's scanner keeps them
-const CHIP_CLASSES: Record<Tone, string> = {
-  neutral:
-    "border-outline-gray-2 bg-surface-base text-ink-gray-8 hover:border-outline-gray-3",
-  info: "border-transparent bg-info-soft text-info hover:border-outline-gray-3",
-  warning:
-    "border-transparent bg-warning-soft text-warning hover:border-outline-gray-3",
-  success:
-    "border-transparent bg-success-soft text-success hover:border-outline-gray-3",
-  danger:
-    "border-transparent bg-danger-soft text-danger hover:border-outline-gray-3",
+// a quiet chip: its tone is on the icon and the figure only
+const TONE_INK: Record<Tone, string> = {
+  neutral: "text-ink-gray-8",
+  info: "text-info",
+  warning: "text-warning",
+  success: "text-success",
+  danger: "text-danger",
 };
 
 const chips = computed<Chip[]>(() => {

@@ -16,7 +16,7 @@
             <span aria-current="page">{{ __("Assign leads") }}</span>
           </nav>
           <h1
-            class="truncate text-lg font-bold text-ink-gray-9 md:text-[22px] md:leading-[1.25] md:tracking-[-0.01em]"
+            class="truncate text-lg font-bold text-ink-gray-9 md:text-[28px] md:font-semibold md:leading-[34px] md:tracking-[-0.025em]"
           >
             {{ __("Assign leads") }}
           </h1>

@@ -275,6 +275,37 @@ look disagree, this wins:
 - **Type** is half a pixel larger: body 13.5 px, small 13 px, captions 12 px. Buttons are
   semibold.
 
+### The paper look (2027-01-02)
+
+The owner chose the look of univer.ai for the Helpdesk: warm paper, one clear blue, and the chosen
+thing drawn like a chosen spreadsheet cell. It lives in **one file, `desk/src/paper.css`**, imported
+after `theme.css`; where it and the sections above disagree, it wins. To go back to the teal look,
+revert its pull request.
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| `brand` / `brand-hover` | `#2457d6` / `#1b43a8` | `#7aa2ff` / `#9bb9ff` |
+| `brand-soft` | `#e6edfb` | `#1b2747` |
+| `canvas`, menu panel | `#f9f8f7` | `#0b0b12`, `#0f0f17` |
+| rail (light in the light theme) | `#f3f2f0`, icons `#63626b` | `#0b0b12`, icons `#a3a1ae` |
+| `ink-gray-9` / `-8` / `-7` / `-6` | `#16151c` / `#2a2931` / `#48474f` / `#63626b` | `#f9f8f7` / `#e6e4e0` / `#c6c5cd` / `#a3a1ae` |
+| `outline-gray-1` / `-2` / `-3` | `#efedea` / `#e6e4e0` / `#d4d2cd` | `#1e1e29` / `#272733` / `#373745` |
+| `human` on `human-soft` | `#8a5a12` on `#fdf0dc` | `#f2b867` on `#2e2413` |
+
+- **The chosen cell** (`chosen-cell`, and the menu's `nav-pill`): the open menu item and the open
+  chat have a thin blue outline with a small handle in the corner. Only for the one open thing.
+- **Who has a chat**: an orange tag for a person, a blue one for the AI, a red outline for
+  "Nobody yet", always with the name in words.
+- **The sheet**: faint grid lines behind the page's title only, gone before the cards begin.
+- **Cards are quiet**: one thin line, hardly a shadow, no coloured top edge and no glow. A card's
+  colour stays on its icon, figures and bars. Buttons and fields are flatter than on 2026-12-31.
+- **Unchanged**: Geist, the status colours' meanings, the `--cc-*` palette in charts, the chats in
+  their channel's colours, and everything customers get outside the app (the web portal's own pages,
+  mails, PDFs, slides and sheets), which keeps the TBO teal.
+
+WCAG contrast: every text pair passes 4.5:1 in both themes (the lowest, `success` on
+`success-soft`, is 4.68); the focus ring passes 3:1 (3.50 on white, 3.30 on the canvas).
+
 ### The owner's exception: soft status circles (2026-10-10)
 
 The owner asked for the Scoreboard mockup's feel across the app, so a soft tinted circle

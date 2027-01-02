@@ -23,6 +23,8 @@ export type InboxRow = {
   /** small words under the text: what it is about, who has it */
   about: string;
   people: string;
+  /** whose turn it is, for the colour of `people`; empty when the words say something else */
+  holder: "person" | "ai" | "nobody" | "";
   /** what needs a person's eye, at most a word or two */
   flag: string;
 };

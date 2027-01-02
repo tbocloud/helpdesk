@@ -1,0 +1,248 @@
+/*
+ * The paper look (2027-01-02, the owner's choice after univer.ai; docs/ui-guidelines.md §8).
+ *
+ * Warm paper, one clear blue, and the chosen thing drawn like a chosen spreadsheet cell. It
+ * only re-points the tokens of theme.css and quiets its cards, so it comes after theme.css;
+ * a token that isn't here keeps theme.css's value.
+ */
+
+:root:not([data-theme="dark"]) {
+  --brand: #2457d6;
+  --brand-hover: #1b43a8;
+  --brand-soft: #e6edfb;
+  --brand-soft-border: #c5d5f7;
+  --brand-ink: #2457d6;
+  --brand-ink-hover: #1b43a8;
+  --highlight: #c9741a;
+  --success: #157a50;
+  --success-soft: #e2f4ec;
+  --warning: #8a5a12;
+  --warning-soft: #fdf0dc;
+  --warning-panel: #fdf6ea;
+  --warning-border: #f3dcb4;
+  --danger: #bf2c33;
+  --danger-soft: #fbe7e7;
+  --info: #1b43a8;
+  --info-soft: #e6edfb;
+  --hero: #16151c;
+  --hero-muted: #b6b5c0;
+  --hero-track: #2f2e38;
+
+  --surface-canvas: #f9f8f7;
+  --surface-sidebar: #f9f8f7;
+  /* the rail is light here: paper, a shade deeper than the menu beside it */
+  --surface-rail: #f3f2f0;
+  --ink-rail: #63626b;
+  --ink-rail-hover: #16151c;
+  --rail-hover: #e6e4e0;
+  --rail-dot: #2457d6;
+
+  --surface-gray-1: #fbfaf9;
+  --surface-gray-2: #f3f2f0;
+  --surface-gray-3: #efedea;
+  --surface-gray-4: #e6e4e0;
+  --surface-gray-5: #d4d2cd;
+  --surface-gray-6: #918f9c;
+  --surface-gray-7: #63626b;
+  --surface-gray-8: #48474f;
+  --surface-gray-9: #2a2931;
+  --surface-gray-10: #16151c;
+
+  --ink-gray-1: #f3f2f0;
+  --ink-gray-2: #e6e4e0;
+  --ink-gray-3: #d4d2cd;
+  --ink-gray-4: #918f9c;
+  --ink-gray-5: #63626b;
+  --ink-gray-6: #63626b;
+  --ink-gray-7: #48474f;
+  --ink-gray-8: #2a2931;
+  --ink-gray-9: #16151c;
+
+  --outline-gray-1: #efedea;
+  --outline-gray-2: #e6e4e0;
+  --outline-gray-3: #d4d2cd;
+  --outline-gray-4: #918f9c;
+  --outline-gray-5: #63626b;
+  --outline-gray-6: #48474f;
+  --outline-gray-7: #2a2931;
+  --outline-gray-8: #16151c;
+  --outline-elevation-1: #e6e4e0;
+  --outline-elevation-2: #e6e4e0;
+
+  --depth-card: 0 1px 2px rgb(22 21 28 / 0.04);
+  --depth-card-hover: 0 2px 4px rgb(22 21 28 / 0.05),
+    0 12px 24px -12px rgb(22 21 28 / 0.14);
+  --depth-button: inset 0 0 0 1px var(--outline-gray-3),
+    0 1px 2px rgb(22 21 28 / 0.05);
+  --depth-primary: inset 0 1px 0 rgb(255 255 255 / 0.18),
+    0 1px 2px rgb(22 21 28 / 0.2);
+  --depth-pressed: inset 0 0 0 1px var(--outline-gray-3),
+    inset 0 1px 2px rgb(22 21 28 / 0.12);
+  --depth-field: none;
+
+  /* the faint sheet behind a page's title */
+  --sheet-line: #efedea;
+  /* who has a chat: orange for a person, the brand blue for the AI */
+  --human: #8a5a12;
+  --human-soft: #fdf0dc;
+}
+
+:root[data-theme="dark"] {
+  --brand: #7aa2ff;
+  --brand-hover: #9bb9ff;
+  --brand-soft: #1b2747;
+  --brand-soft-border: #2c3f70;
+  --brand-ink: #9bb9ff;
+  --brand-ink-hover: #c5d5f7;
+  --on-brand: #0b0b12;
+  --highlight: #f2a541;
+  --success: #5fcf9c;
+  --success-soft: #14291f;
+  --warning: #f2b867;
+  --warning-soft: #2e2413;
+  --warning-panel: #231d12;
+  --warning-border: #4a3a1c;
+  --danger: #ff8a8f;
+  --danger-soft: #351a1d;
+  --info: #9bb9ff;
+  --info-soft: #1b2747;
+  --hero: #1b2747;
+  --hero-track: #2c3f70;
+
+  --surface-canvas: #0b0b12;
+  --surface-sidebar: #0f0f17;
+  --surface-base: #13131c;
+  --surface-cards: #13131c;
+  --surface-modal: #17171f;
+  --surface-menu-bar: #0f0f17;
+  --surface-rail: #0b0b12;
+  --ink-base: #13131c;
+  --ink-rail: #a3a1ae;
+  --rail-hover: #23232f;
+  --rail-dot: #7aa2ff;
+
+  --surface-gray-1: #17171f;
+  --surface-gray-2: #1c1c27;
+  --surface-gray-3: #23232f;
+  --surface-gray-4: #2c2c3a;
+  --surface-gray-5: #3c3c4c;
+  --surface-gray-6: #7d7b89;
+  --surface-gray-7: #a3a1ae;
+  --surface-gray-8: #c6c5cd;
+  --surface-gray-9: #e6e4e0;
+  --surface-gray-10: #f9f8f7;
+  --surface-elevation-1: #17171f;
+  --surface-elevation-2: #1c1c27;
+  --surface-elevation-3: #2c2c3a;
+
+  --ink-gray-1: #1c1c27;
+  --ink-gray-2: #2c2c3a;
+  --ink-gray-3: #4a4a5a;
+  --ink-gray-4: #7d7b89;
+  --ink-gray-5: #a3a1ae;
+  --ink-gray-6: #a3a1ae;
+  --ink-gray-7: #c6c5cd;
+  --ink-gray-8: #e6e4e0;
+  --ink-gray-9: #f9f8f7;
+
+  --outline-gray-1: #1e1e29;
+  --outline-gray-2: #272733;
+  --outline-gray-3: #373745;
+  --outline-gray-4: #4a4a5a;
+  --outline-gray-5: #7d7b89;
+  --outline-gray-6: #a3a1ae;
+  --outline-elevation-1: #272733;
+  --outline-elevation-2: #373745;
+
+  --depth-card: none;
+  --depth-card-hover: 0 0 0 1px var(--outline-gray-3);
+  --depth-button: inset 0 0 0 1px var(--outline-gray-3);
+  --depth-primary: none;
+  --depth-pressed: inset 0 0 0 1px var(--outline-gray-4);
+  --depth-field: none;
+
+  --sheet-line: #16161f;
+  --human: #f2b867;
+  --human-soft: #2e2413;
+}
+
+/* the Leave calendar's light hero panel, on paper */
+:root:not([data-theme="dark"]) .hero-soft {
+  --hero: #e6edfb;
+  --hero-ink: #16151c;
+  --hero-muted: #48474f;
+}
+
+/* a faint spreadsheet behind the page's title, gone before the cards begin */
+main.bg-canvas {
+  background-image: linear-gradient(
+      to bottom,
+      transparent,
+      var(--surface-canvas) 180px
+    ),
+    linear-gradient(var(--sheet-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--sheet-line) 1px, transparent 1px);
+  background-size: auto, 120px 40px, 120px 40px;
+  background-attachment: local;
+}
+
+/*
+ * Cards are quiet: one thin line all round, no coloured edge and no glow. A card's colour
+ * stays where it has a meaning, on its icon, figures and bars.
+ */
+:root:root
+  .rounded-xl.border-outline-gray-2.bg-surface-base:is([style*="--accent"], .border-t-\[3px\]),
+:root:root .cc-card {
+  border-top: 1px solid var(--outline-gray-2);
+  box-shadow: var(--depth-card);
+}
+:root:root
+  :is(a, button).rounded-xl.border-outline-gray-2.bg-surface-base:is([style*="--accent"], .border-t-\[3px\]):hover,
+:root:root :is(a.cc-card, .cc-card-link):hover {
+  box-shadow: var(--depth-card-hover);
+}
+:root:root .cc-pill {
+  box-shadow: none;
+}
+:root:root .cc-glow {
+  text-shadow: none;
+}
+:root:root .cc-arc {
+  filter: none;
+}
+
+/*
+ * The chosen cell: the open menu item and the open chat carry a spreadsheet's selection, a
+ * thin blue outline with its handle in the corner.
+ */
+#nav-panel .nav-pill,
+.chosen-cell,
+.chosen-cell:hover {
+  border-radius: 4px;
+  background-color: var(--brand-soft);
+  box-shadow: inset 0 0 0 1.5px var(--brand);
+}
+.chosen-cell {
+  position: relative;
+}
+#nav-panel .nav-pill::before {
+  content: none;
+}
+#nav-panel .nav-pill::after,
+.chosen-cell::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -3px;
+  bottom: -3px;
+  width: 8px;
+  height: 8px;
+  background-color: var(--brand);
+  box-shadow: 0 0 0 1.5px var(--surface-sidebar);
+}
+/* with a sub-page open, the sub-page is the chosen cell and its item is only tinted */
+#nav-panel .nav-pill:has(+ .nav-pill[style*="opacity: 1"]) {
+  box-shadow: none;
+}
+#nav-panel .nav-pill:has(+ .nav-pill[style*="opacity: 1"])::after {
+  content: none;
+}
