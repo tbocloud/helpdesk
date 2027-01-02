@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from helpdesk import client_api, ticket_puller
 from helpdesk.copilot import runs
@@ -238,7 +239,9 @@ class TestCustomerAnswers(HubApiSyncCase):
             ),
             "2026-10-09 10:00:00",
         )
-        self.assertEqual(self.calls_to("get_ticket_changes")[0]["since"][:4], "2026")
+        # the first look goes back a day
+        since = get_datetime(self.calls_to("get_ticket_changes")[0]["since"])
+        self.assertLessEqual(since, add_to_date(now_datetime(), days=-1))
 
         comments = frappe.db.count(
             "HD Ticket Comment", {"reference_ticket": self.ticket.name}
