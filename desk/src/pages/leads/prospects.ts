@@ -34,6 +34,10 @@ export interface ProspectingOptions {
   /** USD */
   monthly_cap: number;
   month_spend: number;
+  /** the business types by group (absent from an older TBO Smart: one flat list) */
+  industry_groups?: { group: string; industries: string[] }[];
+  /** places to offer as districts, by state: the Gulf */
+  districts?: Record<string, string[]>;
 }
 
 export interface ProspectValues {

@@ -1281,8 +1281,10 @@ Everyone else gets neither: no button, and the page says it is not available. Th
 refuses the calls too.
 
 **The page** `/leads/prospects` (button *Find prospects* in the Leads header, only with the flag).
-One purpose, one primary action. On the left the search: Industry, State, District(s) (a multi
-select from the ERP site's district lists, or comma separated text without them), Provider (each
+One purpose, one primary action. On the left the search: Business type (the ERP site's `industry_groups`, by
+group and searched by typing; an older ERP site gives one flat Industry list), State, District(s) (a multi
+select from the ERP site's district lists, which include the Gulf cities in `prospecting.districts`, or
+comma separated text without them; changing the state clears them), Provider (each
 with its coverage, one that is switched off or has no key is listed as "not set up" and cannot be
 used), Max results, Department and "Only businesses with a phone number". The primary action is
 **Estimate**; it prices the run (nothing is searched or bought), shows the cost, the number of

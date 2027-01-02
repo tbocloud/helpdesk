@@ -56,7 +56,18 @@
             <h2 class="text-base font-semibold text-ink-gray-9">
               {{ __("Search") }}
             </h2>
+            <!-- by group and searched by typing; an older TBO Smart sends no groups -->
+            <Combobox
+              v-if="industryGroups.length"
+              :label="__('Business type')"
+              :options="industryGroups"
+              :placeholder="__('Type to search, like manpower')"
+              :empty-text="__('No business type like that')"
+              :model-value="form.industry || null"
+              @update:model-value="(v: string | null) => (form.industry = v || '')"
+            />
             <FormControl
+              v-else
               v-model="form.industry"
               type="select"
               :label="__('Industry')"
@@ -328,6 +339,7 @@ import { useIntervalFn } from "@vueuse/core";
 import {
   Button,
   Checkbox,
+  Combobox,
   createResource,
   dayjs,
   FormControl,
@@ -407,14 +419,27 @@ const departmentChoices = computed(() =>
     __("Choose a department")
   )
 );
+const industryGroups = computed(() =>
+  (prospecting.value?.industry_groups ?? []).map((g) => ({
+    group: __(g.group),
+    options: choices(g.industries),
+  }))
+);
 const districtChoices = computed(() => {
   const o = options.value;
   const known = [
+    ...(prospecting.value?.districts?.[form.state] ?? []),
     ...(o?.districts_by_state?.[form.state] ?? []),
     ...(form.state === "Kerala" ? o?.kerala_districts ?? [] : []),
   ];
   return [...new Set(known)].sort().map((d) => ({ label: d, value: d }));
 });
+
+// another state's districts must not go with the new one
+watch(
+  () => form.state,
+  () => (form.districts = [])
+);
 
 const districts = computed(() =>
   districtChoices.value.length
