@@ -493,6 +493,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
             ("IND", "ERP Employee"),
             ("IND", "DM Coordinator"),
             ("IND", "Sales Head"),
+            ("IND", "Accountant"),
             ("KSA", "Social writer"),
         }
         for division in ("IND", "KSA"):
@@ -518,11 +519,14 @@ class TestEmployeeOnboarding(FrappeTestCase):
                     self.assertTrue(
                         frappe.db.exists("Email Queue Recipient", {"recipient": email})
                     )
-                    # and their user on the ERP site has the role's sales role
+                    # and their user on the ERP site has the role's sales role and
+                    # the others it names there (the Accountant's accounting)
                     self.assertEqual(made["erp_problems"], [])
                     self.assertEqual(
-                        [r for user, r in self.erp.role_calls if user == email],
-                        [role.erp_role] if role.erp_role else [],
+                        sorted(r for user, r in self.erp.role_calls if user == email),
+                        sorted(
+                            role.erp_roles + ([role.erp_role] if role.erp_role else [])
+                        ),
                     )
                 if (division, role.role_name) in checked:
                     made_as[(division, role.role_name)] = email
@@ -534,6 +538,8 @@ class TestEmployeeOnboarding(FrappeTestCase):
                 ("IND", "ERP Employee"): {"Agent", "ERP Employee"},
                 ("IND", "DM Coordinator"): {"Agent", "DM Coordinator"},
                 ("IND", "Sales Head"): {"Agent", "Sales Head"},
+                # the hub's Accounts roles aren't a company role's: the ERP site's are
+                ("IND", "Accountant"): {"Agent"},
                 ("KSA", "Social writer"): {"Agent", "DM Employee", "DM Coordinator"},
             },
         )

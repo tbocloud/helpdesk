@@ -12,6 +12,7 @@ from helpdesk.api import divisions as divisions_api
 from helpdesk.api import employee_onboarding, expenses
 from helpdesk.integrations.crm import leads
 from helpdesk.integrations.crm.client import CRMClient
+from helpdesk.patches.v16_0_3 import add_accountant_role as accountant_patch
 from helpdesk.patches.v16_0_3 import company_job_roles as job_roles_patch
 from helpdesk.patches.v16_0_3 import company_role_actions_everywhere as actions_patch
 from helpdesk.patches.v16_0_3 import (
@@ -191,6 +192,112 @@ class TestChangingRoles(CompanyRolesCase):
         self.assertEqual(people["Project Manager"], [])
         with self.assertRaises(frappe.PermissionError):
             roles_api.save_role("KSA", "X", {})
+
+
+class TestERPSiteRoles(CompanyRolesCase):
+    """A company role's roles on the ERP site besides the sales role (the Accountant's)."""
+
+    ACCOUNTS = {"Accounts Manager", "Accounts User"}
+
+    def give_ann(self, role_name):
+        divisions_api.set_members(
+            "IND",
+            [
+                {"user": ANN, "company_role": role_named("IND", role_name)},
+                {"user": CARA, "company_role": role_named("IND", "Company Admin")},
+            ],
+        )
+
+    def test_the_accountant_is_ready_made_with_full_accounting_and_no_system_manager(
+        self,
+    ):
+        accountant = role_named("IND", "Accountant")
+        self.assertEqual(set(company_roles.role_erp_roles(accountant)), self.ACCOUNTS)
+        permissions = company_roles.role_permissions(accountant)
+        for page in ("finance-report", "expenses", "customers", "timesheets"):
+            self.assertTrue(permissions[page]["open"], page)
+        self.assertEqual(permissions["expenses"]["scope"], company_roles.COMPANY)
+        self.assertNotIn("leads", permissions)
+        # works as an Employee in the company's rules: no overview, no sales
+        self.assertEqual(
+            company_roles.derived_role(permissions, False, company_roles.ACCOUNTANT),
+            divisions.EMPLOYEE,
+        )
+
+    def test_its_people_get_them_there_and_lose_them_with_the_role(self):
+        self.give_ann("Accountant")
+        self.assertEqual(self.erp_roles(ANN), self.ACCOUNTS)
+        self.assertEqual(member("IND", ANN).role, divisions.EMPLOYEE)
+        self.give_ann("Employee")
+        self.assertEqual(self.erp_roles(ANN), set())
+
+    def test_a_company_taken_off_the_erp_site_takes_them_back(self):
+        self.give_ann("Accountant")
+        divisions_api.save_division({"erp_company": "ERP India"}, "IND")
+        self.assertEqual(self.erp_roles(ANN), self.ACCOUNTS, "the new one gives them")
+        result = divisions_api.save_division({"erp_company": None}, "IND")
+        self.assertEqual(result["erp_problems"], [])
+        self.assertEqual(self.erp_roles(ANN), set())
+
+    def test_one_another_role_still_gives_stays(self):
+        auditor = roles_api.save_role(
+            "KSA", "Auditor", {"home": {"open": 1}}, erp_roles=["Accounts User"]
+        )
+        ksa = frappe.get_doc("HD Division", "KSA")
+        ksa.add_member(ANN, auditor["name"])
+        ksa.save(ignore_permissions=True)
+        ksa.apply_erp_roles([ANN])
+        self.give_ann("Accountant")
+        self.give_ann("Employee")
+        self.assertEqual(self.erp_roles(ANN), {"Accounts User"})
+
+    def test_a_role_changed_gives_and_takes_back_for_its_people(self):
+        employee = role_named("IND", "Employee")
+        permissions = company_roles.role_permissions(employee)
+        roles_api.save_role(
+            "IND", "Employee", permissions, name=employee, erp_roles=["Auditor"]
+        )
+        self.assertEqual(self.erp_roles(ANN), {"Auditor"})
+        # None keeps them, as an older caller sends
+        roles_api.save_role("IND", "Employee", permissions, name=employee)
+        self.assertEqual(self.erp_roles(ANN), {"Auditor"})
+        roles_api.save_role("IND", "Employee", permissions, name=employee, erp_roles=[])
+        self.assertEqual(self.erp_roles(ANN), set())
+
+    def test_a_role_never_gives_what_runs_the_erp_site(self):
+        employee = role_named("IND", "Employee")
+        for role in ("System Manager", "Administrator"):
+            with self.assertRaises(frappe.ValidationError):
+                roles_api.save_role(
+                    "IND", "Employee", {}, name=employee, erp_roles=[role]
+                )
+        doc = frappe.get_doc(company_roles.ROLE, employee)
+        doc.append("erp_roles", {"erp_role": "System Manager"})
+        with self.assertRaises(frappe.ValidationError):
+            doc.save(ignore_permissions=True)
+
+    def test_the_picker_offers_the_erp_sites_roles_but_those_that_run_it(self):
+        self.erp.hr_rows["Role"] = [
+            {"name": n}
+            for n in ("Accounts User", "System Manager", "Administrator", "Auditor")
+        ]
+        self.assertEqual(
+            roles_api.erp_role_options("IND"), ["Accounts User", "Auditor"]
+        )
+
+    def test_the_patch_gives_a_company_made_before_it_the_accountant(self):
+        frappe.delete_doc(
+            company_roles.ROLE, role_named("KSA", "Accountant"), ignore_permissions=True
+        )
+        accountant_patch.execute()
+        self.assertTrue(role_named("KSA", "Accountant"))
+
+    def test_create_user_lists_each_roles_pages_and_erp_roles(self):
+        roles = employee_onboarding.get_onboarding()["roles"]["IND"]
+        accountant = next(r for r in roles if r.role_name == "Accountant")
+        self.assertEqual(set(accountant.erp_roles), self.ACCOUNTS)
+        self.assertIn("Finance report", accountant.pages)
+        self.assertNotIn("Leads", accountant.pages)
 
 
 class TestWhatARoleOpens(CompanyRolesCase):
@@ -651,14 +758,28 @@ class TestJobRoles(CompanyRolesCase):
         gives = {
             r["role_name"]: r["gives"] for r in roles_api.get_roles("IND")["roles"]
         }
-        self.assertEqual(gives["DM Employee"], {"hub": ["DM Employee"], "erp": None})
-        self.assertEqual(gives["Sales User"], {"hub": [], "erp": "Sales User"})
-        self.assertEqual(gives["Company Admin"], {"hub": [], "erp": "Sales Manager"})
+        self.assertEqual(
+            gives["DM Employee"], {"hub": ["DM Employee"], "erp": None, "erp_roles": []}
+        )
+        self.assertEqual(
+            gives["Sales User"], {"hub": [], "erp": "Sales User", "erp_roles": []}
+        )
+        self.assertEqual(
+            gives["Company Admin"], {"hub": [], "erp": "Sales Manager", "erp_roles": []}
+        )
+        self.assertEqual(
+            gives["Accountant"],
+            {
+                "hub": [],
+                "erp": None,
+                "erp_roles": ["Accounts Manager", "Accounts User"],
+            },
+        )
         # as it is edited, before it is saved
         ticks = {"leads": {"open": 1, "scope": "own"}, "sales-team": {"open": 1}}
         self.assertEqual(
-            roles_api.check_role("IND", ticks)["gives"],
-            {"hub": ["Sales Head"], "erp": "Sales User"},
+            roles_api.check_role("IND", ticks, erp_roles=["Auditor"])["gives"],
+            {"hub": ["Sales Head"], "erp": "Sales User", "erp_roles": ["Auditor"]},
         )
 
     def test_the_patch_renames_only_untouched_ready_made_roles(self):

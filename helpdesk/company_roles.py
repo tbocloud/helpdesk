@@ -12,6 +12,10 @@ reading every project, the sales-only screens; their sales role on the ERP site
 (`job_roles`): the hub's own roles, such as DM Coordinator or Sales Head, that the rest of
 the code checks. A member's job roles are kept to what their company roles give
 (`sync_job_roles`), so these are set here and nowhere else for anyone in a company.
+
+A role can also name roles its people get on the ERP site besides the sales role
+(`erp_roles`, such as the Accountant's Accounts Manager and Accounts User); never one that
+runs the site (`NEVER_ERP_ROLES`).
 """
 
 import frappe
@@ -50,6 +54,9 @@ from helpdesk.divisions import (
 ROLE = "HD Company Role"
 PERMISSION = "HD Company Role Permission"
 SUPER_ADMIN_NAME = "Company Super Admin"
+ACCOUNTANT = "Accountant"
+# roles on the ERP site no company role gives: they run the site, or Frappe sets them itself
+NEVER_ERP_ROLES = ("Administrator", "System Manager", "Guest", "All", "Desk User")
 OWN, COMPANY = "own", "company"
 ACTIONS = ("open", "create", "edit", "delete")
 
@@ -272,7 +279,15 @@ PRESETS = (
         "Presales Executive",
         "Is given sales targets; no Today's calls.",
     ),
+    (
+        ACCOUNTANT,
+        "Accountant",
+        "Books, invoices, payments and the finance report.",
+    ),
 )
+# the roles a ready-made role gives on the ERP site besides the sales role: the Accountant's
+# full accounting there, without System Manager (owner, 2027-01-01)
+PRESET_ERP_ROLES = {ACCOUNTANT: ("Accounts Manager", "Accounts User")}
 # the company rules a ready-made role can be made from (HD Division Member.role)
 RULE_PRESETS = {
     GROUP_ADMIN,
@@ -308,6 +323,8 @@ def preset_permissions(preset: str) -> dict[str, dict]:
     """{feature: {open, create, edit, delete, scope}} of a ready-made role, matching what
     that company role allowed before roles could be set."""
     everything = {key: all_of(key, COMPANY) for key in FEATURES}
+    if preset == ACCOUNTANT:
+        return accountant_permissions()
     if preset not in RULE_PRESETS:
         return job_preset_permissions(preset)
     if preset == GROUP_ADMIN:
@@ -392,6 +409,17 @@ def job_preset_permissions(job_role: str) -> dict[str, dict]:
         },
     }
     perms.update(extra.get(job_role, {}))
+    return perms
+
+
+def accountant_permissions() -> dict[str, dict]:
+    """An Employee's own work plus the company's expenses, its finance and customer figures,
+    and its customers. No overview page: that would make them a manager of the company
+    (`derived_role`)."""
+    perms = rule_preset_permissions(EMPLOYEE, {})
+    perms["expenses"] = all_of("expenses", COMPANY)
+    for key in ("finance-report", "customer-report", "customers", "contacts"):
+        perms[key] = {"open": 1, "scope": COMPANY}
     return perms
 
 
@@ -508,13 +536,28 @@ def job_roles(permissions: dict | None, team: str = "", is_super: bool = False) 
     return roles
 
 
-def role_gives(permissions: dict, team: str = "", is_super: bool = False) -> dict:
+def role_gives(
+    permissions: dict, team: str = "", is_super: bool = False, erp_roles=()
+) -> dict:
     """The User roles a company role with these checkboxes sets for its people: {hub: the
-    job roles, erp: the sales role on the ERP site or None}."""
+    job roles, erp: the sales role on the ERP site or None, erp_roles: the others it names
+    there}."""
     return {
         "hub": sorted(job_roles(permissions, team, is_super)),
         "erp": erp_sales_role(permissions),
+        "erp_roles": [] if is_super else clean_erp_roles(erp_roles),
     }
+
+
+def clean_erp_roles(roles) -> list[str]:
+    """`roles` as a company role may give them on the ERP site: named once, in order, never
+    one of `NEVER_ERP_ROLES`."""
+    out = []
+    for role in roles or ():
+        role = (role or "").strip()
+        if role and role not in NEVER_ERP_ROLES and role not in out:
+            out.append(role)
+    return out
 
 
 # ---------- reading roles ----------
@@ -542,6 +585,27 @@ def role_permissions_of(doc) -> dict[str, dict]:
         for row in doc.permissions
         if row.can_open and row.feature in FEATURES
     }
+
+
+def role_erp_roles(role: str | None) -> list[str]:
+    """The roles a company role gives on the ERP site besides the sales role."""
+    if not role:
+        return []
+    doc = frappe.get_cached_doc(ROLE, role)
+    if doc.is_super_admin:
+        return []
+    return clean_erp_roles(row.erp_role for row in doc.erp_roles)
+
+
+def page_labels(permissions: dict | None) -> list[str]:
+    """The menu's names of the pages a role opens, in the menu's order."""
+    permissions = permissions or {}
+    return [
+        _(label)
+        for _section, features in SECTIONS
+        for key, label in features
+        if (permissions.get(key) or {}).get("open")
+    ]
 
 
 def role_job_roles(role: str | None) -> set:
@@ -899,6 +963,9 @@ def make_presets(division: str) -> dict[str, str]:
                 "is_super_admin": int(preset == GROUP_ADMIN),
                 "team": preset_team(preset),
                 "permissions": rows(preset_permissions(preset)),
+                "erp_roles": [
+                    {"erp_role": r} for r in PRESET_ERP_ROLES.get(preset, ())
+                ],
             }
         )
         doc.insert(ignore_permissions=True)
