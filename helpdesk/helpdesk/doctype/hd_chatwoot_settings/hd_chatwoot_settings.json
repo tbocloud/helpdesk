@@ -50,6 +50,7 @@
 		"purpose_email_accounts",
 		"column_break_purposes",
 		"ai_disclosure",
+		"ai_welcome",
 		"office_opens",
 		"office_closes",
 		"whatsapp_month_warning",
@@ -385,10 +386,17 @@
 		},
 		{
 			"depends_on": "purposes_on",
-			"description": "Said once, before the AI's first message in a chat. Blank: \"Hi, I'm TBO's AI assistant. Type *person* at any time to talk to a person.\"",
+			"description": "Said once, before the AI's first message in a chat. Blank: \"Hi, I'm TBO's AI assistant, here for Team Back Office. Type *person* at any time to talk to a person.\"",
 			"fieldname": "ai_disclosure",
 			"fieldtype": "Small Text",
 			"label": "The AI's first line"
+		},
+		{
+			"depends_on": "purposes_on",
+			"description": "The whole answer to a customer whose first message is only \"hi\" or the like. Say who TBO is and ask what they need. Blank: who TBO is, the services published in Company knowledge, and a question.",
+			"fieldname": "ai_welcome",
+			"fieldtype": "Small Text",
+			"label": "Welcome message"
 		},
 		{
 			"depends_on": "purposes_on",
@@ -558,7 +566,7 @@
 	"index_web_pages_for_search": 0,
 	"issingle": 1,
 	"links": [],
-	"modified": "2027-01-02 12:00:00.000000",
+	"modified": "2027-01-02 17:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "Helpdesk",
 	"name": "HD Chatwoot Settings",

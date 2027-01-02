@@ -1635,6 +1635,86 @@ class TestTheReceptionist(PurposesCase):
         self.assertEqual(self.knowledge.call_args.kwargs["purpose"], "Sales")
         self.assertEqual(self.row().ai_reply_count, 1)
 
+    def item(self, title, kind, text="What it is."):
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "HD Company Knowledge",
+                    "title": title,
+                    "kind": kind,
+                    "text": text,
+                    "status": "Published",
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def test_hi_gets_who_tbo_is_and_what_it_does_without_the_ai(self):
+        # the owner, 2 Jan 2027: "say who we are"
+        frappe.db.delete("HD Company Knowledge")
+        self.item("ERPNext solutions", "Service")
+        self.item("India office", "Office hours and contact")
+        ai = self.say("Hi!", read=reading(self.other, 92))
+        self.assertNotIn("inbox_reply", ai.jobs())
+        (post,) = self.public_posts()
+        self.assertTrue(post.startswith("Hello, and welcome to Team Back Office"))
+        self.assertIn("• ERPNext solutions\n\nWhat can we help", post)
+        self.assertNotIn("India office", post)
+        self.assertEqual(post.count("AI assistant"), 1)
+        self.assertEqual(self.row().status, "Pending")
+
+        # said once: the next one is the AI's
+        ai = self.say(
+            "hello",
+            message_id=self.mid + 1,
+            answer=reply("What do you need?", step="question"),
+        )
+        self.assertIn("inbox_reply", ai.jobs())
+        self.assertEqual(self.public_posts()[-1], "What do you need?")
+
+    def test_the_settings_own_welcome(self):
+        self.settings(purposes_on=1, ai_welcome="TBO here. What do you need?")
+        self.say("good morning sir", read=reading(self.other, 92))
+        self.assertEqual(
+            self.public_posts(),
+            [ai_receptionist.DISCLOSURE + "\n\nTBO here. What do you need?"],
+        )
+
+    def test_a_greeting_with_a_need_is_the_ais(self):
+        for text, hello in (
+            ("Hi", True),
+            ("hello TBO", True),
+            ("Good evening, sir", True),
+            ("Hi, we need ERPNext", False),
+            ("history", False),
+        ):
+            self.assertEqual(ai_receptionist.is_greeting(text), hello, text)
+
+    def test_person_before_any_need_asks_what_it_is_about(self):
+        self.settings(purposes_on=1, ai_until_person=1, ai_welcome="TBO here.")
+        self.say("hi", read=reading(self.other, 92))
+        self.say("person", message_id=self.mid + 1, read=reading(self.other, 92))
+        post = self.public_posts()[-1]
+        self.assertIn("your name, your company and what you need", post)
+        self.assertIn("Until then you can ask me", post)
+        self.assertEqual(
+            (self.row().status, self.row().handover_reason),
+            ("Open", "asked for a person"),
+        )
+
+    def test_person_after_the_need_is_said_isnt_asked_again(self):
+        self.sales_chat()
+        self.sales_chat(text="person", message_id=self.mid + 1)
+        self.assertNotIn("your company and what you need", self.public_posts()[-1])
+        self.assertIn("I'm bringing in a teammate", self.public_posts()[-1])
+
+    def test_the_ai_always_knows_who_tbo_is(self):
+        frappe.db.delete("HD Company Knowledge")
+        about = self.item("About Team Back Office", "About TBO")
+        ai = self.sales_chat()
+        self.assertIn(about, ai.prompt("inbox_reply"))
+
     def test_the_disclosure_comes_once(self):
         self.sales_chat()
         self.sales_chat(message_id=self.mid + 1, answer=reply("A demo is free."))
