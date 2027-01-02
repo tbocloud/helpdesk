@@ -264,6 +264,7 @@ def press_read(
     """One more Press read for the worker: a site's status, recent or failed jobs, one job's steps
     and output, a site's logs. Read only; secrets taken out."""
     from helpdesk.copilot import press_tools
+    from helpdesk.copilot.press import PressError
 
     if run.kind != KIND:
         frappe.throw(
@@ -284,7 +285,18 @@ def press_read(
         frappe.throw(_("Name the site."), frappe.ValidationError)
     if what == "job" and not job:
         frappe.throw(_("Name the job."), frappe.ValidationError)
-    return redact(readers[what]())
+    try:
+        return redact(readers[what]())
+    except PressError as e:
+        if not 400 <= e.status < 500 or e.status in (401, 429):
+            raise
+        # a name Press doesn't have (the worker guessed "hub" for a site): an answer, not a fault
+        frappe.throw(
+            _(
+                "Press has no such record, or Copilot may not read it ({0}). Use a site's full name, as failed_jobs gives it."
+            ).format(e.message),
+            frappe.ValidationError,
+        )
 
 
 # --- the alert opens, Copilot starts ----------------------------------------------------------

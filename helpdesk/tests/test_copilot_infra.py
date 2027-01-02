@@ -19,6 +19,7 @@ from helpdesk.consts import ALERT_TICKET_TYPE
 from helpdesk.copilot import actions, assistant, infra, people, press_tools, runs
 from helpdesk.copilot.mcp import registry
 from helpdesk.copilot.mcp.auth import identify_from
+from helpdesk.copilot.press import PressError
 from helpdesk.test_utils import (
     create_agent,
     create_customer,
@@ -908,5 +909,14 @@ class TestTheWorkerTools(InfraCase):
             is_error, result = self.call("press_read", what="job", job="J1")
         self.assertFalse(is_error, result)
         self.assertNotIn("Pa55", json.dumps(result))
+        # a name Press doesn't have is an answer for the worker, not a fault in our log
+        before = frappe.db.count("Error Log")
+        with patch.object(
+            press_tools, "site_logs", side_effect=PressError(403, "Not Permitted")
+        ):
+            is_error, text = self.call("press_read", what="site_logs", site="hub")
+        self.assertTrue(is_error)
+        self.assertIn("full name", str(text))
+        self.assertEqual(frappe.db.count("Error Log"), before)
         is_error, text = self.call("press_read", what="restart")
         self.assertTrue(is_error)

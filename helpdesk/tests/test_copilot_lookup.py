@@ -501,6 +501,56 @@ class TestNewTask(TaskCase):
         self.assertIn("&lt;server name&gt;", task.description)
         self.assertIn("<br>", task.description)
 
+    def picture(self, file_name="error.png"):
+        """A picture sent in the chat with the newest message."""
+        chat = assistant.chat_for(self.dev, "Web")
+        shot = frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_name": file_name,
+                "content": b"\x89PNG\r\n\x1a\n picture",
+                "is_private": 1,
+                "attached_to_doctype": assistant.CHAT,
+                "attached_to_name": chat.name,
+            }
+        ).insert(ignore_permissions=True)
+        assistant.record(chat, "In", "see this", files=f'["{shot.name}"]')
+
+    def on_task(self, task):
+        return frappe.get_all(
+            "File",
+            {"attached_to_doctype": "Task", "attached_to_name": task},
+            pluck="file_name",
+        )
+
+    def test_a_picture_sent_with_it_goes_on_the_task(self):
+        self.picture()
+        reply = self.ask("make a task", script=[self.change(assign_to=self.dev)])[0]
+        self.assertIn("They attached 1 file(s)", self.prompts[-1][1])
+        self.assertIn("1 attached file(s)", reply["lines"])
+        self.press_yes(reply)
+        task = frappe.get_last_doc("Task", {"project": self.project})
+        self.assertEqual(len(self.on_task(task.name)), 1)
+
+        # it was for that task: the next one starts without it
+        reply = self.ask(
+            "another task",
+            script=[self.change(assign_to=self.dev, subject="Other work")],
+        )[0]
+        self.assertNotIn("1 attached file(s)", reply["lines"])
+
+    def test_a_file_a_task_cant_take_is_named_and_the_task_is_made(self):
+        self.picture()
+        reply = self.ask("make a task", script=[self.change(assign_to=self.dev)])[0]
+        with patch(
+            "helpdesk.api.task_attachments.check_media",
+            side_effect=frappe.ValidationError,
+        ):
+            result = self.press_yes(reply)
+        task = frappe.get_last_doc("Task", {"project": self.project})
+        self.assertFalse(self.on_task(task.name))
+        self.assertIn("Not attached", frappe.as_json(result))
+
     def test_what_is_missing_goes_back_to_be_asked(self):
         self.refused(self.change(project=None), "needs its project")
         self.refused(self.change(exp_end_date="soon"), "must be a date")
