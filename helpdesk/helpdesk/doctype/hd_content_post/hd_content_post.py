@@ -1033,6 +1033,15 @@ def project_customer_fields() -> list[str]:
     return fields
 
 
+def project_customer(project: str | None) -> str | None:
+    """The HD Customer a project names, if any."""
+    for field in project_customer_fields() if project else []:
+        value = frappe.db.get_value("Project", project, field)
+        if value and frappe.db.exists("HD Customer", value):
+            return value
+    return None
+
+
 def content_project_for(customer: str | None, branch: str | None = None) -> str | None:
     """The open project for a post's tasks: its branch's own project when it has one,
     else the customer's: a Content Calendar one first, then the latest changed, of any

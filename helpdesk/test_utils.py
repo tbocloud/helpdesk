@@ -6810,6 +6810,121 @@ class FakeGraphResponse:
         return self.body
 
 
+def enable_postiz(api_key: str = "postiz-key"):
+    """Turns on Postiz publishing with a fake key (HD Postiz Settings), for tests that
+    mock Postiz with FakePostiz."""
+    settings = frappe.get_doc("HD Postiz Settings")
+    settings.update(
+        {
+            "enabled": 1,
+            "base_url": "https://postiz.example/api/public/v1",
+            "api_key": api_key,
+        }
+    )
+    settings.save(ignore_permissions=True)
+    frappe.clear_cache(doctype="HD Postiz Settings")
+
+
+def make_postiz_channel(
+    project: str,
+    platform: str = "LinkedIn Page",
+    integration_id: str = "int-1",
+    **values,
+):
+    """Creates a Connected HD Postiz Channel of `project` for one Postiz channel id."""
+    return frappe.get_doc(
+        {
+            "doctype": "HD Postiz Channel",
+            "project": project,
+            "platform": platform,
+            "postiz_integration_id": integration_id,
+            "display_name": f"Client {platform}",
+            "profile": "client-co",
+            "status": "Connected",
+            **values,
+        }
+    ).insert(ignore_permissions=True)
+
+
+class FakePostiz:
+    """Stands in for Postiz's public API: patch `requests` in the Postiz client with
+    `patch()`.
+
+    `routes` maps "METHOD path-prefix" (for example "POST posts", "GET media/") to the
+    answer: a dict or list, a function of the call's keyword arguments that returns one,
+    an exception to raise, or `FakePostiz.each(a, b, ...)` for one answer per call (the
+    last repeats). A dict may carry `_status`. The longest matching prefix wins. Every call
+    is kept in `calls` as (method, path, kwargs); `headers` keeps the headers sent."""
+
+    class each:
+        def __init__(self, *answers):
+            self.answers = list(answers)
+
+        def next(self):
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def __init__(self, routes: dict | None = None):
+        self.routes = {
+            "GET media/": {"status": "ready"},
+            "POST upload": {
+                "id": "m1",
+                "path": "https://postiz.example/uploads/m1.jpg",
+            },
+            "POST posts": [{"postId": "pz-1", "integration": "int-1"}],
+            "GET posts": {"posts": []},
+            **(routes or {}),
+        }
+        self.calls: list[tuple[str, str, dict]] = []
+        self.headers: list[dict] = []
+
+    def handle(self, method: str, url: str, headers=None, timeout=None, **kwargs):
+        path = url.split("/api/public/v1/", 1)[-1]
+        self.calls.append((method, path, kwargs))
+        self.headers.append(headers or {})
+        route = next(
+            (
+                v
+                for k, v in sorted(self.routes.items(), key=lambda kv: -len(kv[0]))
+                if k.split(" ", 1)[0] == method and path.startswith(k.split(" ", 1)[1])
+            ),
+            {},
+        )
+        if isinstance(route, FakePostiz.each):
+            route = route.next()
+        if callable(route):
+            route = route(kwargs)
+        if isinstance(route, Exception):
+            raise route
+        status = route.get("_status", 200) if isinstance(route, dict) else 200
+        return FakePostizResponse(route, status)
+
+    def patch(self):
+        return patch(
+            "helpdesk.integrations.postiz.client.requests.request",
+            side_effect=self.handle,
+        )
+
+    def paths(self, method: str | None = None) -> list[str]:
+        return [p for m, p, _ in self.calls if method in (None, m)]
+
+    def sent(self, method: str, path: str) -> list[dict]:
+        """The JSON bodies sent to this method and path."""
+        return [k.get("json") for m, p, k in self.calls if m == method and p == path]
+
+
+class FakePostizResponse:
+    """The bit of a requests response the Postiz client reads."""
+
+    def __init__(self, body, status: int = 200):
+        self.body = body
+        self.status_code = status
+        self.ok = status < 400
+        self.content = b"{}"
+
+    def json(self):
+        return self.body
+
+
 def attach_media(post: str, file_name: str):
     """Attaches a real small image (by the file name's extension) or, for .mp4 and .mov,
     a few placeholder bytes to a content post as a private file."""

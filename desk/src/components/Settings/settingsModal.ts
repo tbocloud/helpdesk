@@ -66,6 +66,8 @@ import MetaLeadAdsSettings from "./Meta/MetaLeadAdsSettings.vue";
 import MetaSettings from "./Meta/MetaSettings.vue";
 import LucideMegaphone from "~icons/lucide/megaphone";
 import LucideShare2 from "~icons/lucide/share-2";
+import PostizSettings from "./Postiz/PostizSettings.vue";
+import LucideRadioTower from "~icons/lucide/radio-tower";
 import SalesSettings from "./Sales/SalesSettings.vue";
 import LucideReceipt from "~icons/lucide/receipt";
 import LucideGitPullRequest from "~icons/lucide/git-pull-request";
@@ -376,6 +378,13 @@ export const tabs = computed(() => {
           icon: markRaw(LucideMegaphone),
           component: markRaw(MetaLeadAdsSettings),
           // HD Meta Settings' lead fields through helpdesk.api.meta, which checks System Manager
+          condition: () => auth.isAdmin,
+        },
+        {
+          label: __("Postiz"),
+          icon: markRaw(LucideRadioTower),
+          component: markRaw(PostizSettings),
+          // HD Postiz Settings through helpdesk.api.postiz, which checks System Manager
           condition: () => auth.isAdmin,
         },
         {

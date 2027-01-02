@@ -338,6 +338,7 @@ export const agentNavAreas: NavArea[] = [
               "TaskyFiles",
               "TaskyCredentials",
               "TaskyMeta",
+              "TaskySocial",
               "TaskyAds",
               "TaskyCommission",
               "TaskySignoffs",

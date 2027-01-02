@@ -1,0 +1,165 @@
+{
+	"actions": [],
+	"creation": "2027-01-01 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"project",
+		"customer",
+		"branch",
+		"platform",
+		"status",
+		"last_error",
+		"postiz_section",
+		"postiz_integration_id",
+		"display_name",
+		"profile",
+		"profile_url",
+		"picture",
+		"max_length",
+		"column_break_who",
+		"connected_by",
+		"connected_on",
+		"defaults"
+	],
+	"fields": [
+		{
+			"fieldname": "project",
+			"fieldtype": "Link",
+			"label": "Project",
+			"options": "Project",
+			"reqd": 1,
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "customer",
+			"fieldtype": "Link",
+			"label": "Customer",
+			"options": "HD Customer",
+			"read_only": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "branch",
+			"fieldtype": "Link",
+			"label": "Branch",
+			"options": "HD Customer Branch",
+			"read_only": 1
+		},
+		{
+			"fieldname": "platform",
+			"fieldtype": "Select",
+			"label": "Platform",
+			"reqd": 1,
+			"in_list_view": 1,
+			"options": "LinkedIn\nLinkedIn Page\nYouTube\nThreads\nTikTok\nBluesky"
+		},
+		{
+			"fieldname": "status",
+			"fieldtype": "Select",
+			"label": "Status",
+			"options": "Connected\nExpired\nError",
+			"default": "Connected",
+			"in_list_view": 1
+		},
+		{
+			"fieldname": "last_error",
+			"fieldtype": "Small Text",
+			"label": "Last Error",
+			"read_only": 1
+		},
+		{
+			"fieldname": "postiz_section",
+			"fieldtype": "Section Break",
+			"label": "In Postiz"
+		},
+		{
+			"fieldname": "postiz_integration_id",
+			"fieldtype": "Data",
+			"label": "Postiz Channel ID",
+			"reqd": 1,
+			"unique": 1,
+			"read_only": 1
+		},
+		{
+			"fieldname": "display_name",
+			"fieldtype": "Data",
+			"label": "Name",
+			"read_only": 1
+		},
+		{
+			"fieldname": "profile",
+			"fieldtype": "Data",
+			"label": "Username",
+			"read_only": 1
+		},
+		{
+			"fieldname": "profile_url",
+			"fieldtype": "Data",
+			"label": "Profile",
+			"options": "URL",
+			"read_only": 1
+		},
+		{
+			"fieldname": "picture",
+			"fieldtype": "Data",
+			"label": "Picture",
+			"read_only": 1
+		},
+		{
+			"fieldname": "max_length",
+			"fieldtype": "Int",
+			"label": "Text Limit",
+			"read_only": 1,
+			"description": "From Postiz's rules for this channel, read on Refresh"
+		},
+		{
+			"fieldname": "column_break_who",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "connected_by",
+			"fieldtype": "Link",
+			"label": "Added By",
+			"options": "User",
+			"read_only": 1
+		},
+		{
+			"fieldname": "connected_on",
+			"fieldtype": "Datetime",
+			"label": "Added On",
+			"read_only": 1
+		},
+		{
+			"fieldname": "defaults",
+			"fieldtype": "JSON",
+			"label": "Defaults",
+			"description": "Settings picked once for this channel: YouTube visibility, TikTok privacy"
+		}
+	],
+	"index_web_pages_for_search": 0,
+	"links": [],
+	"modified": "2027-01-01 12:00:00.000000",
+	"modified_by": "Administrator",
+	"module": "Helpdesk",
+	"name": "HD Postiz Channel",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"role": "System Manager",
+			"read": 1,
+			"write": 1,
+			"create": 1,
+			"delete": 1,
+			"report": 1,
+			"export": 1,
+			"share": 1
+		}
+	],
+	"sort_field": "modified",
+	"sort_order": "DESC",
+	"states": [],
+	"autoname": "hash",
+	"title_field": "display_name",
+	"show_title_field_in_link": 1
+}

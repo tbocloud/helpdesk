@@ -117,8 +117,11 @@ scheduler_events = {
             "helpdesk.tasks.push_ticket_statuses",
             "helpdesk.tasks.sync_conversations",
             "helpdesk.content_sync.sync_content_approvals",
-            # posts the content calendar scheduled for Facebook / Instagram (docs/meta-publishing.md)
-            "helpdesk.integrations.meta.publisher.publish_due",
+            # posts the content calendar scheduled, through Meta or Postiz
+            # (docs/meta-publishing.md, docs/postiz-publishing.md)
+            "helpdesk.integrations.publishing.publish_due",
+            # whether what Postiz has is live yet (the webhook only runs it sooner)
+            "helpdesk.integrations.postiz.poll.poll_sent",
             "helpdesk.copilot.runs.expire_stale_leases",
             # the TBO AI gateway while every AI call goes through it (Phase 37): the managers are
             # told when it stops answering and when it answers again

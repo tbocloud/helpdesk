@@ -1,18 +1,21 @@
-# Publish through Postiz (LinkedIn, YouTube, X, Threads, TikTok, Pinterest)
+# Publish through Postiz (LinkedIn, YouTube, Threads)
 
-**Status: design note (Step 1), for agreement with Sammish. Not built yet.** In Step 2 this
-file becomes the spec for what is actually implemented.
+**Status: built (Step 2, TASK-2026-02716).** This is the spec for what is implemented. The
+Step 1 design was agreed with DevOps (Arun) and Sammish; where the build differs, this file
+says so.
 
-In the content calendar, an **Approved** or **Scheduled** post already has **Publish to Meta**.
-This adds a second publisher, so the same post can go to LinkedIn, YouTube, X, Threads, TikTok
-and Pinterest through our self-hosted Postiz. The hub keeps the calendar, the approvals and
-the delivery report. Postiz only posts.
+In the content calendar, an **Approved** or **Scheduled** post has a **Publish** button (it
+was **Publish to Meta**). It opens one dialog with two publishers, so the same post can go
+to Facebook and Instagram through Meta, and to LinkedIn, YouTube and Threads through our
+self-hosted Postiz (TikTok later, for clients outside India). The hub keeps the calendar, the
+approvals and the delivery report. Postiz only posts.
 
 Facebook and Instagram never go through Postiz: the [Meta module](meta-publishing.md) owns
 them, and the hub refuses them as Postiz targets.
 
 **Out of scope:** ads, Postiz analytics, creating Postiz customers by API (there is no such
-API), changing Postiz's code.
+API), changing Postiz's code. **X and Pinterest** are out too: Sammish decided on 1 Jan 2027
+not to buy X's paid API plan and not to use Pinterest.
 
 ## Our Postiz server
 
@@ -76,9 +79,9 @@ These are the facts Arun gave on 15 Dec 2026, from his "Postiz for developers" r
 | --- | --- |
 | LinkedIn (profile and Page) | App not created yet. Page posting needs LinkedIn's Community Management API approval; until then no LinkedIn account can connect at all |
 | YouTube | App not created yet. Video only. Uploads stay private until Google's YouTube audit passes; in testing mode a channel must reconnect every 7 days (the hub shows it as Expired, with Reconnect) |
-| X | Needs a paid API plan: waiting for Sammish |
+| X | Out: no paid API plan (Sammish, 1 Jan 2027) |
 | Threads | **Connected in TBO Postiz test** (19 Dec, the test account). The Meta app is in development mode, so only that test account can connect. Clients' accounts work only after Meta's App Review, which isn't submitted yet. Posts text, images or video; the account must be public. Connect only through Postiz's screen or the hub's connect link, never the Meta developer portal's token generator |
-| Pinterest | Only if Sammish says yes |
+| Pinterest | Out (Sammish, 1 Jan 2027) |
 | TikTok | On hold: blocked in India. Kept in the design; it just won't connect |
 | Facebook, Instagram | Never in Postiz |
 | Bluesky | No developer app needed, so it is how the whole path (post, poll, webhook) is tested until the other apps are ready. Connected in the Postiz screen (it can't use connect links), then found by Refresh. Proposed as a test channel only |
@@ -107,22 +110,27 @@ Arun, 15 Dec). This has four consequences:
 - **Only Approved or Scheduled posts** (`PUBLISHABLE`) can be queued. The sender checks the
   status again when the post is due, and a post that is no longer approved fails with that
   reason.
+- **A post already live through the hub can still be queued** (`can_go_out`). Publishing to
+  Meta first marks the post Published, and that must not shut out the other networks. It
+  stays Published while they go out, also when they are scheduled. A post someone marked
+  published by hand can't be queued: it may be on those networks already.
 - **Approvals can't be bypassed.** The existing guards stay the only way into Approved:
   `HDContentPost.guard_client_approval` (a post that went to the client needs the client's
   yes) and the Digital Marketing Head's Manager Approved step. Postiz adds no new way in.
 - The doctypes are System Manager only. The API acts as the system after the check above.
   The API key is never sent to the browser.
-- **Proposed:** Settings → Postiz can also be edited by the Digital Marketing Head, who makes
-  the live key and pastes it in. A pasted key is write-only: it can be replaced, never read
-  back.
+- **Settings → Postiz** is for System Managers only (`check_admin`), like Settings → Meta.
+  The key is write-only: it can be replaced or removed, never read back. The Step 1 proposal
+  to let the Digital Marketing Head edit it is **not built**; until Sammish agrees, a System
+  Manager pastes the key the Digital Marketing Head makes.
 
 ## Data
 
 | Doctype | Fields |
 | --- | --- |
-| **HD Postiz Settings** (single) | `enabled`, `base_url` (`https://social.teambackoffice.com/api/public/v1`), `api_key` (Password), `webhook_secret` (Password), `webhook_url` (read-only, to paste into Postiz) |
-| **HD Postiz Channel** | `customer`, `branch`, `project`, `platform` (LinkedIn, LinkedIn Page, YouTube, X, Threads, TikTok, Pinterest, Bluesky), `postiz_integration_id` (unique), `display_name`, `profile_url` (built from the channel's `profile` on Refresh; the post's link when a platform returns none), `status` (Connected / Expired / Error), `last_error`, `connected_by`, `connected_on`. **Proposed addition:** `defaults` (JSON) for the settings a person picks once per channel: Pinterest board, YouTube visibility, TikTok privacy level |
-| **HD Content Publish** (existing child, `meta_publishes`) | New `provider` (Meta / Postiz; a patch sets Meta on existing rows), `external_id` (Postiz post id), `postiz_channel` (Link). `target` gains the six platforms. Status gains **Sent** (Postiz accepted it, not yet live). `permalink` holds the live link |
+| **HD Postiz Settings** (single, System Manager) | `enabled`, `base_url` (default `https://social.teambackoffice.com/api/public/v1`, trailing `/` dropped), `api_key` (Password), `webhook_secret` (Password, made on first save). The webhook URL isn't stored: `webhook_url()` builds it from the secret, and Settings → Postiz shows it with **Copy** |
+| **HD Postiz Channel** | `project` (required), `customer` and `branch` (set from the project on save), `platform` (LinkedIn, LinkedIn Page, YouTube, Threads, TikTok, Bluesky), `status` (Connected / Expired / Error), `last_error`, `postiz_integration_id` (unique), `display_name`, `profile`, `profile_url` (built from `profile` on save), `picture`, `max_length` (the channel's text limit from `GET /integration-settings/{id}`, read when added), `connected_by`, `connected_on`, `defaults` (JSON: YouTube `visibility` and `made_for_kids`, TikTok `privacy_level`; only the values Postiz takes are kept) |
+| **HD Content Publish** (existing child, `meta_publishes`) | New `provider` (Meta / Postiz, default Meta; adding the column fills existing rows with Meta, so no patch is needed), `postiz_channel` (Link), `external_id` (Postiz post id), `sent_on` (when Postiz took it; the poll's range starts from the oldest), `postiz_settings` (JSON: the answers the post goes out with). `target` gains the Postiz platforms. Status gains **Sent** (Postiz accepted it, not yet live). `permalink` holds the live link |
 
 **Which project a channel belongs to.** This reuses the Meta logic:
 `content_project_for(customer, branch)` finds the post's project. The fallback copies
@@ -133,14 +141,18 @@ branch. So a branch's channels only ever get that branch's posts.
 
 The tab sits next to Meta, with the same visibility rule.
 
-1. **Add channel**: pick the platform. The hub calls `POST /integrations/connect` with
-   `redirectUrl` back to `/projects/<project>/social`, and shows the link with **Copy** (to
-   send to the client) and **Open** (if the person has the client's login). The link works
-   for one hour and needs no Postiz login.
-2. **Refresh**: reads `GET /integrations` and lists the channels no project has claimed yet.
-   It uses `?group=` when the client's Postiz customer is known. The person ticks this
-   client's channels, and the hub creates HD Postiz Channel rows with `connected_by` and
-   `connected_on`.
+1. **Connect an account**: pick the platform and press **Get link**. The hub calls
+   `POST /integrations/connect` with `redirectUrl` back to `/helpdesk/projects/<project>/social`,
+   and shows the link with **Copy** (to send to the client) and **Open** (if the person has
+   the client's login). The link works for one hour and needs no Postiz login.
+2. **Refresh** (page header): reads `GET /integrations` once, brings every hub channel's
+   status in step with it (below), and lists under **New in Postiz** the channels no project
+   has claimed yet, leaving out switched-off ones and any platform the hub doesn't publish to
+   (Facebook and Instagram included). The person ticks this client's channels and presses
+   **Add to this project**; the hub creates HD Postiz Channel rows with `connected_by`,
+   `connected_on` and the channel's text limit. (Step 1 said `?group=` would narrow the
+   list to the client's Postiz customer. It isn't used: the hub doesn't know a client's
+   Postiz customer, and the ticks decide.)
 3. Postiz customers (groups) are set up in the Postiz UI. The API can't create them, so the
    hub's own `project` link is what it relies on.
 4. **Status** follows Postiz:
@@ -150,29 +162,46 @@ The tab sits next to Meta, with the same visibility rule.
    - **Error**, with "Disabled in Postiz": `disabled` is true on Refresh (someone switched it
      off in Postiz).
    - **Error**, with "Removed in Postiz": the channel has gone from `/integrations`.
-   - Back to **Connected** when Refresh finds it enabled again.
+   - Back to **Connected** when Refresh finds it enabled again. This includes **Expired**:
+     Postiz can't tell the hub whether a sign-in has been renewed, so Refresh after a
+     **Reconnect** clears it. A channel nobody reconnected also shows Connected again until
+     its next post fails the same way.
 5. **Platforms connected by a form** (Bluesky: handle and app password) can't use connect
    links; Postiz answers 400. The organisation's owner connects them in the Postiz screen,
    then presses **Refresh** in the hub. **Add channel** offers only sign-in platforms.
 6. **Remove** asks first, then deletes the hub's row. It leaves the channel in Postiz (an
    admin removes it there), and is refused while the channel has Queued or Sent rows.
+7. **Defaults**: a YouTube channel has *Default visibility* (Public, Unlisted, Private) and
+   *Made for kids* (or *Ask each time*); a TikTok channel has *Who can see videos* (or *Ask
+   each time*). Each saves as soon as it is picked, and the dialog starts from it.
 
 ## Publishing (the dialog)
 
-The card footer's publish action opens one **Publish** dialog. Its targets are grouped by
-provider:
+The card footer's **Publish** button (shown for Approved and Scheduled posts, to whoever
+could use Publish to Meta before) opens one **Publish** dialog with two sections, each with
+its own **Publish now** / **Schedule** button:
 
 - **Meta**: the existing `MetaPublishPanel.vue`, unchanged.
-- **Social (Postiz)**: one tick per connected channel. The defaults come from the post's
-  `platforms`.
+- **LinkedIn, YouTube and more** (`PostizPublishPanel.vue`): one tick per channel of the
+  post's project (`channels_for`). The channels matching the post's `platforms` start
+  ticked. The section is left out when Postiz is switched off and the post has no Postiz
+  rows. A post already live through the hub has it in its **Boost this post** dialog; a post
+  marked published by hand doesn't.
 
-Each target that can't take this post shows why. The dialog also shows the caption and media
-that will go out, plus the per-platform fields: YouTube title and made-for-kids, Pinterest
-board, TikTok privacy. Then **Now** or **Schedule** with date and time, defaulting to the
-post's planned time.
+A channel that can't take this post shows why, and can't be ticked. Whoever may not publish
+sees who can; a post that can't go at all (Postiz off, no channels, not approved) shows the
+reason, with a link to the Social tab when there are no channels. The section also shows the
+caption and media that will go out. Ticking YouTube asks for the video title (the post's
+title to start with), visibility and made-for-kids; ticking TikTok asks who can see it and
+an optional title. Both start from the channel's defaults, and the titles are checked as they
+are typed. Then **Publish now** or **Schedule** with date and time, defaulting to the post's
+planned time.
 
-Each target has a status chip: Queued, Publishing, Sent, Published with a link, Failed with
-the reason. The dialog looks again every 5 seconds while anything is in progress.
+Each channel sent to has a row with a status chip: Queued (with its time), Sending, **Sent to
+Postiz** (Postiz has it; the link shows once the network has posted it), Published with
+**View post**, Failed with the reason. A Queued or Sent row has **Take off**; a Failed row
+has **Retry** (see [Cancel](#cancel)). A channel with a row isn't offered again in the ticks.
+The section looks again every 5 seconds while anything is Queued, Sending or Sent.
 
 **Caption:** `caption_for(post)`, the same text Meta gets: the sub copy as plain text (the
 title when it is empty) plus the hashtags. Malayalam is already repaired when the post is
@@ -186,25 +215,27 @@ says what to change.
 | Platform | Refused when |
 | --- | --- |
 | Facebook, Instagram | Always: "Use Publish to Meta" |
-| Any | An image over 10 MB or a video over 1 GB (Postiz's upload limits); no text and no media; text over the channel's limit from `GET /integration-settings/{id}`; images mixed with video; a file type Postiz won't take (JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF, MP4 only; documents and design files never) |
-| X | Text over 280 characters; more than 4 images or more than one video |
-| YouTube | Not exactly one video; title missing or outside 2 to 100 characters; made-for-kids not answered |
-| TikTok | Client's country is India (see [TikTok and India](#tiktok-and-india)); no video (photo posts: see open questions); privacy level not set; title over 90 characters |
-| LinkedIn | Video over LinkedIn's size or length limit; more than one video |
-| Pinterest | No image; no board; title over 100 characters |
-| Threads | Text over 500 characters |
+| Any | An image over 10 MB or a video over 1 GB (Postiz's upload limits); no text and no media; images mixed with video; more than one video; a MOV, AVI, MKV or other non-MP4 video attached ("Convert it to .mp4"); text over the channel's limit (`max_length` from `GET /integration-settings/{id}`, else the table below). Only JPEG, PNG, GIF, WebP, AVIF, BMP, TIFF and MP4 go out; other attachments (documents, design files) are never sent |
+| YouTube | Not exactly one video; title outside 2 to 100 characters; made-for-kids not answered; a visibility other than public, unlisted or private |
+| TikTok | Client's country is India (see [TikTok and India](#tiktok-and-india)); no video; privacy level not one of Postiz's four; title over 90 characters |
+| LinkedIn, LinkedIn Page | Text over 3,000 characters; more than 20 images |
+| Threads | Text over 500 characters; more than 20 images |
 | Bluesky | Text over 300 characters; more than 4 images |
 
-Required settings are read from `integration-settings`. The fixed numbers in this table go
-into one constant, checked against each platform's current documentation at build time.
+The fixed numbers are constants in `helpdesk/integrations/postiz/rules.py` (`TEXT_MAX`,
+`MEDIA_MAX`, the title limits). LinkedIn's own video size and length limits aren't checked
+by the hub: a video LinkedIn refuses comes back as a Postiz ERROR.
+
+Facebook and Instagram can't be chosen at all: they are never offered on Refresh, and HD
+Postiz Channel has no such platform.
 
 TikTok is always sent with `content_posting_method: DIRECT_POST`. With UPLOAD, Postiz reports
 "published" while TikTok has only saved a draft.
 
 ## Sending
 
-`publish_due` (already every 5 minutes) also sends due Postiz rows. **Publish now** enqueues
-the same job at once.
+`helpdesk.integrations.publishing.publish_due` (every scheduler tick, as Meta's was) sends due
+rows of both providers. **Publish now** enqueues the same job (`process_post`) at once.
 
 1. **Claim**: rows go Queued → Publishing under the post lock, as for Meta, so nothing is
    sent twice.
@@ -231,8 +262,9 @@ the same job at once.
 Creating posts is limited by Postiz's `API_LIMIT`: 300 an hour per organisation on our
 server. Only `POST /posts` counts.
 
-- A `429` is not an attempt: the row stays Queued with `next_try_on` at the next window, so a
-  busy hour delays posts but never fails them.
+- A `429` is not an attempt: the row goes back to Queued with `next_try_on` an hour later
+  and the note "Postiz's hourly limit is used up; it goes out next hour", so a busy hour
+  delays posts but never fails them.
 - The poll and other reads stay at one call every 5 minutes.
 
 ### Retries
@@ -240,26 +272,35 @@ server. Only `POST /posts` counts.
 The same as Meta: three tries, 5 then 15 minutes apart, for network errors and 5xx. Any other
 4xx fails the row at once.
 
-**Never retried blindly after a timeout or a 5xx on `POST /posts`**, because Postiz may
-already have taken the post. The hub first looks for it with `GET /posts` (same channels,
-last 30 minutes, same text):
+**Never retried blindly after a timeout, a dropped connection or a 5xx on `POST /posts`**
+(`PostizError.answer_lost`), because Postiz may already have taken the post. The hub first
+looks for it with `GET /posts` (from 5 minutes before the send, the same channel, the same
+words of the caption):
 
-- found → it takes those ids
-- not found → the rows fail with "Check Postiz before trying again"
+- found → it takes that id, and the row is Sent
+- not found, or the look-up fails too → the row fails with "Postiz didn't confirm the post.
+  Check Postiz before trying again."
 
-A row left Publishing for 30 minutes is freed as Failed (`free_stale_rows`).
+When no connection was made at all (`never_connected`), Postiz can't have the post, so the
+row is tried again as usual.
+
+A row left Publishing for 30 minutes is freed as Failed (`free_stale_rows`), with "The post
+was interrupted. Check Postiz before trying again."
 
 **After the final failure**, the post's owner, its digital marketer and the Digital Marketing
 Head(s) are notified (`tell_failure`).
 
 ### Cancel
 
-- A **Queued** target is simply taken off.
-- A **Sent** target is cancelled with `DELETE /posts/{external_id}`. Each target is its own
-  group, so this cancels only that one.
+- **Take off** on a **Queued** row simply drops it.
+- **Take off** on a **Sent** row calls `DELETE /posts/{external_id}` (a 404, already gone, is
+  fine) and drops the row. Each target is its own group, so this cancels only that one.
+- Meta's **Cancel scheduled posts** only takes Meta rows off, and Postiz's only Postiz rows.
 - A target that is already live can't be cancelled from the hub.
 
-**Retrying** one failed target sends it again on its own.
+**Retry** on a failed row first asks "Postiz may have published this. Check <channel> before
+sending it again." **Send again now** queues that channel again on its own, now, with the
+answers in the dialog (empty answers leave the channel's defaults).
 
 ## Completion
 
@@ -274,9 +315,8 @@ Head(s) are notified (`tell_failure`).
     the final link, which doesn't change later.
     - `releaseURL` is empty only on TikTok. The row is then Published without a link, and the
       post goes straight to the profile link.
-    - Two links aren't the post itself: an X article gives `https://x.com/i/articles`, and
-      Threads gives the profile page when Postiz can't fetch the post's link. Both are
-      stored as they come.
+    - One link isn't the post itself: Threads gives the profile page when Postiz can't
+      fetch the post's link. It is stored as it comes.
   - `ERROR`: the row becomes Failed with Postiz's `error`, and the failure is notified. The
     error `Refresh channel needed` also marks the channel **Expired** (see
     [Connecting a client](#connecting-a-client-project--social-tab)).
@@ -298,23 +338,22 @@ Head(s) are notified (`tell_failure`).
   checks `webhook_secret`; a wrong or missing secret gets 403. Postiz doesn't document or sign
   the payload, so it is never trusted: a valid call only enqueues the same poll at once.
 - **When every target of the post is Published** (Meta and Postiz alike), `refresh_post` sets
-  the post **Published**, with `published_url` (Meta's link first, else the first Postiz
-  link) and `published_on`, and adds a timeline line. This is the existing Meta code moved to
-  the shared module.
+  the post **Published**, with `published_url` (Facebook's link, else Instagram's, else the
+  first other link) and `published_on`, and adds a timeline line. This is the existing Meta
+  code moved to the shared module.
 - **A Published post needs a link** (`HDContentPost.validate_published`). When no target
-  returned one, `published_url` falls back to the first channel's `profile_url`. Meta does
-  the same, falling back to the Instagram profile.
-- **`profile_url`** is built on Refresh from the channel's `profile`: its username, which
-  Postiz sets at connect time and doesn't change on token refreshes.
+  returned one, each provider offers its fallback, Meta first: the Facebook post, else the
+  Instagram profile; then the first Postiz channel's `profile_url`.
+- **`profile_url`** is built whenever the channel is saved (so on Add and Refresh) from its
+  `profile`: the username, which Postiz sets at connect time and doesn't change on token
+  refreshes. A leading `@` is dropped, except on YouTube, whose handle keeps it.
 
   | Platform | `profile_url` |
   | --- | --- |
   | LinkedIn | `https://www.linkedin.com/in/<profile>` |
   | LinkedIn Page | `https://www.linkedin.com/company/<profile>` |
   | YouTube | `https://www.youtube.com/<profile>` (the handle includes its `@`) |
-  | X | `https://x.com/<profile>` |
   | Threads | `https://www.threads.net/@<profile>` |
-  | Pinterest | `https://www.pinterest.com/<profile>/` |
   | Bluesky | `https://bsky.app/profile/<profile>` |
   | TikTok | `https://www.tiktok.com/@<profile>` |
 
@@ -333,38 +372,45 @@ report. A test proves it.
 
 - The API key and webhook secret are Password fields. They are never returned to the
   browser.
-- Every Postiz error passes through a `redact` helper before it reaches a log, a row's
-  `error`, a notification or the UI. It works like `ai_engine.redact`: it removes the key and
-  anything that looks like a secret, and cuts long errors short.
+- Every Postiz error passes through `ai_engine.redact` (with the key) in the client, before
+  it reaches a log, a row's `error`, a notification or the UI: the key and anything that
+  looks like a secret are removed, and long errors are cut short. 401 and 403 get the hub's
+  own message (the key, or a site Postiz doesn't answer), never Postiz's text.
 - Postiz never fetches from the hub, and hub files are never made public. The copy uploaded
   to Postiz is public by link and never deleted, so only an approved post's media is
   uploaded, and only when it is being sent.
 
-## Code layout (Step 2)
+## Code layout
 
-- **Shared module.** The provider-neutral parts of `helpdesk/integrations/meta/publisher.py`
-  move to `helpdesk/integrations/publishing.py`: claim, retries, stale rows,
-  `refresh_post`, `tell_failure`. Meta then uses them from there, and its tests must stay
-  green.
-  This avoids a second copy of the queue logic.
+- **Shared module** `helpdesk/integrations/publishing.py`: the provider-neutral parts moved out
+  of `helpdesk/integrations/meta/publisher.py`: `publish_due`, `process_post`, the claim,
+  retries, stale rows, `record_failure`, `record_published`, `refresh_post`, `tell_failure`,
+  `caption_for` and `post_media`. It hands each claimed row to its provider's module
+  (`PROVIDERS`), which has `publish_row`, `stale_error` and `fallback_url`. Meta uses it from
+  there, and its tests stay green.
 - `helpdesk/integrations/postiz/`:
-  - `client.py`: the HTTP calls, with redacted errors
-  - `rules.py`: the early refusals
-  - `publisher.py`: sending
-  - `poll.py`: completion
-- `helpdesk/api/postiz.py`: test connection (`GET /is-connected`), add / refresh / remove
-  channel, queue, cancel, state, webhook.
-- UI:
-  - `components/Settings/Postiz/PostizSettings.vue`
-  - `pages/tasky/ProjectSocial.vue`
-  - `pages/content/components/PostizPublishPanel.vue`, inside the Publish dialog next to
+  - `client.py`: `PostizClient`, the HTTP calls, with redacted errors (`PostizError`)
+  - `rules.py`: the early refusals and the values Postiz takes
+  - `publisher.py`: who and which channels, queueing, sending, cancelling, the dialog's state
+  - `poll.py`: completion (`poll_sent`, in the scheduler next to `publish_due`)
+  - `channels.py`: connect links, Refresh, add, remove, defaults
+- Doctypes: `HD Postiz Settings`, `HD Postiz Channel`; new fields on `HD Content Publish`.
+- `helpdesk/api/postiz.py`: settings (get, save, test the key with `GET /is-connected`),
+  channels (list, connect link, refresh, add, remove, defaults), publishing (state, publish,
+  unschedule) and the webhook.
+- UI (`desk/src/`):
+  - `components/Settings/Postiz/PostizSettings.vue` (Settings → Postiz, System Managers)
+  - `pages/tasky/ProjectSocial.vue` (route `TaskySocial`, `/projects/:projectId/social`;
+    the **Social** tab after Meta, for `can_handle_credentials`)
+  - `pages/content/components/PostizPublishPanel.vue`, in `EntryActionDialog.vue` under
     `MetaPublishPanel.vue`
+  - `pages/tasky/postizMeta.ts`: the option lists and status chips both share
 
 ## Tests
 
 `helpdesk/tests/test_postiz_publishing.py`, in the style of `test_meta_publishing.py`, with
-Postiz mocked by a `FakePostiz` in `helpdesk/test_utils.py`, like `FakeGraph`. No real Postiz
-call. They cover:
+Postiz mocked by a `FakePostiz` in `helpdesk/test_utils.py`, like `FakeGraph` (with
+`enable_postiz` and `make_postiz_channel`). No real Postiz call. They cover:
 
 - **Sending:** claim and no double send; one call per target
 - **Outcomes:**
@@ -372,8 +418,10 @@ call. They cover:
   - temporary error, then retry
   - final failure, with notifications
   - a 429 that doesn't use an attempt
-- **The "may have posted" timeout:** found in Postiz → ids taken; not found → failed with
-  "check Postiz"
+- **The "may have posted" timeout, 5xx or dropped connection:** found in Postiz → ids taken;
+  not found, or the look-up fails → failed with "check Postiz"; never connected → tried again
+- **Already live through Meta:** the other networks can still be sent to or scheduled, and the
+  post stays Published; one marked published by hand can't
 - **Completion:**
   - poll to Published, with `releaseURL`, and without it (the post goes straight to the
     channel's profile link)
@@ -390,7 +438,12 @@ call. They cover:
 - **Branches:** a branch's channel never gets another branch's post
 - **Approvals:** a post that isn't approved, or that went to the client without its yes,
   can't be queued or sent
-- **Refusals:** each early refusal, Facebook and Instagram included
+- **Refusals:** each early refusal, Facebook and Instagram included; a long copy line still
+  offers YouTube, to retitle in the dialog
+- **Settings and channels:** the key is write-only and the webhook URL carries the secret;
+  only System Managers change settings; Refresh lists free channels and marks removed or
+  disabled ones; the connect link comes back to the Social tab; Bluesky has none; a channel
+  with waiting posts can't be removed; defaults keep only values Postiz takes
 - **Captions:** a Malayalam caption goes out unchanged
 - **Cancel:** a Queued target; a Sent target, leaving the others
 - **Delivery report:** a Postiz-published post is counted
@@ -401,13 +454,14 @@ call. They cover:
    follow; see [Platform status](#platform-status).
 2. **Organisation**: the live one is made by the Digital Marketing Head. Development uses
    *TBO Postiz test*. Registration is closed: Arun opens it on request.
-3. **Key**: Postiz → Settings → copy the API key into that hub's Settings → Postiz, with
-   **Enabled** on, then **Test connection**. The test key goes only into a test hub.
-4. **Webhook**: Postiz → Settings → Webhooks → the hub's `webhook_url` (it carries the
-   token), all channels, then **Send Test**.
-5. **Per client**: project → **Social** → **Add channel** for each platform, send the link,
-   **Refresh**, then tick the channels. While an app is in testing mode, Arun first adds
-   the client's account as a tester.
+3. **Key**: Postiz → Settings → Public API: copy the key into that hub's Settings → Postiz,
+   turn **Enabled** on, save, then **Test the key**. The test key goes only into a test hub.
+4. **Webhook**: after the first save, Settings → Postiz shows the webhook URL (it carries the
+   secret) with **Copy**. Add it in Postiz → Settings → Webhooks for all channels, then
+   **Send Test**.
+5. **Per client**: project → **Social** → **Get link** for each platform, send the link,
+   **Refresh**, then tick the channels and **Add to this project**. While an app is in
+   testing mode, Arun first adds the client's account as a tester.
 
 The build is tested on a test hub on tbocloud, against the test organisation. The Threads test
 channel is connected there and is the first real platform to test with. Its login comes from
@@ -422,30 +476,36 @@ reach and engagement for these platforms into the Client report, the way Meta in
 
 ## Pilot
 
-LinkedIn first, then YouTube and X. Done when a client's approved post publishes from the
+LinkedIn first, then YouTube. Done when a client's approved post publishes from the
 calendar and its live link is written back, and CI is green on the PR.
 
 **Risk:** no LinkedIn account can connect until LinkedIn approves the Community Management
 API, and the LinkedIn app isn't created yet. The build can be finished and proven end to end
-with Bluesky by 8 Jan. A real LinkedIn post depends on LinkedIn's approval date.
+with the Threads test channel by 8 Jan. A real LinkedIn post depends on LinkedIn's approval date.
 
-## For Sammish to agree
+## Decisions and what is still open
 
-1. **One Publish dialog with both providers.** I'm proposing one dialog with a Meta section
-   (unchanged) and a Social section, rather than a second footer button.
+Built as proposed in Step 1:
+
+1. **One Publish dialog with both providers**: a Meta section (unchanged) and a Postiz
+   section, behind one **Publish** footer button.
 2. **One Postiz call per platform** instead of the task's one call per post. Our limit is 300
    an hour, not 30, so each platform can be cancelled and retried on its own.
-3. **`defaults` on HD Postiz Channel**, so the Pinterest board, YouTube visibility and TikTok
+3. **`defaults` on HD Postiz Channel**, so YouTube visibility and made-for-kids and TikTok
    privacy are chosen once per channel, not on every post.
+
+Still open:
+
 4. **TikTok:** banned in India since 2020. Leave it out of the pilot, and later add it only for
    clients outside India (such as UAE clients), if our Postiz server can reach TikTok? If
    yes: video only, or photo posts too?
 5. **The pilot-ready date of Fri 8 Jan 2027**, which the task asks me to confirm. The build
-   can be ready and proven with Bluesky by then. A real LinkedIn post waits for LinkedIn's
+   can be ready and proven with the Threads test channel by then. A real LinkedIn post waits for LinkedIn's
    approval.
-6. **The Digital Marketing Head may edit Settings → Postiz**, to paste the live key.
-7. **Your decisions, which Arun is waiting on:** who creates and owns the platform test accounts (Arun then adds them as testers); the X paid
-   API plan; Pinterest yes or no.
+6. **The Digital Marketing Head may edit Settings → Postiz**, to paste the live key. Not
+   built: System Managers only until this is agreed.
+7. **Answered by Sammish (1 Jan 2027):** no X paid API plan, so X is out; no Pinterest; Arun
+   adds the platform test accounts as testers.
 8. **Bluesky as a test channel only.** It can't use connect links: a client would have to
    give their Bluesky app password to someone with a Postiz login. Arun and I suggest keeping
    it for testing. Do you agree?

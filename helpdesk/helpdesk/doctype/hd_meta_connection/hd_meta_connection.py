@@ -1,7 +1,6 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # For license information, please see license.txt
 
-import frappe
 from frappe.model.document import Document
 
 PENDING = "Pending"
@@ -17,14 +16,10 @@ class HDMetaConnection(Document):
     def set_customer(self):
         """The project's HD Customer, when it names one."""
         from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
-            project_customer_fields,
+            project_customer,
         )
 
-        for field in project_customer_fields():
-            value = frappe.db.get_value("Project", self.project, field)
-            if value and frappe.db.exists("HD Customer", value):
-                self.customer = value
-                return
+        self.customer = project_customer(self.project) or self.customer
 
     def page_token(self) -> str | None:
         return self.get_password("page_access_token", raise_exception=False)

@@ -9,6 +9,7 @@ from helpdesk.api import meta as meta_api
 from helpdesk.helpdesk.doctype.hd_content_post.hd_content_post import (
     content_project_for,
 )
+from helpdesk.integrations import publishing
 from helpdesk.integrations.meta import connect, publisher, signing
 from helpdesk.test_utils import (
     FakeGraph,
@@ -33,7 +34,7 @@ SALES = "meta.sales@meta.example"
 HEAD = "meta.head@meta.example"
 SLEEP = "helpdesk.integrations.meta.flows.time.sleep"
 ENQUEUE = "helpdesk.integrations.meta.publisher.frappe.enqueue"
-NOTIFY = "helpdesk.integrations.meta.publisher.notify_users"
+NOTIFY = "helpdesk.integrations.publishing.notify_users"
 
 OAUTH = {
     "POST oauth/access_token": {},
@@ -103,7 +104,7 @@ class MetaCase(FrappeTestCase):
 
     def publish(self, targets, **kwargs):
         publisher.queue(self.post.name, targets, **kwargs)
-        publisher.process_post(self.post.name)
+        publishing.process_post(self.post.name)
 
 
 class TestMetaSigning(MetaCase):
@@ -518,7 +519,7 @@ class TestMetaPublishing(MetaCase):
         self.assertEqual(post.status, "Scheduled")
         self.assertIsNotNone(post.meta_publish_on)
         # not due yet
-        self.assertEqual(publisher.due_rows(), [])
+        self.assertEqual(publishing.due_rows(), [])
         publisher.cancel_queued(self.post.name)
         post.reload()
         self.assertEqual(post.status, "Approved")
@@ -547,8 +548,8 @@ class TestMetaPublishing(MetaCase):
             }
         )
         with graph.patch():
-            publisher.publish_due()
-            publisher.publish_due()
+            publishing.publish_due()
+            publishing.publish_due()
         self.assertEqual(graph.paths("POST"), ["page-1/feed"])
         self.assertEqual(self.rows()["Facebook"].status, "Published")
 
@@ -563,12 +564,12 @@ class TestMetaPublishing(MetaCase):
             }
         }
         with patch(NOTIFY) as notify, FakeGraph(busy).patch():
-            publisher.process_post(self.post.name)
+            publishing.process_post(self.post.name)
             row = self.rows()["Facebook"]
             self.assertEqual((row.status, row.attempts), ("Queued", 1))
             self.assertGreater(row.next_try_on, now_datetime())
             # not due until the wait is over
-            publisher.process_post(self.post.name)
+            publishing.process_post(self.post.name)
             self.assertEqual(self.rows()["Facebook"].attempts, 1)
             for tries in (2, 3):
                 frappe.db.set_value(
@@ -577,7 +578,7 @@ class TestMetaPublishing(MetaCase):
                     "next_try_on",
                     add_to_date(now_datetime(), minutes=-1),
                 )
-                publisher.process_post(self.post.name)
+                publishing.process_post(self.post.name)
             row = self.rows()["Facebook"]
             self.assertEqual((row.status, row.attempts), ("Failed", 3))
             notify.assert_called_once()
@@ -598,8 +599,8 @@ class TestMetaPublishing(MetaCase):
             }
         )
         with patch(NOTIFY) as notify, graph.patch():
-            publisher.process_post(self.post.name)
-            publisher.publish_due()
+            publishing.process_post(self.post.name)
+            publishing.publish_due()
         row = self.rows()["Facebook"]
         self.assertEqual((row.status, row.attempts), ("Failed", 1))
         self.assertIn("Check the page before trying again", row.error)
@@ -629,7 +630,7 @@ class TestMetaPublishing(MetaCase):
         with patch.object(
             publisher, "now_datetime", return_value=add_to_date(when, hours=1)
         ):
-            self.assertEqual(publisher.due_rows(), [])
+            self.assertEqual(publishing.due_rows(), [])
 
     def test_editing_other_fields_leaves_the_schedule_alone(self):
         self.connect()
@@ -652,7 +653,7 @@ class TestMetaPublishing(MetaCase):
             }
         }
         with patch(NOTIFY) as notify, FakeGraph(expired).patch():
-            publisher.process_post(self.post.name)
+            publishing.process_post(self.post.name)
         self.assertEqual(self.rows()["Facebook"].status, "Failed")
         self.assertEqual(
             frappe.db.get_value("HD Meta Connection", connection.name, "status"),
@@ -681,7 +682,7 @@ class TestMetaPublishing(MetaCase):
             update_modified=False,
         )
         with patch(NOTIFY):
-            publisher.free_stale_rows()
+            publishing.free_stale_rows()
         self.assertEqual(self.rows()["Facebook"].status, "Failed")
 
     def test_both_targets_publish_the_post_once_each_is_live(self):
