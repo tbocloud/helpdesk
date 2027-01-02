@@ -148,7 +148,7 @@ helpers are shared with the HR report in `helpdesk/api/dm_report.py`:
 
 ## PDF
 
-`export_pdf(month, from_date, to_date, sections)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `finance_deck` in
+`export_pdf(month, from_date, to_date, pages, outline)` sends a **slide deck** (16:9, on the shared slide templates; see *The download* in `docs/sales-reports.md`): `finance_deck` in
 `helpdesk/api/finance_report.py`. Slides: the cover; the twelve summary cards; receivables
 (a ring of what is owed by age, money-worded, beside the largest balances); receivables by
 client; expected collections; quotations and invoices (a ring each, by status); the month's
@@ -157,8 +157,8 @@ its budget); payroll by employee only for a viewer the ERP site shows salaries t
 the slide says who may see them); payables; cash flow (in and out, closing balance by
 account); the review cards. Amounts on cards and bars are in whole units.
 
-`sections` keeps to the ones picked in *Choose sections* (`docs/sales-reports.md`), as the
-page's tabs: Receivables has expected collections, Quotes & invoices the month's invoices, and
+`pages` keeps to the slides picked in *Choose pages* (`docs/sales-reports.md`). They are grouped
+as the page's tabs: Receivables has expected collections, Quotes & invoices the month's invoices, and
 Payroll & expenses the payables.
 
 ## Files

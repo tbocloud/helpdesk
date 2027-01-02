@@ -11,7 +11,7 @@ import { ref } from "vue";
 import { formatCount, formatMoney } from "./boost";
 
 export type SectionKey = "department" | "clients" | "team";
-/** The report's sections, as helpdesk.api.dm_report.SECTIONS. */
+/** The report's sections, as the parts of helpdesk.api.dm_report.dm_deck. */
 export const SECTIONS: ReportSection<SectionKey>[] = [
   {
     key: "department",

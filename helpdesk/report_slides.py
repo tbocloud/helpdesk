@@ -5,7 +5,11 @@ wkhtmltopdf's WebKit has no flexbox, grid or canvas, so the charts are inline SV
 row of boxes is a table; the geometry is worked out here, not in the template."""
 
 import math
+from collections import Counter
+from zlib import crc32
 
+import frappe
+from frappe import _
 from frappe.utils import flt
 
 # 16:9, as a presentation slide. wkhtmltopdf takes the width and height over the page size
@@ -138,6 +142,10 @@ RATING_TONES = {
 }
 
 
+# the slides of a deck that belong to none of its report's sections
+COVER, CLOSING = "cover", "closing"
+
+
 class Deck:
     """A report's slides, for `helpdesk/templates/slides/deck.html`. Every text is
     worded by the caller (translated, numbers formatted); the deck only lays them out.
@@ -186,6 +194,7 @@ class Deck:
         self.slides.append(
             {
                 "kind": kind,
+                "section": self.current or COVER,
                 "title": title,
                 "note": note,
                 "eyebrow": self.eyebrow,
@@ -200,9 +209,25 @@ class Deck:
         self.foot = foot
         return self
 
-    def cover(self, kicker: str, title: str, lede: str, hero: list[tuple]):
-        """`hero`: up to four (label, value) headline numbers."""
-        return self.add("cover", title, kicker=kicker, lede=lede, hero=hero[:4])
+    def cover(
+        self,
+        kicker: str,
+        title: str,
+        lede: str,
+        hero: list[tuple],
+        hero_section: str | None = None,
+    ):
+        """`hero`: up to four (label, value) headline numbers; they are the
+        `hero_section`'s, and go when no slide of it is kept (`pick`)."""
+        hero = hero[:4]
+        return self.add(
+            "cover",
+            title,
+            kicker=kicker,
+            lede=lede,
+            hero=hero,
+            hero_of=[hero_section] * len(hero) if hero_section else None,
+        )
 
     def tiles(
         self,
@@ -371,13 +396,80 @@ def ring(parts: list[tuple], text=None) -> dict:
 def read_sections(sections: str | None, known) -> set[str]:
     """The sections a download holds, from their names with commas ("summary,hours");
     all the report's (`known`) without any. An unknown one is refused."""
-    import frappe
-    from frappe import _
-
     picked = {name.strip() for name in (sections or "").split(",") if name.strip()}
     if picked - set(known):
         frappe.throw(_("Unknown report section."), frappe.ValidationError)
     return picked or set(known)
+
+
+def slide_ids(slides: list[dict]) -> list[str]:
+    """What a download's `pages` calls each slide: its section, and a short code of its
+    title and of how many before it have the same one, so that it stays the same while the
+    figures on it move."""
+    seen = Counter()
+    ids = []
+    for slide in slides:
+        place = (slide["section"], slide["title"])
+        seen[place] += 1
+        code = crc32(f"{slide['title']}|{seen[place]}".encode())
+        ids.append(f"{slide['section']}.{code:08x}")
+    return ids
+
+
+def outline(slides: list[dict]) -> list[dict]:
+    """A deck's slides for ChoosePagesDialog: each one's id, section, title (numbered when
+    several have the same one) and the `layout` and `charts` its sketch shows."""
+    places = [(slide["section"], slide["title"]) for slide in slides]
+    total, seen = Counter(places), Counter()
+    listed = []
+    for slide, place, name in zip(slides, places, slide_ids(slides)):
+        seen[place] += 1
+        listed.append(
+            {
+                "id": name,
+                "section": slide["section"],
+                "title": _("{0} ({1} of {2})").format(
+                    slide["title"], seen[place], total[place]
+                )
+                if total[place] > 1
+                else slide["title"],
+                "layout": slide.get("layout") or slide["kind"],
+                "charts": [card["kind"] for card in slide.get("cards") or []]
+                if slide.get("kind") == "charts"
+                else [],
+            }
+        )
+    return listed
+
+
+def pick(slides: list[dict], pages: str | None) -> list[dict]:
+    """The slides named in `pages` (`slide_ids`, with commas), or all without any. One that
+    isn't there any more is refused: the figures moved since the pages were picked. A
+    cover keeps only the headline figures whose section (`hero_of`) still has a slide."""
+    wanted = {name.strip() for name in (pages or "").split(",") if name.strip()}
+    if not wanted:
+        return slides
+    ids = slide_ids(slides)
+    if wanted - set(ids):
+        frappe.throw(
+            _("The report has changed since you chose its pages. Choose them again."),
+            frappe.ValidationError,
+        )
+    kept = [slide for slide, name in zip(slides, ids) if name in wanted]
+    sections = {slide["section"] for slide in kept}
+    return [
+        {
+            **slide,
+            "hero": [
+                figure
+                for figure, section in zip(slide["hero"], slide["hero_of"])
+                if section in sections
+            ],
+        }
+        if slide.get("hero_of")
+        else slide
+        for slide in kept
+    ]
 
 
 def send_deck(deck: Deck, title: str, filename: str):

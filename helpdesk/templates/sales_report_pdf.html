@@ -556,6 +556,7 @@
 {%- endmacro %}
 
 {% block slides %}
+{% if deck.cover %}
 {% set c = deck.cover %}
 <!-- the cover -->
 {# the Letter Head's header is on the cover only, and its footer on the closing slide only #}
@@ -595,6 +596,7 @@
   {% endif %}
   </div>
 </div>
+{% endif %}
 
 {% if deck.glance %}
 <!-- at a glance -->
@@ -830,9 +832,9 @@
 {% endcall %}
 {% endif %}
 
-{% if deck.team_pages %}
+{% if deck.team %}
 <!-- each salesperson's month -->
-{% for page in deck.team_pages %}
+{% for page in deck.team.pages %}
 {% call slide(_("Team performance"), _("One card per salesperson, most invoiced first.")) %}
 {% if page %}
 <table class="row">
@@ -941,7 +943,6 @@
 <!-- the deal board -->
 {% set bd = deck.board %}
 {% for page in bd.pages %}
-{% set first_page = loop.first %}
 {% call slide(_("Deal board"), bd.lede) %}
 {% if bd.empty %}
 {% if deck.errors.tracker %}<div class="warn-box">{{ deck.errors.tracker|e }}</div>{% else %}<div class="box empty">{{ _("No meeting or proposal this month.")|e }}</div>{% endif %}
@@ -966,7 +967,7 @@
         <div class="remark{{ ' muted' if not card.remark else '' }}">{{ (card.remark or card.no_remark)|e }}</div>
       </div>
       {% endfor %}
-      {% if col.key == "won" and first_page and page.won|length < 2 %}
+      {% if col.key == "won" and page.first and page.won|length < 2 %}
       <div class="good-soft" style="border-radius: 18px; margin-top: 14px; padding: 26px 30px; text-align: center; height: {{ 430 - page.won|length * 150 }}px; box-sizing: border-box">
         <div class="caps" style="color: #4f5f6b; margin-top: {{ 90 if not page.won else 20 }}px">{{ _("Won this month")|e }}</div>
         <div class="fig good-fig" style="font-size: 44px; margin: 22px 0 6px">{{ bd.won_value|e }}</div>
@@ -1008,7 +1009,7 @@
     {% endfor %}
   </tr>
 </table>
-{% if nt.moves and loop.last %}
+{% if nt.moves and page.last %}
 <div class="moves">
   <table><tr>
     <td style="width: 70px">{{ ibox("arrow-right", "watch", 50, 26) }}</td>
@@ -1020,7 +1021,7 @@
 {% endfor %}
 {% endif %}
 
-{% if brand.letter_head_footer %}
+{% if deck.closing and brand.letter_head_footer %}
 <!-- the closing slide -->
 <div class="sd sd-end">
   <h1>{{ _("Thank you")|e }}</h1>

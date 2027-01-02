@@ -1,16 +1,35 @@
 /**
- * A report's sections: one of them, all, or the ones picked in ChooseSectionsDialog, on the
- * page (kept in the address as `section` and `sections`) and in its download.
+ * A report's sections: one of them, all, or the ones picked in ChoosePagesDialog (a PDF by
+ * the page) or ChooseSectionsDialog, on the page (kept in the address as `section` and
+ * `sections`) and in its download.
  */
 import { __ } from "@/translation";
 import { computed, ref, type Ref } from "vue";
 import { useRoute } from "vue-router";
 
 export interface ReportSection<K extends string = string> {
-  /** as the report's SECTIONS on the server */
+  /** as the server names it */
   key: K;
   label: string;
   about: string;
+}
+
+/** One page of a report's PDF, as helpdesk.report_slides.outline lists it. */
+export interface PdfPage {
+  id: string;
+  /** a ReportSection's key, or "cover", "overview" or "closing" */
+  section: string;
+  title: string;
+  layout:
+    | "cover"
+    | "tiles"
+    | "charts"
+    | "table"
+    | "cards"
+    | "review"
+    | "notes"
+    | "heat";
+  charts: string[];
 }
 
 export function useReportSections<K extends string>(

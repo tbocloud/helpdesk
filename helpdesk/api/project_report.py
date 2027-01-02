@@ -16,6 +16,7 @@ from frappe.query_builder import Order
 from frappe.query_builder.functions import Date, IfNull, Sum
 from frappe.utils import (
     add_days,
+    cint,
     date_diff,
     flt,
     fmt_money,
@@ -45,7 +46,8 @@ from helpdesk.api.performance import sees_everyone, visible_employees
 from helpdesk.company_roles import ticked
 from helpdesk.helpdesk.doctype.project.project import DELIVERY_DATES
 from helpdesk.integrations.crm.leads import LeadsError, call_if_deployed, leads_on
-from helpdesk.report_slides import read_sections
+from helpdesk.report_slides import outline as list_slides
+from helpdesk.report_slides import pick, read_sections
 from helpdesk.support_contracts import ACTIVE
 from helpdesk.tasky.permissions import PROJECT_MANAGER_ROLE, ticked_projects
 from helpdesk.team_dashboard import assignees
@@ -173,14 +175,15 @@ def export_pdf(
     manager: str | None = None,
     department: str | None = None,
     project_type: str | None = None,
-    sections: str | None = None,
+    pages: str | None = None,
+    outline: int | str = 0,
 ):
     """The report as a PDF. With `project` it is that project's report, with `member`
-    that person's performance report. `sections` ("summary,hours") keeps to those."""
-    from helpdesk.project_report_deck import send_deck
+    that person's performance report. `pages` keeps to the slides picked from its
+    `outline`, which lists them instead."""
+    from helpdesk.project_report_deck import deck_context, send_deck
 
     require_access()
-    picked = read_sections(sections, rules.SECTIONS)
     report = build(
         read_filters(
             from_date,
@@ -195,7 +198,11 @@ def export_pdf(
         ),
         downloads=True,
     )
-    send_deck(report, report_title(report), file_name(report), picked)
+    deck = deck_context(report, report_title(report))
+    if cint(outline):
+        return list_slides(deck["slides"])
+    deck["slides"] = pick(deck["slides"], pages)
+    send_deck(deck, file_name(report))
 
 
 @frappe.whitelist()

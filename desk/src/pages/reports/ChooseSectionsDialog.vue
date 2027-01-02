@@ -14,7 +14,7 @@
     <div class="mt-3 flex items-center justify-between gap-3">
       <span class="text-sm tabular-nums text-ink-gray-7" aria-live="polite">
         {{
-          __("{0} of {1} picked", String(ready.length), String(offered.length))
+          __("{0} of {1} picked", String(ready.length), String(sections.length))
         }}
       </span>
       <span class="flex gap-1">
@@ -22,7 +22,7 @@
           size="sm"
           variant="ghost"
           :label="__('Select all')"
-          @click="ticked = [...offered]"
+          @click="ticked = sections.map((s) => s.key)"
         />
         <Button
           size="sm"
@@ -37,27 +37,22 @@
       <label
         v-for="{ key, label, about } in sections"
         :key="key"
-        class="flex items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors focus-within:ring-2 focus-within:ring-highlight"
+        class="flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors focus-within:ring-2 focus-within:ring-highlight"
         :class="
-          !offered.includes(key)
-            ? 'cursor-not-allowed border-outline-gray-1 bg-surface-gray-1'
-            : ready.includes(key)
-            ? 'cursor-pointer border-brand bg-brand-soft'
-            : 'cursor-pointer border-outline-gray-2 hover:border-outline-gray-3'
+          ready.includes(key)
+            ? 'border-brand bg-brand-soft'
+            : 'border-outline-gray-2 hover:border-outline-gray-3'
         "
       >
         <input
           v-model="ticked"
           type="checkbox"
           :value="key"
-          :disabled="!offered.includes(key)"
           class="mt-0.5 size-4 rounded-[4px] text-brand focus:outline-none focus:ring-0"
         />
         <span class="flex min-w-0 flex-col">
           <span class="text-sm font-medium text-ink-gray-9">{{ label }}</span>
-          <span class="text-xs text-ink-gray-6">{{
-            offered.includes(key) ? about : missingNote
-          }}</span>
+          <span class="text-xs text-ink-gray-6">{{ about }}</span>
         </span>
       </label>
     </fieldset>
@@ -91,10 +86,6 @@ const props = defineProps<{
   sections: ReportSection<K>[];
   /** ticked when it opens: the sections on the page */
   shown: K[];
-  /** the sections this download can hold, when not all of them */
-  offered?: K[];
-  /** under a section that isn't offered */
-  missingNote?: string;
 }>();
 const open = defineModel<boolean>("open", { required: true });
 const emit = defineEmits<{
@@ -102,16 +93,13 @@ const emit = defineEmits<{
   download: [sections: K[]];
 }>();
 
-const offered = computed<K[]>(
-  () => props.offered ?? props.sections.map((s) => s.key)
-);
 const ticked = ref([]) as Ref<K[]>;
 watch(open, (now) => {
   if (now) ticked.value = [...props.shown];
 });
-/** The ticked ones this download can hold, in the page's order. */
+/** The ticked ones, in the page's order. */
 const ready = computed(() =>
-  offered.value.filter((key) => ticked.value.includes(key))
+  props.sections.map((s) => s.key).filter((key) => ticked.value.includes(key))
 );
 
 function finish(how: "show" | "download") {

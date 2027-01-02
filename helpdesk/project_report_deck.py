@@ -11,7 +11,7 @@ from frappe.utils import add_days, add_months, date_diff, flt, formatdate, getda
 from helpdesk import project_report_rules as rules
 from helpdesk import slide_canvas as c
 from helpdesk.api import project_report as pr
-from helpdesk.report_slides import SLIDE_OPTIONS, number, short_money, whole
+from helpdesk.report_slides import COVER, SLIDE_OPTIONS, number, short_money, whole
 from helpdesk.slide_canvas import (
     AMBER,
     BLUE,
@@ -83,22 +83,22 @@ HEAT_DAYS, HEAT_PEOPLE = 31, 20
 RATIO_TOP = 400
 
 
-def send_deck(report: dict, title: str, filename: str, sections: set[str]):
+def send_deck(deck: dict, filename: str):
     from helpdesk.utils import send_report_pdf
 
     send_report_pdf(
         TEMPLATE,
-        deck_context(report, title, sections),
+        deck,
         filename,
         pdf_options=SLIDE_OPTIONS,
     )
 
 
-def deck_context(report: dict, title: str, sections: set[str] | None = None) -> dict:
+def deck_context(report: dict, title: str) -> dict:
     return {
         "title": title,
         "foot": _("Internal project report") + " · " + pr.filter_line(report),
-        "slides": Slides(report, title, sections).slides,
+        "slides": Slides(report, title).slides,
     }
 
 
@@ -133,46 +133,56 @@ def over(actual, estimated) -> dict:
     return cell(rules.hours(actual), RED if past else None, bold=bool(past))
 
 
+def layout(blocks: list[dict]) -> str:
+    """What a slide's sketch shows in the page picker (report_slides.outline)."""
+    kinds = {b["kind"] for b in blocks}
+    return next(
+        (
+            name
+            for kind, name in (
+                ("table", "table"),
+                ("panel", "charts"),
+                ("tile", "tiles"),
+            )
+            if kind in kinds
+        ),
+        "notes",
+    )
+
+
 class Slides:
-    def __init__(self, report: dict, title: str, sections: set[str] | None = None):
-        self.sections = sections or set(rules.SECTIONS)
+    def __init__(self, report: dict, title: str):
         self.report = report
         self.rows = report["projects"]
         self.sum = report["summary"]
         self.states = {**pr.state_labels(), "active": _("Active")}
         self.currency = report["currency"]
         self.eyebrow = _("Project Head report") + " · " + pr.range_label(report)
+        self.section = COVER
         self.slides: list[dict] = []
         filters = report["filters"]
         if filters["project"] and len(self.rows) == 1:
             self.title_slide(title)
-            if self.has("summary"):
-                self.one_project(self.rows[0])
+            self.part("summary").one_project(self.rows[0])
             self.shared_slides(whole_report=False)
         elif filters["member"] and report["people"]:
             self.title_slide(title)
-            if self.has("summary"):
-                self.one_person(report["people"][0])
-            if self.has("tasks"):
-                self.due_tasks()
-            if self.has("hours"):
-                self.timesheets()
-            if self.has("workload"):
-                self.contribution()
+            self.part("summary").one_person(report["people"][0])
+            self.part("tasks").due_tasks()
+            self.part("hours").timesheets()
+            self.part("workload").contribution()
         else:
-            if self.has("summary"):
-                self.overview(title)
-            else:
-                self.title_slide(title)
+            self.part("summary").overview()
             if self.rows:
                 self.portfolio()
                 self.shared_slides(whole_report=True)
-                if self.has("insights"):
-                    self.insights()
-                    self.decisions()
+                self.part("insights").insights()
+                self.decisions()
 
-    def has(self, section: str) -> bool:
-        return section in self.sections
+    def part(self, section: str) -> "Slides":
+        """The slides added next belong to `section` (project_report_rules.SECTIONS)."""
+        self.section = section
+        return self
 
     # --- putting slides together ----------------------------------------------------
 
@@ -180,6 +190,8 @@ class Slides:
         self.slides.append(
             {
                 "kind": "slide",
+                "section": self.section,
+                "layout": layout(blocks),
                 "eyebrow": self.eyebrow,
                 "title": title,
                 "note": note,
@@ -202,6 +214,8 @@ class Slides:
         self.slides.append(
             {
                 "kind": "title",
+                "section": self.section,
+                "layout": "cover",
                 "eyebrow": _("Project Head report"),
                 "title": title,
                 "note": pr.filter_line(self.report),
@@ -228,7 +242,7 @@ class Slides:
 
     # --- the portfolio ----------------------------------------------------------------
 
-    def overview(self, title: str):
+    def overview(self):
         s = self.sum
         cards = [
             (_("Total projects"), number(s["total"]), "", NAVY),
@@ -256,6 +270,8 @@ class Slides:
         self.slides.append(
             {
                 "kind": "front",
+                "section": self.section,
+                "layout": "tiles",
                 "eyebrow": _("Project Head report"),
                 "title": _("Project overview"),
                 "note": pr.filter_line(self.report),
@@ -315,16 +331,12 @@ class Slides:
                 labelled = px
 
     def portfolio(self):
-        if self.has("summary"):
-            self.counts()
-            self.status_and_completion()
-            self.by_type()
-        if self.has("projects"):
-            self.project_list()
-        if self.has("summary"):
-            self.by_lead()
-        if self.has("insights"):
-            self.attention()
+        self.part("summary").counts()
+        self.status_and_completion()
+        self.by_type()
+        self.part("projects").project_list()
+        self.part("summary").by_lead()
+        self.part("insights").attention()
 
     def counts(self):
         s, tasks = self.sum, self.sum["tasks"]
@@ -950,27 +962,24 @@ class Slides:
     # --- what the whole report and one project's share -----------------------------------
 
     def shared_slides(self, whole_report: bool):
-        if self.has("delivery"):
-            self.timeline(whole_report)
-            self.tracker(whole_report)
-        if self.has("tasks"):
-            if whole_report:
-                self.open_work()
-            self.due_tasks()
-        if self.has("hours"):
-            if whole_report:
-                self.project_hours()
-            self.timesheets()
-        if self.has("finance"):
-            self.payments(whole_report)
-        if self.has("amc"):
-            self.amc(whole_report)
-        if whole_report and self.has("team"):
-            self.team()
-        if self.has("workload"):
-            if whole_report:
-                self.team_workload()
-            self.contribution()
+        self.part("delivery").timeline(whole_report)
+        self.tracker(whole_report)
+        self.part("tasks")
+        if whole_report:
+            self.open_work()
+        self.due_tasks()
+        self.part("hours")
+        if whole_report:
+            self.project_hours()
+        self.timesheets()
+        self.part("finance").payments(whole_report)
+        self.part("amc").amc(whole_report)
+        if whole_report:
+            self.part("team").team()
+        self.part("workload")
+        if whole_report:
+            self.team_workload()
+        self.contribution()
 
     # --- delivery -------------------------------------------------------------------
 

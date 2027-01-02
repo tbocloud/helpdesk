@@ -14,7 +14,7 @@
           variant="solid"
           :label="__('Download slides')"
           :tooltip="
-            __('Choose the sections and download them as a slide deck (PDF)')
+            __('Choose the pages and download them as a slide deck (PDF)')
           "
           aria-haspopup="dialog"
           @click="choosing = true"
@@ -107,13 +107,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.ceo_report.export_pdf"
+      :params="{ month }"
       :sections="PARTS"
       :shown="shown"
       @show="showSections"
-      @download="download"
     />
   </div>
 </template>
@@ -141,8 +141,8 @@ import {
   type PartRequest,
 } from "./ceo/ceoReport";
 import CeoScoreboard from "./ceo/CeoScoreboard.vue";
-import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
-import { sectionParams, useReportSections } from "./reportSections";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
+import { useReportSections } from "./reportSections";
 import { monthLabel } from "./sales/salesReport";
 
 const route = useRoute();
@@ -248,14 +248,4 @@ const overviewCharts = computed(() =>
 /** The Digital report has readers of its own; the others open for whoever sees this one. */
 const opensReport = (key: PartKey) =>
   key !== "marketing" || authStore.canSeeDmReport;
-
-function download(keys: PartKey[]) {
-  window.open(
-    `/api/method/helpdesk.api.ceo_report.export_pdf?${new URLSearchParams({
-      month: month.value,
-      ...sectionParams(keys, PARTS),
-    })}`,
-    "_blank"
-  );
-}
 </script>

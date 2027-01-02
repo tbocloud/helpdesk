@@ -130,12 +130,12 @@ still running, so a slow answer for the filters before never replaces the newer 
 
 ## Downloads
 
-Both buttons open **Choose sections** (`ChooseSectionsDialog.vue`, shared by the reports: `docs/sales-reports.md`), with the sections on the page
-ticked. It downloads the ticked ones of the report as filtered (`sections=summary,hours`,
-`rules.SECTIONS`; none is all, an unknown one is refused), or shows just those on the page: a
-**Picked** tab, kept in the address. A PDF without the Summary starts with a title slide. One
-project's or person's PDF has no slides for some sections; the dialog doesn't offer those. In
-Excel, the project list comes with Projects and with Attention.
+The PDF button opens **Choose pages**, the Excel one **Choose sections** (both shared by the
+reports: `docs/sales-reports.md`), with the sections on the page ticked. They download the
+ticked ones of the report as filtered (the PDF's `pages`; the workbook's
+`sections=summary,hours`, `rules.SECTIONS`; none is all, an unknown one is refused), or show
+just those on the page: a **Picked** tab, kept in the address. One project's or person's PDF has
+no slides for some sections, so Choose pages doesn't list those. In Excel, the project list comes with Projects and with Attention.
 
 - **PDF**: 16:9 slides on the company letterhead, all on one grid (52 px margins, 15 px gaps).
   Long lists run on to further slides, "(1 of 3)"; due tasks stop after 5 slides and say how

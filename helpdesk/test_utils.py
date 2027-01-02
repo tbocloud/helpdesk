@@ -8267,7 +8267,13 @@ def render_deck(deck, title: str = "Report") -> str:
     )
 
 
-def render_ceo_deck(parts: list[dict], board: dict | None) -> str:
+def pages_of(export, *sections: str) -> str:
+    """The `pages` of a report's download that keep to `sections`, from the outline that
+    `export` (its endpoint, called with `outline=1`) answers with."""
+    return ",".join(p["id"] for p in export(outline=1) if p["section"] in sections)
+
+
+def render_ceo_deck(deck: dict) -> str:
     """The CEO report's slides (helpdesk.ceo_report_deck) as the HTML its PDF is made from,
     without the letterhead."""
     from helpdesk import ceo_report_deck
@@ -8275,7 +8281,7 @@ def render_ceo_deck(parts: list[dict], board: dict | None) -> str:
     return frappe.render_template(
         ceo_report_deck.TEMPLATE,
         {
-            **ceo_report_deck.deck_context(parts, board, "December 2026"),
+            **deck,
             "brand": {"letter_head": None},
             "generated_by": "Ada",
             "generated_on": "today",
@@ -8283,16 +8289,19 @@ def render_ceo_deck(parts: list[dict], board: dict | None) -> str:
     )
 
 
-def render_project_deck(report: dict, sections: set[str] | None = None) -> str:
+def render_project_deck(report: dict, *sections: str) -> str:
     """The Project Head report's slides (helpdesk.project_report_deck) as the HTML its PDF
     is made from, without the letterhead; only the `sections` when given."""
     from helpdesk import project_report_deck
     from helpdesk.api.project_report import report_title
 
+    deck = project_report_deck.deck_context(report, report_title(report))
+    if sections:
+        deck["slides"] = [s for s in deck["slides"] if s["section"] in sections]
     return frappe.render_template(
         project_report_deck.TEMPLATE,
         {
-            **project_report_deck.deck_context(report, report_title(report), sections),
+            **deck,
             "brand": {"letter_head": None},
             "generated_by": "Ada",
             "generated_on": "today",

@@ -13,7 +13,7 @@ import type { ReportSection } from "../reportSections";
 export { monthLabel } from "@/pages/content/dmReport";
 
 export type SectionKey = "summary" | "sales" | "targets" | "team" | "pipeline";
-/** The Sales Head report's sections, as helpdesk.api.sales_report.HEAD_SECTIONS. */
+/** The Sales Head report's sections, as helpdesk.api.sales_report.deck_pages. */
 export const HEAD_SECTIONS: ReportSection<SectionKey>[] = [
   {
     key: "summary",
@@ -34,7 +34,7 @@ export const HEAD_SECTIONS: ReportSection<SectionKey>[] = [
   },
 ];
 
-/** The Sales report's, as helpdesk.api.sales_report.EMPLOYEE_SECTIONS. */
+/** The Sales report's. */
 export const EMPLOYEE_SECTIONS = HEAD_SECTIONS.filter((s) =>
   ["summary", "targets", "pipeline"].includes(s.key)
 );

@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 import frappe
@@ -15,6 +16,7 @@ from helpdesk.test_utils import (
     make_sales_employee,
     make_sales_head,
     make_sales_overview,
+    pages_of,
 )
 
 HEAD = "head@salesreport.example"
@@ -563,9 +565,13 @@ class TestSalesReport(FrappeTestCase):
         frappe.set_user(HEAD)
         month = nowdate()[:7]
 
-        def slides_of(export, sections, employee=None):
+        def slides_of(export, *sections, employee=None):
+            def download(**options):
+                return export(month, employee=employee, **options)
+
             with patch.object(api, "send_report_pdf") as send:
-                export(month, employee=employee, sections=sections)
+                pages = pages_of(download, "cover", *sections)
+                download(pages=pages)
             template, context = send.call_args.args[:2]
             html = frappe.render_template(
                 template,
@@ -576,10 +582,13 @@ class TestSalesReport(FrappeTestCase):
                     "generated_on": nowdate(),
                 },
             )
+            # the PDF has as many slides as were picked
+            drawn = re.findall(r'<div class="sd(?: |")', html)
+            self.assertEqual(len(drawn), len(pages.split(",")))
             return context["deck"], html
 
         with patch.object(api, "team_targets", return_value=[]):
-            deck, html = slides_of(api.export_head_pdf, "team,targets")
+            deck, html = slides_of(api.export_head_pdf, "team", "targets")
         # the cover's figures are the summary's, so they go with it
         self.assertEqual(deck["cover"]["tiles"], [])
         for heading in ("Team performance", "Sales targets"):
@@ -588,7 +597,7 @@ class TestSalesReport(FrappeTestCase):
             self.assertNotIn(left_out, html)
         # one salesperson's, and only the picked sections of it
         with patch.object(api, "targets_for", return_value={}):
-            deck, html = slides_of(api.export_head_pdf, "team", SALES)
+            deck, html = slides_of(api.export_head_pdf, "team", employee=SALES)
         self.assertEqual(deck["who"], "Sia Sales")
         self.assertIn("Team performance", html)
         self.assertNotIn("Omar Other", html)
@@ -597,8 +606,28 @@ class TestSalesReport(FrappeTestCase):
         self.assertIn("Deal board", html)
         self.assertNotIn("Key observations", html)
         # the Sales report has no team section
-        with self.assertRaises(frappe.ValidationError):
-            api.export_employee_pdf(month, sections="team")
+        sections = {p["section"] for p in api.export_employee_pdf(month, outline=1)}
+        self.assertNotIn("team", sections)
+
+    def test_a_removed_page_leaves_the_others_as_they_were(self):
+        made = {
+            "cover": {"tiles": [1]},
+            "glance": {"title": "At a glance"},
+            "stages": {},
+            "targets": {"pages": []},
+            "board": {"pages": [{"first": True}, {"first": False}]},
+            "notes": {"pages": [{"last": False}, {"last": True}]},
+            "closing": True,
+        }
+        listed = api.deck_pages(made, closing=False)
+        ids = slides.slide_ids(listed)
+        gone = {("board", 0), ("notes", 1)}
+        pages = [i for i, s in zip(ids, listed) if (s["key"], s["at"]) not in gone]
+        kept = api.keep_pages(made, listed, ",".join(pages))
+        self.assertEqual(kept["board"]["pages"], [{"first": False}])
+        self.assertEqual(kept["notes"]["pages"], [{"last": False}])
+        # a section with nothing to show is one slide, and can go too
+        self.assertEqual(kept["targets"], made["targets"])
 
     def test_every_target_is_on_the_slides(self):
         frappe.set_user(HEAD)

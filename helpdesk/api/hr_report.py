@@ -47,8 +47,6 @@ from helpdesk.work_calendar import counted_to, done_by, is_half_day, period_cuto
 from helpdesk.work_hours import day_limit, max_hours
 
 ERP_API = "tbo_smart.api.hub_reports"
-# the report's sections, as on the page; a download can hold just some of them
-SECTIONS = ("overview", "people", "leave", "timeliness", "metrics", "review")
 # a person with this much more (or less) than the team's average number of tasks
 OVERLOADED, LIGHT = 1.5, 0.5
 # a project's cost against its amount: at most this share is healthy, above 100% a loss
@@ -102,16 +100,19 @@ def export_pdf(
     employee: str | None = None,
     from_date: str | None = None,
     to_date: str | None = None,
-    sections: str | None = None,
+    pages: str | None = None,
+    outline: int | str = 0,
 ):
     """The same report as a PDF, with the same period and filters, so it matches the
-    page. `sections` ("overview,leave") keeps to those."""
+    page. `pages` keeps to the slides picked from its `outline`, which lists them
+    instead."""
     require_access()
-    picked = slides.read_sections(sections, SECTIONS)
     report = build(report_period(month, from_date, to_date), department, employee)
-    slides.send_deck(
-        hr_deck(report, picked), _("HR monthly report"), pdf_filename(report)
-    )
+    deck = hr_deck(report)
+    if cint(outline):
+        return slides.outline(deck.slides)
+    deck.slides = slides.pick(deck.slides, pages)
+    slides.send_deck(deck, _("HR monthly report"), pdf_filename(report))
 
 
 def pdf_filename(report: dict) -> str:
@@ -138,12 +139,11 @@ def pct_text(value) -> str:
     return "—" if value is None else f"{value}%"
 
 
-def hr_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
-    """The period as slides (helpdesk/report_slides.py), every word written here; only
-    the `sections` when given."""
+def hr_deck(report: dict) -> "slides.Deck":
+    """The period as slides (helpdesk/report_slides.py), every word written here."""
     s, before = report["summary"], report["previous"]
     month, last = report["label"], report["previous_label"]
-    deck = slides.Deck(f"{_('HR monthly report')} · {month}", month, sections=sections)
+    deck = slides.Deck(f"{_('HR monthly report')} · {month}", month)
     earlier = _("in the previous period") if report["custom"] else _("last month")
 
     def was(key, text=str):
@@ -172,9 +172,8 @@ def hr_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
             (_("Tasks completed"), s["completed"]),
             (_("On time"), pct_text(s["timely_pct"])),
             (_("Hours logged"), tidy(s["hours"])),
-        ]
-        if deck.has("overview")
-        else [],
+        ],
+        hero_section="overview",
     )
     deck.part("overview")
     open_tasks = max(s["assigned"] - s["completed"] - s["overdue"], 0)
@@ -343,7 +342,6 @@ def hr_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
     projects = sorted(
         report["timeliness"]["by_project"], key=lambda r: -r["completed"]
     )[:12]
-    # the two sections share a slide; one picked alone has it to itself
     timeliness = {
         "title": _("On time, by project"),
         "kind": "bars",
@@ -376,21 +374,11 @@ def hr_deck(report: dict, sections: set[str] | None = None) -> "slides.Deck":
             ]
         ),
     }
-    if deck.has("timeliness") and deck.has("leave"):
-        title = _("Timeliness")
-        about = _(
-            "The share of tasks done on time, by project, and where leave was taken."
-        )
-    elif deck.has("timeliness"):
-        title = _("Timeliness")
-        about = _("The share of tasks done on time, by project.")
-    else:
-        title, about = _("Leave"), _("Who took leave, and how many days.")
-    deck.part("timeliness" if deck.has("timeliness") else "leave").charts(
-        title,
-        about,
-        timeliness if deck.has("timeliness") else None,
-        leave if deck.has("leave") else None,
+    deck.part("timeliness").charts(
+        _("Timeliness"), _("The share of tasks done on time, by project."), timeliness
+    )
+    deck.part("leave").charts(
+        _("Leave"), _("Who took leave, and how many days."), leave
     )
     highlights = report["highlights"]
     deck.part("metrics")

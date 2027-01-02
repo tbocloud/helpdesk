@@ -14,7 +14,7 @@
           variant="solid"
           :label="__('Download slides')"
           :tooltip="
-            __('Choose the sections and download them as a slide deck (PDF)')
+            __('Choose the pages and download them as a slide deck (PDF)')
           "
           :disabled="!data"
           aria-haspopup="dialog"
@@ -131,13 +131,13 @@
       </div>
     </div>
 
-    <ChooseSectionsDialog
+    <ChoosePagesDialog
       v-model:open="choosing"
-      kind="pdf"
+      method="helpdesk.api.sales_report.export_employee_pdf"
+      :params="{ month, employee }"
       :sections="EMPLOYEE_SECTIONS"
       :shown="shown"
       @show="showSections"
-      @download="download"
     />
   </div>
 </template>
@@ -151,8 +151,8 @@ import { Button, dayjs, FormControl } from "frappe-ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import LucidePresentation from "~icons/lucide/presentation";
-import ChooseSectionsDialog from "./ChooseSectionsDialog.vue";
-import { sectionParams, useReportSections } from "./reportSections";
+import ChoosePagesDialog from "./ChoosePagesDialog.vue";
+import { useReportSections } from "./reportSections";
 import SalesObservations from "./sales/SalesObservations.vue";
 import SalesStagesSection from "./sales/SalesStagesSection.vue";
 import SalesTargetsSection from "./sales/SalesTargetsSection.vue";
@@ -162,7 +162,6 @@ import {
   EMPLOYEE_SECTIONS,
   monthLabel,
   type EmployeeReport,
-  type SectionKey,
 } from "./sales/salesReport";
 import { useSalesReport } from "./sales/useSalesReport";
 
@@ -222,16 +221,4 @@ const peopleOptions = computed(() => {
     ...people.map((p) => ({ label: p.full_name, value: p.user })),
   ];
 });
-
-function download(keys: SectionKey[]) {
-  const params = new URLSearchParams({
-    month: month.value,
-    ...sectionParams(keys, EMPLOYEE_SECTIONS),
-  });
-  if (employee.value) params.set("employee", employee.value);
-  window.open(
-    `/api/method/helpdesk.api.sales_report.export_employee_pdf?${params}`,
-    "_blank"
-  );
-}
 </script>

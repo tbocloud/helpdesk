@@ -25,6 +25,7 @@ from helpdesk.test_utils import (
     make_spent_boost,
     make_task,
     make_tasky_user,
+    pages_of,
     render_deck,
     run_as_user,
 )
@@ -295,13 +296,13 @@ class TestDmReport(FrappeTestCase):
     def test_the_pdf_holds_only_the_picked_sections(self):
         self.post("Picked deck post", True)
 
-        def deck(sections):
+        def deck(section):
+            def export(**options):
+                return dm_report.export_pdf(str(self.first)[:7], CUSTOMER, **options)
+
             with patch.object(dm_report.slides, "send_deck") as send:
                 run_as_user(
-                    HEAD,
-                    lambda: dm_report.export_pdf(
-                        str(self.first)[:7], CUSTOMER, sections=sections
-                    ),
+                    HEAD, lambda: export(pages=pages_of(export, "cover", section))
                 )
             return send.call_args.args[0]
 

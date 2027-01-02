@@ -40,7 +40,7 @@ from helpdesk.integrations.crm.leads import (
     require_leads,
 )
 from helpdesk.sales_targets import can_give_targets, target_people
-from helpdesk.utils import only_active, send_report_pdf
+from helpdesk.utils import only_active, report_brand, send_report_pdf
 
 POSITIVE = "Positive / Interested"
 FOLLOW_UP = "Follow-up Required"
@@ -76,9 +76,6 @@ LOST_SHARE = 30
 NAMES = 5
 # `employee` for everyone's month in one report
 EVERYONE = "all"
-# each report's sections, as on its page; a download can hold just some of them
-HEAD_SECTIONS = ("summary", "sales", "targets", "team", "pipeline")
-EMPLOYEE_SECTIONS = ("summary", "targets", "pipeline")
 
 
 class SalesReportForbiddenError(frappe.PermissionError):
@@ -175,33 +172,40 @@ def get_head_report(
 
 @frappe.whitelist()
 def export_employee_pdf(
-    month: str, employee: str | None = None, sections: str | None = None
+    month: str,
+    employee: str | None = None,
+    pages: str | None = None,
+    outline: int | str = 0,
 ):
-    """The Sales report as slides; `sections` ("summary,targets") keeps to those."""
-    require_leads()
-    picked = slides.read_sections(sections, EMPLOYEE_SECTIONS)
+    """The Sales report as slides; `pages` keeps to the slides picked from its `outline`,
+    which lists them instead."""
     report = get_employee_report(month, employee)
-    send_pdf(
+    return send_pdf(
         report,
         _("Sales report: {0}").format(report["employee_name"]),
         f"sales-report-{report['employee'] or EVERYONE}-{report['month']}",
-        picked,
+        pages,
+        cint(outline),
     )
 
 
 @frappe.whitelist()
 def export_head_pdf(
-    month: str, employee: str | None = None, sections: str | None = None
+    month: str,
+    employee: str | None = None,
+    pages: str | None = None,
+    outline: int | str = 0,
 ):
-    """The Sales Head report as slides, the team's or `employee`'s; `sections`
-    ("summary,team") keeps to those."""
-    picked = slides.read_sections(sections, HEAD_SECTIONS)
+    """The Sales Head report as slides, the team's or `employee`'s; `pages` keeps to the
+    slides picked from its `outline`, which lists them instead."""
     report = get_head_report(month, employee)
     title, filename = _("Sales Head report"), "sales-head-report"
     if report["employee"]:
         title = _("Sales Head report: {0}").format(report["employee_name"])
         filename += f"-{report['employee']}"
-    send_pdf(report, title, f"{filename}-{report['month']}", picked)
+    return send_pdf(
+        report, title, f"{filename}-{report['month']}", pages, cint(outline)
+    )
 
 
 # ---------------------------------------------------------------------- the reports --
@@ -920,10 +924,22 @@ GOOD_STEP = 50
 FAIR_STEP = 20
 
 
-def send_pdf(report: dict, title: str, filename: str, sections: set[str]):
+def send_pdf(
+    report: dict, title: str, filename: str, pages: str | None, outline: int
+) -> list[dict] | None:
+    """Answers with the `pages` of the deck as a PDF, or returns its `outline`."""
+    made, brand = deck(report, title), report_brand()
+    listed = deck_pages(made, closing=bool(brand["letter_head_footer"]))
+    if outline:
+        return slides.outline(listed)
     send_report_pdf(
         "helpdesk/templates/sales_report_pdf.html",
-        {"title": title, "report": report, "deck": deck(report, title, sections)},
+        {
+            "title": title,
+            "report": report,
+            "deck": keep_pages(made, listed, pages),
+            "brand": brand,
+        },
         filename,
         pdf_options=slides.SLIDE_OPTIONS,
     )
@@ -934,34 +950,76 @@ def for_everyone(report: dict) -> bool:
     return not report.get("employee")
 
 
-def deck(report: dict, title: str, sections: set[str] | None = None) -> dict:
+def deck(report: dict, title: str) -> dict:
     """What the slides show, worded and laid out here: the template's formatter could
-    split a translated string, and its WebKit can't measure a chart. The slides of a
-    section left out of `sections` are missing; without any, all are there."""
+    split a translated string, and its WebKit can't measure a chart."""
     month = month_label(report["first"])
     head = report["kind"] == "head"
-    picked = sections or set(HEAD_SECTIONS if head else EMPLOYEE_SECTIONS)
-    cover = cover_slide(report, month)
     result = {
         "head": head,
         "everyone": for_everyone(report),
         "eyebrow": f"{title} · {month}",
         "who": _("Sales team") if for_everyone(report) else report["employee_name"],
         "errors": report["errors"],
-        "cover": cover if "summary" in picked else {**cover, "tiles": []},
+        "cover": cover_slide(report, month),
+        "glance": glance_slide(report, month),
+        "stages": stages_slide(report),
+        "targets": targets_slide(report),
+        "board": board_slide(report),
+        "notes": notes_slide(report),
+        "closing": True,
     }
-    if "summary" in picked:
-        result["glance"] = glance_slide(report, month)
-        result["notes"] = notes_slide(report)
-    if "pipeline" in picked:
-        result["stages"] = stages_slide(report)
-        result["board"] = board_slide(report)
-    if "targets" in picked:
-        result["targets"] = targets_slide(report)
-    if head and "sales" in picked:
+    if head:
         result["sales"] = sales_slide(report)
-    if head and "team" in picked:
-        result["team_pages"] = slides.pages(team_cards(report), TEAM_CARDS)
+        result["team"] = {"pages": slides.pages(team_cards(report), TEAM_CARDS)}
+    return result
+
+
+def deck_pages(made: dict, closing: bool) -> list[dict]:
+    """The deck's slides in the template's order, for report_slides.outline and pick: the
+    `key` of each in `made` and, where that holds several, which one it is (`at`).
+    `closing` when there is a Letter Head footer to close on."""
+    listed = []
+    for key, section, title, layout in (
+        ("cover", slides.COVER, _("Cover"), "cover"),
+        ("glance", "summary", made["glance"]["title"], "tiles"),
+        ("stages", "pipeline", _("Leads by stage"), "charts"),
+        ("sales", "sales", _("Sales value"), "charts"),
+        ("team", "team", _("Team performance"), "cards"),
+        ("targets", "targets", _("Sales targets"), "charts"),
+        ("board", "pipeline", _("Deal board"), "cards"),
+        ("notes", "summary", _("Key observations & next moves"), "notes"),
+        ("closing", slides.CLOSING, _("Thank you"), "cover"),
+    ):
+        if key not in made or (key == "closing" and not closing):
+            continue
+        several = made[key].get("pages") if isinstance(made[key], dict) else None
+        for at in range(len(several)) if several else [None]:
+            listed.append(
+                {
+                    "key": key,
+                    "at": at,
+                    "section": section,
+                    "title": title,
+                    "layout": layout,
+                }
+            )
+    return listed
+
+
+def keep_pages(made: dict, listed: list[dict], pages: str | None) -> dict:
+    """`made` with the picked slides of `listed` only. The cover's figures are the
+    summary's, so they go with it."""
+    kept = slides.pick(listed, pages)
+    result = dict(made)
+    for key in {slide["key"] for slide in listed}:
+        at = [slide["at"] for slide in kept if slide["key"] == key]
+        if not at:
+            result[key] = None
+        elif at != [None]:
+            result[key] = {**made[key], "pages": [made[key]["pages"][i] for i in at]}
+    if result["cover"] and not any(s["section"] == "summary" for s in kept):
+        result["cover"] = {**result["cover"], "tiles": []}
     return result
 
 
@@ -1550,8 +1608,12 @@ def board_slide(report: dict) -> dict:
         "counts": {key: len(cards) for key, cards in columns.items()},
         "pages": [
             {
-                key: cards[n * BOARD_CARDS : (n + 1) * BOARD_CARDS]
-                for key, cards in columns.items()
+                # said here, not by the template: a picked page keeps its own content
+                "first": n == 0,
+                **{
+                    key: cards[n * BOARD_CARDS : (n + 1) * BOARD_CARDS]
+                    for key, cards in columns.items()
+                },
             }
             for n in range(pages)
         ],
@@ -1587,8 +1649,11 @@ def notes_slide(report: dict) -> dict:
         "groups": groups,
         "pages": [
             {
-                key: texts[n * NOTES_PER_COLUMN : (n + 1) * NOTES_PER_COLUMN]
-                for key, texts in items.items()
+                "last": n == pages - 1,
+                **{
+                    key: texts[n * NOTES_PER_COLUMN : (n + 1) * NOTES_PER_COLUMN]
+                    for key, texts in items.items()
+                },
             }
             for n in range(pages)
         ],

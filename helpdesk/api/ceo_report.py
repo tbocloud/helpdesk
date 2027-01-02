@@ -35,7 +35,7 @@ from helpdesk.api.dm_report import (
     previous_period,
 )
 from helpdesk.api.team_dashboard import get_team_dashboard
-from helpdesk.ceo_report_deck import send_deck
+from helpdesk.ceo_report_deck import deck_context, pick_pages, send_deck
 from helpdesk.company_roles import ticked, ticked_company
 from helpdesk.integrations.crm.leads import LeadsError
 from helpdesk.project_report_rules import OPEN_STATES
@@ -127,16 +127,18 @@ def get_scoreboard(month: str | None = None) -> dict:
 
 
 @frappe.whitelist()
-def export_pdf(month: str | None = None, sections: str | None = None):
-    """Every part as slides, for the same month as the page; `sections`
-    ("finance,sales") keeps to those."""
+def export_pdf(
+    month: str | None = None, pages: str | None = None, outline: int | str = 0
+):
+    """Every part as slides, for the same month as the page; `pages` keeps to the slides
+    picked from its `outline`, which lists them instead."""
     require_access()
-    picked = slides.read_sections(sections, PARTS)
     first = month_start(month)
-    parts = [read_part(key, first) for key in PARTS if key in picked]
-    # the page's Overview comes with the whole report only
-    board = get_scoreboard(month) if picked == set(PARTS) else None
-    send_deck(parts, board, month_label(first), f"ceo-report-{str(first)[:7]}")
+    parts = [read_part(key, first) for key in PARTS]
+    deck = deck_context(parts, get_scoreboard(month), month_label(first))
+    if cint(outline):
+        return slides.outline(deck["slides"])
+    send_deck(pick_pages(deck, parts, pages), f"ceo-report-{str(first)[:7]}")
 
 
 # -------------------------------------------------------------------- the parts --
