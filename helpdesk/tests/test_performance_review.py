@@ -225,6 +225,12 @@ class TestPerformanceReview(FrappeTestCase):
         r = review.score(figures(hours_recorded=4))
         self.assertEqual((r["state"], r["score"]), (review.RECORDS, None))
         self.assertIn(review.RECORDS, review.WEAK_STATES)
+        # a week half unknown is never a good one
+        half = review.score(figures(hours_recorded=19))
+        self.assertEqual((half["state"], half["score"]), (review.WATCH, 69))
+        self.assertEqual(
+            review.score(figures(hours_recorded=20))["state"], review.STEADY
+        )
         # a salesperson's visits are on no timesheet
         sales = review.score(figures(hours_recorded=0, needs_hours=False))
         self.assertEqual(sales["state"], review.STEADY)
